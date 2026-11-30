@@ -236,6 +236,8 @@ def test_preview_keeps_model_nodes_and_syncs_confirmed_files(window, tmp_path):
     page.set_result(result)
     model = page.tree.model()
     album = model.index(0, 0)
+    assert model.rowCount(album) == 0
+    page.tree.expand(album)
     file_row = QPersistentModelIndex(model.index(0, 0, album))
     assert file_row.isValid() and file_row.data() == "待上传"
     task = UploadTask.from_preview("image", result, config)

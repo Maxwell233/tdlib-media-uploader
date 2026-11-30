@@ -287,8 +287,8 @@ class UploadPage(QWidget):
         preview_layout.addLayout(filters)
 
         self.tree = QTreeView()
-        self._preview_model = PreviewTreeModel(self.tree)
-        self._preview_filter = PreviewTreeFilter(self._preview_model, self.tree)
+        self._preview_model = PreviewTreeModel(self._load_file_rows, self.tree)
+        self._preview_filter = PreviewTreeFilter(self._preview_model, self._file_matches, self.tree)
         self.tree.setModel(self._preview_filter)
         self.tree.setUniformRowHeights(True)
         self.tree.header().setStretchLastSection(True)
@@ -298,9 +298,10 @@ class UploadPage(QWidget):
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._show_tree_context_menu)
         self.tree.doubleClicked.connect(self._edit_album)
+        self.tree.expanded.connect(self._expand_album)
         self.tree.selectionModel().currentChanged.connect(self._update_edit_button)
 
-        expand_btn.clicked.connect(self.tree.expandAll)
+        expand_btn.clicked.connect(self._expand_preview)
         collapse_btn.clicked.connect(self.tree.collapseAll)
 
         self.search_timer = QTimer(self)
@@ -559,7 +560,6 @@ class UploadPage(QWidget):
         root = PreviewRow()
         self._clear_preview_indexes()
         skipped = set(result.get("skipped_album_keys", ()))
-        source_root = Path(result["source_dir"]) if result.get("source_dir") else None
         caption_filenames = self._caption_filenames()
         self._plan_index_by_key = {
             getattr(plan_obj, "key", ""): idx
@@ -616,40 +616,14 @@ class UploadPage(QWidget):
                 self._album_rows[key] = album_row
                 self._album_to_group_idx[key] = group_idx
                 self._album_plan_by_key[key] = plan
+                file_keys = []
                 for item in album_items:
-                    path = _item_path(item)
-                    stable = self._stable(path)
+                    stable = self._stable(_item_path(item))
+                    file_keys.append(stable)
                     self._path_to_album_key[stable] = key
                     self._preview_item_snaps[stable] = self._item_snapshot(item)
-                    completed = stable in completed_paths
-                    date_value = (
-                        item.get("capture_time") if isinstance(item, Mapping) else None
-                    )
-                    if self.kind == "mixed" and isinstance(item, Mapping):
-                        date_value = (
-                            "图片" if item.get("media_kind") == "image" else "视频"
-                        )
-                    leaf_delivery = "已完成" if completed else "待上传"
-                    self._file_delivery[stable] = leaf_delivery
-                    leaf_excluded = not completed and album_excluded
-                    leaf_status = self._combined_status(leaf_delivery, leaf_excluded)
-                    row = PreviewRow(
-                        [
-                            leaf_status,
-                            self._format_date(date_value),
-                            self.services.size_formatter(self._size(item)),
-                            self._display_path(path, source_root),
-                        ],
-                        album_row,
-                        delivery_status=leaf_delivery,
-                        excluded=leaf_excluded,
-                    )
-                    row.tooltips[0] = leaf_status
-                    row.tooltips[3] = str(path)
-                    if isinstance(item, Mapping):
-                        source = item.get("date_tag") or "未知"
-                        row.tooltips[1] = f"{self._format_date(date_value)}\n日期来源：{source}"
-                    self._file_rows[stable] = row
+                    self._file_delivery[stable] = "已完成" if stable in completed_paths else "待上传"
+                album_row.file_keys = tuple(file_keys)
                 active_flag = 1 if (unfinished and not album_excluded) else 0
                 selected_bytes = 0 if album_excluded else pending_bytes
                 self._album_metrics[key] = (
@@ -721,6 +695,51 @@ class UploadPage(QWidget):
             self.tree.expandToDepth(0)
         self._filter_preview()
 
+    def _file_preview_values(self, item, path, status, source_root):
+        date_value = None
+        if isinstance(item, Mapping):
+            date_value = item.get("capture_time")
+            if self.kind == "mixed":
+                date_value = "图片" if item.get("media_kind") == "image" else "视频"
+        date = self._format_date(date_value)
+        return (status, date, self.services.size_formatter(self._size(item)), self._display_path(path, source_root))
+
+    def _load_file_rows(self, album):
+        source_root = self._preview_source_root
+        for key, item in zip(album.file_keys, album.plan["items"]):
+            path = _item_path(item)
+            delivery = self._file_delivery[key]
+            excluded = album.excluded and delivery != "已完成"
+            status = self._combined_status(delivery, excluded)
+            row = PreviewRow(
+                self._file_preview_values(item, path, status, source_root), album,
+                delivery_status=delivery, excluded=excluded,
+            )
+            error = self._file_errors.get(key)
+            row.tooltips[0] = f"{error}（本次已排除入队）" if excluded and error else error or status
+            row.tooltips[3] = str(path)
+            if isinstance(item, Mapping):
+                row.tooltips[1] = f"{row.values[1]}\n日期来源：{item.get('date_tag') or '未知'}"
+            self._file_rows[key] = row
+
+    def _file_matches(self, album, index, inherited, query, pending_only):
+        key = album.file_keys[index]
+        delivery = self._file_delivery[key]
+        if pending_only and (album.excluded or delivery in {"已完成", "已跳过"}):
+            return False
+        path = key.casefold()
+        return inherited or not query or query in path or query in path.replace("\\", "/")
+
+    def _expand_album(self, index):
+        self._preview_model.fetchMore(self._preview_filter.mapToSource(index))
+
+    def _expand_preview(self):
+        for album in self._album_rows.values():
+            source = self._preview_model.index_for_row(album)
+            if self._preview_filter.mapFromSource(source).isValid():
+                self._preview_model.fetchMore(source)
+        self.tree.expandAll()
+
     def set_result(self, result: dict, *, caption_limit: int | None = None):
         result = dict(result or {})
         completed_paths = set()
@@ -732,6 +751,7 @@ class UploadPage(QWidget):
                 normalized_completed_paths.append(stable)
         result["completed_paths"] = normalized_completed_paths
         self.result = result
+        self._preview_source_root = Path(result["source_dir"]) if result.get("source_dir") else None
         self.caption_limit = self.services.caption_limit if caption_limit is None else caption_limit
         self.tree.setUpdatesEnabled(False)
         try:
@@ -812,7 +832,7 @@ class UploadPage(QWidget):
 
         for snapshot in all_snaps:
             stable = self._stable(snapshot.path)
-            if stable not in self._file_rows or stable not in self._preview_item_snaps:
+            if stable not in self._preview_item_snaps:
                 return False, "对账文件与当前预览列表不匹配，已完成持久化对账，请重新扫描目录。"
             preview_snap = self._preview_item_snaps.get(stable)
             if preview_snap is None or preview_snap != (int(snapshot.size), int(snapshot.mtime_ns)):
@@ -884,7 +904,7 @@ class UploadPage(QWidget):
             for item in plan.items:
                 path = self._stable(item.path)
                 preview_snap = self._preview_item_snaps.get(path)
-                if path not in self._file_rows or preview_snap != item.snapshot.as_tuple():
+                if preview_snap != item.snapshot.as_tuple():
                     all_matched = False
                     continue
                 matched_any = True
@@ -981,8 +1001,11 @@ class UploadPage(QWidget):
                     if leaf_excluded and leaf_error
                     else (leaf_error or display_leaf)
                 )
+                file_row = self._file_rows.get(path)
+                if file_row is None:
+                    continue
                 self._preview_model.update_row(
-                    self._file_rows[path],
+                    file_row,
                     text={0: display_leaf},
                     tooltips={0: leaf_tooltip},
                     delivery_status=leaf_delivery,
@@ -1289,8 +1312,8 @@ class UploadPage(QWidget):
             self._preview_filter.update_album_rows(updated_album_rows, query, pending_only)
             return
         self._preview_filter.set_filters(query, pending_only)
-        if query:
-            self.tree.expandAll()
+        if query and self.kind != "image":
+            self.tree.expandToDepth(0)
 
     def _clear_preview_rows(self):
         self._preview_model.set_root()

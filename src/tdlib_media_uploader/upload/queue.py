@@ -362,10 +362,12 @@ class UploadTask:
         data = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         return sha256(data.encode("utf-8")).hexdigest()
 
-    def to_record(self) -> dict:
+    def manifest_record(self) -> dict:
         manifest = self._manifest()
+        return {**manifest, "manifest_digest": self.manifest_digest or self._digest(manifest)}
+
+    def state_record(self) -> dict:
         return {
-            **manifest, "manifest_digest": self.manifest_digest or self._digest(manifest),
             "started_at": self.started_at, "finished_at": self.finished_at,
             "status": self.status.value, "outcome": self.outcome, "error": self.error,
             "confirmed_paths": list(self.confirmed_paths),
@@ -373,6 +375,9 @@ class UploadTask:
             "skipped_albums": list(self.skipped_albums), "retry_album_key": self.retry_album_key,
             "paused_by_policy": self.paused_by_policy,
         }
+
+    def to_record(self) -> dict:
+        return {**self.manifest_record(), **self.state_record()}
 
     @classmethod
     def from_record(cls, raw):

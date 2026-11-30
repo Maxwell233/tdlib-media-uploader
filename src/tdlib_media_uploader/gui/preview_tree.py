@@ -9,6 +9,7 @@ from .theme import status_color
 class PreviewRow:
     __slots__ = (
         "children",
+        "file_keys",
         "parent",
         "position",
         "values",
@@ -28,6 +29,7 @@ class PreviewRow:
         excluded: bool = False,
     ):
         self.children = []
+        self.file_keys = ()
         self.parent = parent
         self.position = len(parent.children) if parent is not None else 0
         self.values = list(values)
@@ -42,9 +44,10 @@ class PreviewRow:
 class PreviewTreeModel(QAbstractItemModel):
     headers = ("状态", "日期 / 分组", "大小", "文件路径")
 
-    def __init__(self, parent=None):
+    def __init__(self, load_files, parent=None):
         super().__init__(parent)
         self.root = PreviewRow()
+        self._load_files = load_files
 
     def set_root(self, root=None):
         self.beginResetModel()
@@ -56,6 +59,25 @@ class PreviewTreeModel(QAbstractItemModel):
 
     def rowCount(self, parent=QModelIndex()):
         return len(self.row(parent).children) if parent.column() <= 0 else 0
+
+    def index_for_row(self, row):
+        return self.createIndex(row.position, 0, row)
+
+    def hasChildren(self, parent=QModelIndex()):
+        return bool(self.rowCount(parent) or self.canFetchMore(parent))
+
+    def canFetchMore(self, parent):
+        return parent.isValid() and parent.column() == 0 and bool(
+            self.row(parent).file_keys and not self.row(parent).children
+        )
+
+    def fetchMore(self, parent):
+        if not self.canFetchMore(parent):
+            return
+        album = self.row(parent)
+        self.beginInsertRows(parent, 0, len(album.file_keys) - 1)
+        self._load_files(album)
+        self.endInsertRows()
 
     def columnCount(self, parent=QModelIndex()):
         return len(self.headers)
@@ -134,8 +156,9 @@ class PreviewTreeModel(QAbstractItemModel):
 class PreviewTreeFilter(QSortFilterProxyModel):
     """Accept matching leaves and their ancestors, keeping pending-only semantics."""
 
-    def __init__(self, source, parent=None):
+    def __init__(self, source, file_matches, parent=None):
         super().__init__(parent)
+        self._file_matches = file_matches
         self._visible = None
         self.setDynamicSortFilter(False)
         self.setSourceModel(source)
@@ -160,7 +183,14 @@ class PreviewTreeFilter(QSortFilterProxyModel):
 
     def _visit_subtree(self, row: PreviewRow, inherited: bool, query: str, pending_only: bool, visible: set):
         match = inherited or self._row_matches_query(row, query)
-        if row.children:
+        if row.file_keys:
+            accepted = False
+            for index in range(len(row.file_keys)):
+                if self._file_matches(row, index, match, query, pending_only):
+                    # An item is searchable before Qt requests its row.
+                    visible.add((row, index))
+                    accepted = True
+        elif row.children:
             accepted = False
             for child in row.children:
                 accepted = self._visit_subtree(child, match, query, pending_only, visible) or accepted
@@ -194,8 +224,8 @@ class PreviewTreeFilter(QSortFilterProxyModel):
             return
 
         root = self.sourceModel().root
-        to_add: set[PreviewRow] = set()
-        to_remove: set[PreviewRow] = set()
+        to_add = set()
+        to_remove = set()
         touched_groups: set[PreviewRow] = set()
 
         for album_row in album_rows:
@@ -205,10 +235,10 @@ class PreviewTreeFilter(QSortFilterProxyModel):
                 if parent is not None and parent is not root
                 else False
             )
-            sub_visible: set[PreviewRow] = set()
+            sub_visible = set()
             self._visit_subtree(album_row, group_inherited, query, pending_only, sub_visible)
 
-            subtree_nodes = [album_row, *album_row.children]
+            subtree_nodes = [album_row, *((album_row, index) for index in range(len(album_row.file_keys)))]
             for node in subtree_nodes:
                 now_vis = node in sub_visible
                 was_vis = node in self._visible
@@ -238,5 +268,8 @@ class PreviewTreeFilter(QSortFilterProxyModel):
         self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
 
     def filterAcceptsRow(self, source_row, source_parent):
-        return (self._visible is None
-                or self.sourceModel().row(source_parent).children[source_row] in self._visible)
+        if self._visible is None:
+            return True
+        parent = self.sourceModel().row(source_parent)
+        key = (parent, source_row) if parent.file_keys else parent.children[source_row]
+        return key in self._visible

@@ -46,6 +46,19 @@ CREATE TABLE IF NOT EXISTS upload_queues (
     queue_key TEXT PRIMARY KEY,
     metadata TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS upload_queue_tasks (
+    queue_key TEXT NOT NULL REFERENCES upload_queues(queue_key) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    PRIMARY KEY (queue_key, task_id)
+);
+CREATE TABLE IF NOT EXISTS upload_queue_task_states (
+    queue_key TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    PRIMARY KEY (queue_key, task_id),
+    FOREIGN KEY (queue_key, task_id) REFERENCES upload_queue_tasks(queue_key, task_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS queue_album_receipts (
     task_id TEXT NOT NULL,
     album_key TEXT NOT NULL,

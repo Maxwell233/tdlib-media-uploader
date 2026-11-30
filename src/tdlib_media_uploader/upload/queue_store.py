@@ -62,7 +62,10 @@ class UploadQueue:
             if self.database is not None:
                 self._queue_key = self.database.key(self.path)
                 self.database.migrate("queue", self._queue_key, self._import_legacy)
+                self.database.migrate("queue_tasks_v2", self._queue_key, self._migrate_tasks)
                 with self.database.read() as connection:
+                    if not connection.in_transaction:
+                        connection.execute("BEGIN")
                     raw = self._read_database(connection)
                     tasks = self._database_tasks(connection, raw) if raw is not None else ()
             else:
@@ -70,7 +73,7 @@ class UploadQueue:
                 tasks = self._read_tasks(raw) if raw is not None else ()
             if raw is None:
                 return
-            self.tasks, self.paused = tasks, True
+            self.tasks, self.paused = tasks, raw["paused"]
             if any(task.status in ACTIVE for task in tasks) or not raw["paused"]:
                 if recover is None:
                     recover = lambda task: recover_task(task, runtime_paths=runtime_paths, database=self.database)
@@ -99,7 +102,7 @@ class UploadQueue:
         raw = self._read_legacy()
         if raw is not None:
             self._read_tasks(raw)
-            self._write_database(connection, raw)
+            self._save_queue_header(connection, raw)
 
     def _read_database(self, connection):
         row = connection.execute(
@@ -107,15 +110,67 @@ class UploadQueue:
         ).fetchone()
         return json.loads(row[0]) if row is not None else None
 
-    def _write_database(self, connection, raw):
+    def _save_queue_header(self, connection, header):
         connection.execute(
-            "INSERT INTO upload_queues VALUES (?, ?) ON CONFLICT(queue_key) DO UPDATE SET metadata=excluded.metadata",
-            (self._queue_key, encode_record(raw)),
+            "INSERT INTO upload_queues VALUES (?, ?) ON CONFLICT(queue_key) DO UPDATE SET metadata=excluded.metadata "
+            "WHERE upload_queues.metadata<>excluded.metadata",
+            (self._queue_key, encode_record(header)),
         )
 
+    def _migrate_tasks(self, connection):
+        raw = self._read_database(connection)
+        if raw is not None:
+            self._write_database(connection, self._read_tasks(raw), raw["paused"])
+
+    def _write_database(self, connection, tasks, paused):
+        previous = {task.task_id: task for task in self.tasks}
+        self._save_queue_header(connection, {
+            "schema_version": 2, "paused": paused, "task_ids": [task.task_id for task in tasks],
+        })
+        for task in tasks:
+            old = previous.pop(task.task_id, None)
+            if old is task:
+                continue
+            identity = (self._queue_key, task.task_id)
+            state = encode_record(task.state_record())
+            if old is None:
+                connection.execute(
+                    "INSERT INTO upload_queue_tasks VALUES (?, ?, ?)",
+                    (*identity, encode_record(task.manifest_record())),
+                )
+                connection.execute("INSERT INTO upload_queue_task_states VALUES (?, ?, ?)", (*identity, state))
+            else:
+                if old.manifest_digest != task.manifest_digest:
+                    raise QueueRecoveryConflict("不能修改已入队任务的清单")
+                updated = connection.execute(
+                    "UPDATE upload_queue_task_states SET state=? WHERE queue_key=? AND task_id=?",
+                    (state, *identity),
+                )
+                if updated.rowcount != 1:
+                    raise self._disk_conflict("磁盘上的队列任务已丢失")
+        connection.executemany("DELETE FROM upload_queue_tasks WHERE queue_key=? AND task_id=?",
+                               ((self._queue_key, key) for key in previous))
+        connection.executemany("DELETE FROM queue_album_receipts WHERE task_id=?", ((key,) for key in previous))
+
     def _database_tasks(self, connection, raw):
-        tasks = self._read_tasks(raw)
-        return tuple(self._incorporate_receipts(connection, task) for task in tasks)
+        if raw["schema_version"] != 2 or type(raw["paused"]) is not bool:
+            raise ValueError("队列数据库版本或格式不受支持")
+        ids = raw["task_ids"]
+        records = {key: (manifest, state) for key, manifest, state in connection.execute(
+            "SELECT task_id, manifest, state FROM upload_queue_tasks "
+            "LEFT JOIN upload_queue_task_states USING (queue_key, task_id) WHERE queue_key=?", (self._queue_key,)
+        )}
+        if (not isinstance(ids, list) or not all(isinstance(key, str) for key in ids)
+                or len(ids) != len(records) or set(ids) != records.keys()):
+            raise ValueError("队列顺序与已保存的任务不一致")
+        tasks = []
+        for key in ids:
+            manifest, state = map(json.loads, records[key])
+            if manifest["task_id"] != key or "manifest_digest" not in manifest or manifest.keys() & state.keys():
+                raise ValueError("队列任务清单或状态格式无效")
+            task = UploadTask.from_record({**manifest, **state})
+            tasks.append(self._incorporate_receipts(connection, task))
+        return tuple(tasks)
 
     @staticmethod
     def _incorporate_receipts(connection, task):
@@ -145,14 +200,11 @@ class UploadQueue:
         self._revision += 1
 
     def _commit(self, tasks, paused):
-        raw = self._record(tasks, paused)
         if self.database is None:
-            atomic_write_json(self.path, raw)
+            atomic_write_json(self.path, self._record(tasks, paused))
         else:
             with self.database.write() as connection:
-                self._write_database(connection, raw)
-                removed = {task.task_id for task in self.tasks} - {task.task_id for task in tasks}
-                connection.executemany("DELETE FROM queue_album_receipts WHERE task_id=?", ((key,) for key in removed))
+                self._write_database(connection, tasks, paused)
         self._publish(tasks, paused)
 
     @_queue_write
@@ -230,7 +282,7 @@ class UploadQueue:
                 for task, expected in verified:
                     if verify_delivery(task, self.runtime_paths, database=self.database) != expected:
                         raise QueueRecoveryConflict("上传断点已变化，请重新验证任务")
-                self._write_database(connection, self._record(tasks, paused=True))
+                self._write_database(connection, tasks, paused=True)
             self._publish(tasks, paused=True)
             return
         previous = self._read_recovery_queue()

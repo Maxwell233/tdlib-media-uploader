@@ -1098,6 +1098,8 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
     assert page._album_rows["alb_fail"].excluded is True
     assert page._album_rows["alb_fail"].delivery_status == "失败"
     # Completed leaf inside 部分完成 remains "已完成", while unfinished leaf reflects exclusion.
+    select_album("alb_partial")
+    page.tree.expand(page.tree.currentIndex())
     assert page._file_rows[stable_path(files[3])].values[0] == "已完成"
     assert page._file_rows[stable_path(files[3])].excluded is False
     assert page._file_rows[stable_path(files[4])].values[0] == "失败 · 已排除"

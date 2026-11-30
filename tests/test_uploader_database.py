@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,9 +10,9 @@ from conftest import task_for
 from tdlib_media_uploader.core.filesystem import stable_path
 from tdlib_media_uploader.core.upload_journal import CONFIRMED, CORRUPT, InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
-from tdlib_media_uploader.core.uploader_database import UploaderDatabase
+from tdlib_media_uploader.core.uploader_database import UploaderDatabase, encode_record
 from tdlib_media_uploader.gui import cache_service
-from tdlib_media_uploader.upload.queue import TaskStatus
+from tdlib_media_uploader.upload.queue import TaskStatus, UploadTask
 from tdlib_media_uploader.upload.queue_store import UploadQueue
 
 
@@ -62,6 +63,43 @@ class DatabaseStorageTest(unittest.TestCase):
         self.assertFalse(json.loads(queue_path.read_text(encoding="utf-8"))["paused"])
         with reopened.read() as connection:
             self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+
+    def test_migrate_old_sqlite_queue_and_write_only_changed_state(self):
+        path = self.root / "upload_queue.json"
+        database = UploaderDatabase(self.root / "uploader.db")
+        queue_key = database.key(path)
+        first = task_for(self.root / "first", caption="保存的标题")
+        second = task_for(self.root / "second")
+        old_header = encode_record(UploadQueue._record((first, second), paused=True))
+        confirmed = stable_path(first.items[0].path)
+        with database.write() as connection:
+            connection.execute("INSERT INTO upload_queues VALUES (?, ?)", (queue_key, old_header))
+            connection.execute("INSERT INTO queue_album_receipts VALUES (?, ?, ?)",
+                               (first.task_id, first.plans[0].key, encode_record([confirmed])))
+            connection.execute(
+                "CREATE TRIGGER fail_queue_migration BEFORE INSERT ON upload_queue_task_states "
+                "BEGIN SELECT RAISE(ABORT, 'disk write failed'); END"
+            )
+        failed = UploadQueue(path, database=database)
+        self.assertIn("disk write failed", failed.error)
+        with database.write() as connection:
+            self.assertEqual(connection.execute("SELECT metadata FROM upload_queues").fetchone()[0], old_header)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM upload_queue_tasks").fetchone()[0], 0)
+            connection.execute("DROP TRIGGER fail_queue_migration")
+
+        store = UploadQueue(path, database=database)
+        self.assertIsNone(store.error)
+        self.assertEqual(store.tasks, (replace(first, confirmed_paths=(confirmed,)), second))
+        with patch.object(UploadTask, "manifest_record", side_effect=AssertionError("rewrote manifest")):
+            with patch.object(UploadTask, "state_record", side_effect=AssertionError("rewrote task state")):
+                store.move_to_top(second.task_id)
+                store.set_paused(False)
+            running = store.start(store.prepare(store.tasks[0]))
+        reopened = UploadQueue(path, recover=lambda task: replace(task, status=TaskStatus.INTERRUPTED),
+                               database=database)
+        self.assertIsNone(reopened.error)
+        self.assertTrue(reopened.paused)
+        self.assertEqual(reopened.tasks, (replace(running, status=TaskStatus.INTERRUPTED), store.tasks[1]))
 
     def test_failed_receipt_rolls_back_checkpoint_and_keeps_confirmed_protection(self):
         database = UploaderDatabase(self.root / "uploader.db")

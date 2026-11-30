@@ -276,6 +276,44 @@ def test_caption_editor_tree_and_queue_use_the_same_pending_items(tmp_path, qt_a
     assert row.tooltips[1].startswith("编辑后的标题\n1. photo-2-")
 
 
+def test_preview_search_finds_unloaded_members_and_preserves_album_order(tmp_path, qt_app):
+    root = tmp_path / "source"
+    first = _item(_seed(root / "videos" / "opening.mp4"), root, "video")
+    match = _item(_seed(root / "videos" / "hidden-needle.mp4"), root, "video")
+    another = _item(_seed(root / "other" / "unrelated.mp4"), root, "video")
+    plans = (
+        _plan("match", root, (first, match), kind="video", group_label="videos"),
+        _plan("other", root, (another,), kind="video", group_label="other"),
+    )
+    page = UploadPage("video")
+    page.set_result(_preview_for(root, plans))
+    assert not page._file_rows
+
+    page.search_edit.setText("hidden-needle")
+    page._filter_preview()
+    proxy = page.tree.model()
+    assert proxy.rowCount() == 1
+    group = proxy.index(0, 0)
+    album = proxy.index(0, 0, group)
+    assert proxy.rowCount(album) == 0
+    assert proxy.hasChildren(album)
+    assert not page._file_rows
+    page.tree.expand(album)
+    assert proxy.rowCount(album) == 1
+    assert proxy.index(0, 3, album).data() == "videos/hidden-needle.mp4"
+    assert page.result["plans"] == plans
+    assert page.result["pending_files"] == 3
+
+    page.search_edit.clear()
+    page._filter_preview()
+    group = proxy.index(0, 0)
+    album = proxy.index(0, 0, group)
+    assert [proxy.index(i, 3, album).data() for i in range(2)] == [
+        "videos/opening.mp4", "videos/hidden-needle.mp4",
+    ]
+    assert len(page._file_rows) == 2
+
+
 class _Sink:
     def __init__(self):
         self.events = []
