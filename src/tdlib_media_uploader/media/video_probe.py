@@ -12,17 +12,16 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 from typing import Any
 
-from ..config.paths import APP_DATA_DIR, RESOURCE_DIR
 from ..core.filesystem import display_path, file_snapshot, stable_path
 from ..core.uploader_database import load_media_metadata, store_media_metadata
+from ..processes.media_tools import find_ffmpeg as _find_ffmpeg, find_ffprobe as _find_ffprobe
+from ..processes.media_tools import hidden_subprocess_kwargs as _hidden_subprocess_kwargs
 from ..processes.runner import run_cancellable_process
 from .runtime import pipeline_config
 
-PROJECT_DIR = RESOURCE_DIR
 
 
 @dataclass(frozen=True)
@@ -67,77 +66,6 @@ class VideoMediaInfo(Mapping[str, Any]):
 
     def __len__(self) -> int:
         return 11
-
-
-def _hidden_subprocess_kwargs() -> dict:
-    if os.name != "nt":
-        return {}
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = subprocess.SW_HIDE
-    return {
-        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        "startupinfo": startupinfo,
-    }
-
-
-def _find_ffmpeg() -> str | None:
-    configured = os.environ.get("IMAGEIO_FFMPEG_EXE", "").strip()
-    if configured and Path(configured).is_file():
-        return str(Path(configured).resolve())
-
-    names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)
-    candidates = [
-        PROJECT_DIR / "tools" / "ffmpeg" / names[0],
-        PROJECT_DIR / "tools" / names[0],
-        PROJECT_DIR / names[0],
-        APP_DATA_DIR / "tools" / "ffmpeg" / names[0],
-        APP_DATA_DIR / "tools" / names[0],
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate.resolve())
-
-    which_ffmpeg = shutil.which("ffmpeg")
-    if which_ffmpeg:
-        return which_ffmpeg
-
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and Path(exe).is_file():
-            return str(Path(exe).resolve())
-    except Exception:
-        pass
-    return None
-
-
-def _find_ffprobe() -> str | None:
-    """Find ffprobe binary following portable, environment, and system fallback order."""
-    for env_var in ("TDLIB_FFPROBE_EXE", "IMAGEIO_FFPROBE_EXE"):
-        configured = os.environ.get(env_var, "").strip()
-        if configured and Path(configured).is_file():
-            return str(Path(configured).resolve())
-
-    ffmpeg_exe = _find_ffmpeg()
-    name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
-    if ffmpeg_exe:
-        sibling = Path(ffmpeg_exe).with_name(name)
-        if sibling.is_file():
-            return str(sibling.resolve())
-
-    candidates = [
-        PROJECT_DIR / "tools" / "ffmpeg" / name,
-        PROJECT_DIR / "tools" / name,
-        PROJECT_DIR / name,
-        APP_DATA_DIR / "tools" / "ffmpeg" / name,
-        APP_DATA_DIR / "tools" / name,
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate.resolve())
-
-    return shutil.which("ffprobe")
 
 
 def _parse_fps(value: str | None) -> float | None:

@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -29,6 +28,8 @@ from ..core.concurrency import cancelable_sleep
 from ..core.filesystem import display_path, file_snapshot, is_network_path, io_worker_count, iter_files, stable_path, validate_scan_root
 from ..core.sorting import media_path_sort, relative_name as stable_relative_name
 from ..core.uploader_database import load_media_metadata, store_media_metadata
+from ..processes.media_tools import find_ffmpeg
+from ..processes.media_tools import hidden_subprocess_kwargs as _hidden_subprocess_kwargs
 from ..processes.runner import run_cancellable_process
 from ..core.readiness import raise_for_file_readiness, wait_for_file_ready
 from .artifact_cache import record_cache_access
@@ -45,7 +46,7 @@ from ..config import loader as cfg
 from ..core.concurrency import ContextExecutor
 from .runtime import pipeline_config, pipeline_locals, pipeline_paths_lock
 from ..telegram.tdlib_common import HeadlessUI, formatted_text
-from ..config.paths import APP_DATA_DIR, RESOURCE_DIR, VIDEO_STATE_DIR, THUMBNAIL_CACHE_DIR
+from ..config.paths import VIDEO_STATE_DIR, THUMBNAIL_CACHE_DIR
 from ..upload.staging import should_stage, stage_file
 from .video_probe import (
     VideoMediaInfo,
@@ -54,7 +55,6 @@ from .video_probe import (
     probe_video,
 )
 
-PROJECT_DIR = RESOURCE_DIR
 STATE_DIR = VIDEO_STATE_DIR
 THUMB_CACHE_DIR = THUMBNAIL_CACHE_DIR
 LAST_SCAN_ERRORS: list[str] = []
@@ -63,21 +63,6 @@ LAST_SCAN_SIZE_SKIPS: list[dict] = []
 LAST_SCAN_PREMIUM_REQUIRED: list[dict] = []
 LAST_SCAN_SNAPSHOTS: dict[str, tuple[int, int]] = {}
 STAGED_UPLOAD_PATHS: dict[str, Path] = {}
-
-
-def _hidden_subprocess_kwargs() -> dict:
-    """Return Windows process flags that prevent a console window flash."""
-
-    if os.name != "nt":
-        return {}
-
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = 0
-    return {
-        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        "startupinfo": startupinfo,
-    }
 
 
 def _patch_imageio_process_flags() -> None:
@@ -114,37 +99,7 @@ def _patch_imageio_process_flags() -> None:
 _patch_imageio_process_flags()
 
 
-def _find_ffmpeg_override() -> str | None:
-    """Find the LGPL FFmpeg supplied by a portable build or the user.
-
-    imageio-ffmpeg's Windows wheel contains its own FFmpeg executable.  That
-    binary is intentionally not used by our release build because its build
-    flags may enable GPL components.  Prefer the verified portable binary,
-    then an explicit environment override, then a system executable.  The
-    environment variable is also how imageio-ffmpeg's reader API receives the
-    selected executable.
-    """
-
-    configured = os.environ.get("IMAGEIO_FFMPEG_EXE", "").strip()
-    if configured and Path(configured).is_file():
-        return str(Path(configured).resolve())
-
-    names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)
-    candidates = [
-        PROJECT_DIR / "tools" / "ffmpeg" / names[0],
-        PROJECT_DIR / "tools" / names[0],
-        PROJECT_DIR / names[0],
-        APP_DATA_DIR / "tools" / "ffmpeg" / names[0],
-        APP_DATA_DIR / "tools" / names[0],
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate.resolve())
-
-    return shutil.which("ffmpeg")
-
-
-_FFMPEG_OVERRIDE = _find_ffmpeg_override()
+_FFMPEG_OVERRIDE = find_ffmpeg(include_wheel=False)
 if _FFMPEG_OVERRIDE:
     # read_frames() resolves its executable through
     # imageio-ffmpeg, so expose the selected binary through its supported

@@ -28,12 +28,13 @@ from ..core.models import (
 )
 
 from .strategy_support import (
+    split_skipped_outcomes,
+    validate_outcome_partition,
     CancelEventBridge as _CancelEventBridge,
     StrategyLogUI,
     build_item_lookup as _shared_item_lookup,
     check_cancelled as _check_cancelled,
     is_cancelled as _cancelled,
-    model_identity as _model_identity,
     raw_snapshot as _shared_raw_snapshot,
     snapshot_item as _snapshot_item,
     state_completed as _shared_state_completed,
@@ -380,17 +381,6 @@ class ImageStrategy:
             )
         )
 
-    @staticmethod
-    def _category(record: Mapping[str, Any]) -> str:
-        category = str(record.get("category", "unreadable") or "unreadable").lower()
-        return "deferred" if category in {
-            "deferred",
-            "changed",
-            "network",
-            "cancelled",
-            "read_failed",
-        } else "failed"
-
     def _normalize_contents(
         self,
         result: Any,
@@ -403,42 +393,13 @@ class ImageStrategy:
         raw_contents, raw_valid, raw_skipped = result
         pending = tuple(plan.pending_items)
         lookup = self._build_item_lookup(pending)
-        ready: list[MediaItem] = []
-        deferred: list[MediaItem] = []
-        failed: list[MediaItem] = []
-        errors: list[str] = []
-        pending_lookup = {_model_identity(item): item for item in pending}
-        if len(pending_lookup) != len(pending):
-            raise ValueError("Album 待上传项 identity 重复")
-        seen: set[tuple[object, ...]] = set()
-
-        def add(item: MediaItem, bucket: list[MediaItem]) -> None:
-            identity = _model_identity(item)
-            if identity not in pending_lookup:
-                raise ValueError("legacy image builder 返回了不属于当前 Album 的项")
-            if identity in seen:
-                raise ValueError("legacy image builder 重复返回了 item outcome")
-            seen.add(identity)
-            bucket.append(item)
-
-        for raw in raw_valid or ():
-            add(self._resolve_item(raw, pending, lookup), ready)
-        for raw_record in raw_skipped or ():
-            if not isinstance(raw_record, Mapping):
-                raise TypeError("legacy image builder 返回了无效 skipped record")
-            raw_item = raw_record.get("item", raw_record.get("path"))
-            item = self._resolve_item(raw_item, pending, lookup)
-            add(item, deferred if self._category(raw_record) == "deferred" else failed)
-            reason = str(raw_record.get("reason", "") or "").strip()
-            if reason:
-                errors.append(reason)
-
-        missing = [item for item in pending if _model_identity(item) not in seen]
-        if missing:
-            raise ValueError(
-                "legacy image builder 未覆盖全部待上传项："
-                + ", ".join(str(item.path) for item in missing)
-            )
+        ready = tuple(self._resolve_item(raw, pending, lookup) for raw in raw_valid or ())
+        builder = "legacy image builder"
+        deferred, failed, errors = split_skipped_outcomes(
+            raw_skipped, lambda record: self._resolve_item(record.get("item", record.get("path")), pending, lookup),
+            builder=builder, strip_category=False,
+        )
+        validate_outcome_partition(pending, (ready, deferred, failed), builder=builder)
         return ContentBuildResult(
             contents=tuple(raw_contents or ()),
             ready_items=tuple(ready),

@@ -11,7 +11,6 @@ TDLib adapters; in-memory stores support standalone engine use and tests.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import Future, wait
 from dataclasses import dataclass, field, replace
 import hashlib
 from itertools import chain
@@ -20,11 +19,9 @@ import time
 from uuid import uuid4
 import json
 from pathlib import Path
-import threading
 from typing import Any, Protocol
 
-from ..core.concurrency import CancellationRequested, UploadPreparationExecutor, cancelable_sleep
-from ..core.filesystem import io_worker_count
+from ..core.concurrency import CancellationRequested, cancelable_sleep
 from ..core.compat import call_supported as _call_supported
 from ..telegram.send_result import SendRequestRejected
 from .delivery import _as_ids, _ObservedSend, _normalize_send_result, _normalize_status
@@ -45,6 +42,7 @@ from ..core.models import (
     UploadRunResult,
 )
 from .planner import item_identity, restrict_plan, validate_plan
+from .prefetch import AlbumPrefetch, _is_cancel_requested, _stop_after_current_requested
 from .preflight import preflight_plan
 from .prepared_media import PreparedMedia, SourceChanged, capture_prepared_media
 from .retry import AlbumRetryPolicy, target_send_gate
@@ -126,56 +124,6 @@ class _NullEventSink:
         return None
 
 
-class _PrefetchEventSink:
-    """Keep speculative and cancelled preparation from overwriting live progress."""
-
-    def __init__(self, target_sink: EventSink | None, token: CancelToken, *, show_progress: bool):
-        self.target_sink = target_sink
-        self.token = token
-        self.show_progress = show_progress
-
-    def emit(self, event: Any) -> None:
-        if self.token.is_cancelled() or (not self.show_progress and isinstance(event, ProgressEvent)):
-            return
-        if self.target_sink is not None:
-            emit = getattr(self.target_sink, "emit", None)
-            if callable(emit):
-                try:
-                    emit(event)
-                except Exception:
-                    pass
-
-
-class _PrefetchCancelToken:
-    """Cancel background preparation on either run cancellation or safe stop."""
-
-    def __init__(self, parent: CancelToken | None):
-        self.parent = parent
-        self._cancelled = threading.Event()
-
-    def cancel(self) -> None:
-        self._cancelled.set()
-
-    @property
-    def event(self):
-        return self
-
-    def is_set(self) -> bool:
-        return self.is_cancelled()
-
-    def is_cancelled(self) -> bool:
-        return (
-            self._cancelled.is_set()
-            or _is_cancel_requested(self.parent)
-            or _stop_after_current_requested(self.parent)
-        )
-
-    def raise_if_cancelled(self) -> None:
-        if self.is_cancelled():
-            raise UploadCancelled("后台预取已取消")
-
-
-
 def _stable_target(target: Mapping[str, Any] | None) -> str:
     try:
         value = canonical_target(dict(target or {})) or dict(target or {})
@@ -220,22 +168,6 @@ def _item_payload(item: MediaItem) -> dict[str, Any]:
         "capture_time": item.capture_time,
     }
 
-
-
-def _is_cancel_requested(token: CancelToken) -> bool:
-    checker = getattr(token, "is_cancelled", None)
-    if callable(checker):
-        return bool(checker())
-    return bool(getattr(token, "cancelled", False))
-
-
-def _stop_after_current_requested(token: CancelToken) -> bool:
-    """Return whether the caller requested a cooperative Album-boundary stop."""
-
-    checker = getattr(token, "stop_after_current", None)
-    if callable(checker):
-        return bool(checker())
-    return bool(getattr(token, "stop_after_current_requested", False))
 
 
 def _is_cancel_error(error: BaseException, token: CancelToken) -> bool:
@@ -1263,6 +1195,58 @@ class UploadEngine:
         except Exception as exc:
             raise _JournalProtectionError(f"清理未发送的 PREPARED 记录失败：{exc}") from exc
 
+    def _persist_confirmation(self, prep, observed, context, state, journal):
+        """Keep durable send protection until checkpoints and receipts are saved."""
+        plan = prep.plan
+        ids = observed.succeeded_ids or observed.message_ids
+        try:
+            self._journal_call(journal, "mark_confirmed", context.kind, plan.key, ids, target=context.target)
+        except Exception as error:
+            return UploadBatchResult(
+                plan.key, BatchStatus.UNKNOWN, message_ids=observed.message_ids,
+                error=f"Album {plan.key} 无法写入 CONFIRMED 日志：{error}", failure_stage="unknown",
+            ), False
+
+        finalize_error = None
+        try:
+            complete_album = getattr(journal, "complete_album", None)
+            committed = callable(complete_album) and complete_album(
+                state, [_item_payload(item) for item in prep.ready_items], ids,
+                kind=context.kind, album_key=plan.key, target=context.target, queue_task_id=context.queue_task_id,
+            )
+            if not committed:
+                self._state_mark_completed(state, prep.ready_items, ids)
+        except Exception as error:
+            return UploadBatchResult(
+                plan.key, BatchStatus.CONFIRMED, message_ids=ids, confirmed_items=prep.ready_items,
+                error=f"Album {plan.key} 状态保存失败：{error}", failure_stage="persistence",
+            ), False
+
+        if not committed:
+            try:
+                self._journal_call(journal, "finalize", context.kind, plan.key, target=context.target)
+            except Exception as error:
+                finalize_error = f"Album {plan.key} 日志确认失败：{error}"
+        return UploadBatchResult(
+            plan.key, BatchStatus.CONFIRMED, message_ids=ids, confirmed_items=prep.ready_items,
+            error=finalize_error, failure_stage="persistence" if finalize_error else None,
+        ), True
+
+    def _cleanup_confirmed_media(self, prep, context, errors):
+        if context.stager is not None:
+            try:
+                self._cleanup(context.stager, prep.effective_plan, context, confirmed=True)
+            except Exception as error:
+                errors.append(f"Album {prep.plan.key} 暂存清理失败：{error}")
+
+        if prep.managed_processed_paths:
+            try:
+                from ..media.video_prepare import cleanup_processed_group
+
+                cleanup_processed_group(prep.plan.key, prep.managed_processed_paths)
+            except Exception as error:
+                errors.append(f"Album {prep.plan.key} 临时视频清理失败：{error}")
+
     def run(
         self,
         strategy: MediaStrategy,
@@ -1430,47 +1414,17 @@ class UploadEngine:
             if self.prefetch_next is not None
             else bool(run_context.metadata.get("prefetch_next", False))
         )
-        slots = max(1, int(run_context.metadata.get("prefetch_slots", 3)))
-        byte_limit = max(1, int(run_context.metadata.get("prefetch_max_bytes", 8 * 1024 ** 3)))
-        worker_count = io_worker_count(
-            run_context.source_root,
-            local=run_context.metadata.get("io_workers_local", 4),
-            network=run_context.metadata.get("io_workers_network", 2),
-        )
-        io_executor = UploadPreparationExecutor(worker_count, "tdlib-media-io")
-        run_context = replace(run_context, metadata={**run_context.metadata, "io_executor": io_executor})
-        executor = UploadPreparationExecutor(slots if prefetch_enabled else 1, "tdlib-prepare")
-        prefetched: dict[int, tuple[Future[_PreparedBatch], _PrefetchCancelToken, int]] = {}
-        reserved_bytes = 0
-        next_index = 0
-        consumed_index: int | None = None
-        active_prep = None
-
-        def schedule(index, plan, amount, *, show_progress):
-            prefetch_token = _PrefetchCancelToken(token)
-            prefetch_sink = _PrefetchEventSink(sink, prefetch_token, show_progress=show_progress)
-            prefetch_context = replace(run_context, cancel_token=prefetch_token, event_sink=prefetch_sink)
-            future = executor.submit(
-                self._prepare_plan, strategy, plan, prefetch_context,
-                state, journal, prefetch_token, prefetch_sink, kind,
+        def prepare_album(plan, context):
+            return self._prepare_plan(
+                strategy, plan, context, state, journal, context.cancel_token, context.event_sink, kind,
             )
-            slot = (future, prefetch_token, amount)
-            prefetched[index] = slot
-            return slot
 
-        def refill():
-            nonlocal next_index, reserved_bytes
-            if not prefetch_enabled:
-                return
-            while (next_index < len(plans) and len(prefetched) < slots
-                   and not (_is_cancel_requested(token) or _stop_after_current_requested(token))):
-                next_plan = plans[next_index]
-                amount = candidate_bytes[next_index]
-                if reserved_bytes + amount > byte_limit:
-                    return
-                schedule(next_index, next_plan, amount, show_progress=next_index == 0)
-                reserved_bytes += amount
-                next_index += 1
+        prefetch = AlbumPrefetch(
+            run_context, plans, candidate_bytes, enabled=prefetch_enabled,
+            prepare=prepare_album, discard=self._cancel_prefetch,
+        )
+        run_context = prefetch.context
+        active_prep = None
 
         try:
             primary = ((index, plan, False) for index, plan in enumerate(plans))
@@ -1479,9 +1433,7 @@ class UploadEngine:
                 if active_prep is not None and active_prep.remote_album is not None:
                     active_prep.remote_album.close()
                 active_prep = None
-                if consumed_index is not None:
-                    reserved_bytes -= prefetched.pop(consumed_index)[2]
-                    consumed_index = None
+                prefetch.release()
                 if _stop_after_current_requested(token) or _is_cancel_requested(token):
                     cancelled = True
                     break
@@ -1501,25 +1453,10 @@ class UploadEngine:
                     if cancelled:
                         break
 
-                if not tail_retry:
-                    refill()
-                slot = None if tail_retry else prefetched.get(plan_index)
-                if slot is None:
-                    # Prepare Albums larger than the entire budget only when
-                    # active, outside the speculative buffer.
-                    if not tail_retry:
-                        next_index = plan_index + 1
-                    slot = schedule(plan_index, plan, 0, show_progress=True)
-
-                prefetch_future = slot[0]
-                while not prefetch_future.done() and not (
-                    _is_cancel_requested(token) or _stop_after_current_requested(token)
-                ):
-                    wait((prefetch_future,), timeout=0.05)
-                if _is_cancel_requested(token) or _stop_after_current_requested(token):
+                prefetch_future = prefetch.next_future(plan_index, plan, tail_retry=tail_retry)
+                if prefetch_future is None:
                     cancelled = True
                     break
-                consumed_index = plan_index
                 try:
                     prep = prefetch_future.result()
                 except Exception as exc:
@@ -1754,108 +1691,20 @@ class UploadEngine:
                         break
                     continue
 
-                try:
-                    self._journal_call(
-                        journal,
-                        "mark_confirmed",
-                        kind,
-                        plan.key,
-                        observed.succeeded_ids or observed.message_ids,
-                        target=run_context.target,
-                    )
-                except Exception as journal_error:
-                    message = f"Album {plan.key} 无法写入 CONFIRMED 日志：{journal_error}"
-                    errors.append(message)
-                    record_batch(
-                        UploadBatchResult(
-                            plan.key,
-                            BatchStatus.UNKNOWN,
-                            message_ids=observed.message_ids,
-                            error=message,
-                            failure_stage="unknown",
-                        ),
-                        prep,
-                    )
-                    ambiguous = True
-                    if (paused := should_pause(unknown=True)):
-                        break
-                    continue
-
-                ids = observed.succeeded_ids or observed.message_ids
-                try:
-                    complete_album = getattr(journal, "complete_album", None)
-                    committed = callable(complete_album) and complete_album(
-                        state, [_item_payload(item) for item in ready_items], ids,
-                        kind=kind, album_key=plan.key, target=run_context.target,
-                        queue_task_id=run_context.queue_task_id,
-                    )
-                    if not committed:
-                        self._state_mark_completed(state, ready_items, ids)
-                except Exception as state_error:
-                    # CONFIRMED remains durable and blocks a duplicate until the
-                    # checkpoint can be repaired; do not finalize this journal.
-                    message = f"Album {plan.key} 状态保存失败：{state_error}"
-                    errors.append(message)
-                    confirmed_recovery_failed = True
-                    record_batch(
-                        UploadBatchResult(
-                            plan.key,
-                            BatchStatus.CONFIRMED,
-                            message_ids=ids,
-                            confirmed_items=ready_items,
-                            error=message,
-                            failure_stage="persistence",
-                        ),
-                        prep,
-                    )
-                    if (paused := should_pause(unknown=True)):
-                        break
-                    continue
-
-                finalize_error = None
-                if not committed:
-                    try:
-                        self._journal_call(
-                            journal,
-                            "finalize",
-                            kind,
-                            plan.key,
-                            target=run_context.target,
-                        )
-                    except Exception as cleanup_error:
-                        finalize_error = f"Album {plan.key} 日志确认失败：{cleanup_error}"
-                        errors.append(finalize_error)
+                batch, checkpoint_saved = self._persist_confirmation(prep, observed, run_context, state, journal)
+                if batch.error:
+                    errors.append(batch.error)
+                    if batch.status is BatchStatus.UNKNOWN:
+                        ambiguous = True
+                    else:
                         confirmed_recovery_failed = True
+                record_batch(batch, prep)
+                if not checkpoint_saved:
+                    if (paused := should_pause(unknown=True)):
+                        break
+                    continue
 
-                record_batch(
-                    UploadBatchResult(
-                        plan.key,
-                        BatchStatus.CONFIRMED,
-                        message_ids=ids,
-                        confirmed_items=ready_items,
-                        error=finalize_error,
-                        failure_stage="persistence" if finalize_error else None,
-                    ),
-                    prep,
-                )
-
-                if run_context.stager is not None:
-                    try:
-                        self._cleanup(
-                            run_context.stager,
-                            effective_plan,
-                            run_context,
-                            confirmed=True,
-                        )
-                    except Exception as cleanup_error:
-                        errors.append(f"Album {plan.key} 暂存清理失败：{cleanup_error}")
-
-                if prep.managed_processed_paths:
-                    try:
-                        from ..media.video_prepare import cleanup_processed_group
-                        cleanup_processed_group(plan.key, prep.managed_processed_paths)
-                    except Exception as cleanup_error:
-                        errors.append(f"Album {plan.key} 临时视频清理失败：{cleanup_error}")
+                self._cleanup_confirmed_media(prep, run_context, errors)
                 confirmed_count += 1
                 confirmed = getattr(run_context.sender, "confirmed", None)
                 if callable(confirmed):
@@ -1876,21 +1725,12 @@ class UploadEngine:
                 )
                 if cancelled:
                     break
-                if finalize_error and (paused := should_pause(unknown=True)):
+                if batch.error and (paused := should_pause(unknown=True)):
                     break
         finally:
             if active_prep is not None and active_prep.remote_album is not None:
                 active_prep.remote_album.close()
-            pending_unconsumed: list[Future[_PreparedBatch]] = []
-            for index, (future, prefetch_token, _) in prefetched.items():
-                if index != consumed_index:
-                    self._cancel_prefetch(future, prefetch_token, run_context)
-                    if not future.done():
-                        pending_unconsumed.append(future)
-            if pending_unconsumed and not _is_cancel_requested(token):
-                wait(pending_unconsumed, timeout=1.0)
-            executor.shutdown(wait=False, cancel_futures=True)
-            io_executor.shutdown(wait=False, cancel_futures=True)
+            prefetch.close()
 
         for _, batch, items, _ in delayed_failures.values():
             record_batch(batch, failed=items)

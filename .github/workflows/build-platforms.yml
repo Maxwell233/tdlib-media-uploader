@@ -93,6 +93,18 @@ jobs:
             Copy-Item -LiteralPath $sourceFfmpeg.FullName -Destination $ffmpegPath -Force
             Copy-Item -LiteralPath $sourceFfprobe.FullName -Destination $ffprobePath -Force
             Copy-Item -LiteralPath $sourceLicense.FullName -Destination $ffmpegLicensePath -Force
+            $mediaLibraries = @(Get-ChildItem -LiteralPath $sourceFfmpeg.DirectoryName -Filter "*.dll" -File)
+            if ($mediaLibraries.Count -eq 0) { throw "FFmpeg 共享构建缺少运行库" }
+            foreach ($library in $mediaLibraries) {
+              Copy-Item -LiteralPath $library.FullName -Destination $ffmpegStage -Force
+            }
+            @(
+              "Build: $ffmpegTag / $ffmpegArchiveName"
+              "SHA-256: $ffmpegSha256"
+              "Download: $ffmpegUrl"
+              "FFmpeg source revision: https://github.com/FFmpeg/FFmpeg/tree/7adfbe40dcde598f93a6963d2f7b22cd75202ccc"
+              "Build sources: https://github.com/FFmpeg-Builds/FFmpeg-Builds"
+            ) | Set-Content -LiteralPath (Join-Path $ffmpegStage "BUILD_INFO.txt") -Encoding utf8
           }
           finally {
             if (Test-Path -LiteralPath $extractPath) { Remove-Item -LiteralPath $extractPath -Recurse -Force }
@@ -146,6 +158,7 @@ jobs:
           $zipPath = Join-Path $projectDir "dist\TDLib.Media.Uploader-v$version-windows-x64.zip"
           Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path (Join-Path $distDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+          Write-Host "Windows ZIP bytes: $((Get-Item -LiteralPath $zipPath).Length)"
 
       - name: Validate Windows x64 package
         shell: pwsh
@@ -203,17 +216,42 @@ jobs:
           Write-Host "Validated: $exe"
           Write-Host "Validated: $($archive.FullName)"
 
-      - name: Run packaged self-test
+      - name: Test extracted Windows ZIP and bundled media tools
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $exe = (Resolve-Path -LiteralPath "dist\TDLib Media Uploader\TDLib Media Uploader.exe").Path
+          $ErrorActionPreference = "Stop"
+          $archive = Get-ChildItem -LiteralPath "dist" -Filter "TDLib.Media.Uploader-v*.zip" | Select-Object -First 1
+          $extracted = Join-Path $env:RUNNER_TEMP "tdlib-extracted-zip"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $extracted
+          $exe = Join-Path $extracted "TDLib Media Uploader.exe"
           if (-not (Test-Path -LiteralPath $exe)) { throw "EXE not found: $exe" }
+          $fixture = (Resolve-Path -LiteralPath "tests/fixtures/remux_h264_aac.mp4").Path
+          $ffmpeg = Join-Path $extracted "_internal/tools/ffmpeg/ffmpeg.exe"
+          $ffprobe = Join-Path $extracted "_internal/tools/ffmpeg/ffprobe.exe"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:IMAGEIO_FFMPEG_EXE, Env:TDLIB_FFPROBE_EXE, Env:IMAGEIO_FFPROBE_EXE -ErrorAction SilentlyContinue
+          Push-Location -LiteralPath $extracted
+          try {
+            $cover = Join-Path $env:RUNNER_TEMP "tdlib-smoke-cover.jpg"
+            $remux = Join-Path $env:RUNNER_TEMP "tdlib-smoke-remux.mp4"
+            & $ffmpeg -v error -y -i $fixture -frames:v 1 -update 1 $cover
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cover)) { throw "Bundled FFmpeg thumbnail failed" }
+            & $ffmpeg -v error -y -i $fixture -c copy $remux
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $remux)) { throw "Bundled FFmpeg remux failed" }
+            $probe = & $ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of json $remux
+            if ($LASTEXITCODE -ne 0 -or (($probe -join [Environment]::NewLine) | ConvertFrom-Json).streams[0].codec_name -ne "h264") {
+              throw "Bundled FFprobe did not detect the expected video stream"
+            }
+          }
+          finally {
+            Pop-Location
+          }
           $stdoutPath = Join-Path $env:RUNNER_TEMP "tdlib-self-test.stdout"
           $stderrPath = Join-Path $env:RUNNER_TEMP "tdlib-self-test.stderr"
           Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
-          $process = Start-Process -FilePath $exe -ArgumentList @("--self-test") -Wait -PassThru `
+          $process = Start-Process -FilePath $exe -WorkingDirectory $extracted -ArgumentList @("--self-test") -Wait -PassThru `
             -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
           $stdout = if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath -Raw } else { "" }
           $stderr = if (Test-Path -LiteralPath $stderrPath) { Get-Content -LiteralPath $stderrPath -Raw } else { "" }

@@ -41,6 +41,7 @@ from ..core.models import (
 from ..media import ImageStrategy, MixedStrategy, VideoStrategy
 from ..media.artifact_cache import prune_media_artifacts
 from ..media.runtime import media_scope, pipeline_value
+from ..core.models import media_item_record as _legacy_item
 from ..core.source_snapshot import validate_snapshots
 from ..telegram.send_result import SendResult
 from ..upload.retry import AlbumRetryPolicy, QueueSendPolicy
@@ -297,25 +298,6 @@ def _scan_v2(normalized, root, target, config, runtime_paths, cancel_event, prog
         tuple(pipeline_value(legacy, "LAST_SCAN_SIZE_SKIPS", ())),
         tuple(pipeline_value(legacy, "LAST_SCAN_IGNORED_ROOT_MEDIA", ())),
     )
-
-
-def _legacy_item(item: MediaItem) -> dict[str, Any]:
-    metadata = dict(item.metadata) if isinstance(item.metadata, Mapping) else {}
-    metadata.update(
-        {
-            "path": item.path,
-            "source_root": item.source_root,
-            "media_kind": item.media_kind,
-            "scan_size": item.snapshot.size,
-            "scan_mtime_ns": item.snapshot.mtime_ns,
-            "capture_time": item.capture_time,
-            "group_name": item.group_name,
-            "month_key": item.month_key,
-            "date_tag": item.date_tag,
-            "fallback": item.fallback,
-        }
-    )
-    return metadata
 
 
 class _ConfirmedStateAdapter:

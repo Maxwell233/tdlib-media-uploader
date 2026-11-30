@@ -32,7 +32,10 @@ from ..core.models import (
     ScanResult,
 )
 
+from ..core.models import media_item_record
 from .strategy_support import (
+    split_skipped_outcomes,
+    validate_outcome_partition,
     CancelEventBridge as _CancelEventBridge,
     StrategyCancelled as _StrategyCancelled,
     build_item_lookup as _shared_item_lookup,
@@ -305,23 +308,7 @@ class VideoStrategy:
             metadata=metadata,
         )
 
-    def _legacy_item(self, item: MediaItem) -> dict[str, Any]:
-        values = dict(item.metadata) if isinstance(item.metadata, Mapping) else {}
-        values.update(
-            {
-                "path": item.path,
-                "source_root": item.source_root,
-                "media_kind": item.media_kind,
-                "scan_size": item.snapshot.size,
-                "scan_mtime_ns": item.snapshot.mtime_ns,
-                "capture_time": item.capture_time,
-                "group_name": item.group_name,
-                "month_key": item.month_key,
-                "date_tag": item.date_tag,
-                "fallback": item.fallback,
-            }
-        )
-        return values
+    _legacy_item = staticmethod(media_item_record)
 
     def _state_completed(self, state: Any, item: MediaItem) -> bool:
         return _shared_state_completed(state, item, self._legacy_item)
@@ -631,11 +618,6 @@ class VideoStrategy:
             )
         )
 
-    @staticmethod
-    def _skip_category(record: Mapping[str, Any]) -> str:
-        category = str(record.get("category", "unreadable") or "unreadable").strip().lower()
-        return "deferred" if category in {"deferred", "changed", "network", "cancelled", "read_failed"} else "failed"
-
     def _normalize_contents(
         self,
         value: Any,
@@ -646,18 +628,6 @@ class VideoStrategy:
 
         pending = tuple(plan.pending_items)
         item_lookup = self._build_item_lookup(pending)
-        pending_lookup = {
-            (
-                self._normalize_path(item.path),
-                item.snapshot.size,
-                item.snapshot.mtime_ns,
-                str(item.media_kind or self.kind),
-            ): item
-            for item in pending
-        }
-        if len(pending_lookup) != len(pending):
-            raise ValueError("Album 待上传项 identity 重复")
-
         def resolve(raw_item: Any) -> MediaItem:
             return self._match_item(raw_item, pending, source_root, item_lookup)
 
@@ -689,41 +659,19 @@ class VideoStrategy:
             raw_contents, raw_valid, raw_skipped = value
             contents = tuple(raw_contents or ())
             ready = tuple(resolve(item) for item in (raw_valid or ()))
-            deferred = []
-            failed = []
-            errors: list[str] = []
-            for raw_record in raw_skipped or ():
-                if not isinstance(raw_record, Mapping):
-                    raise TypeError("legacy video builder 返回了无效 skipped record")
-                raw_item = raw_record.get("item", raw_record.get("path"))
-                if raw_item is None:
+            def resolve_skipped(record):
+                item = record.get("item", record.get("path"))
+                if item is None:
                     raise ValueError("legacy video builder 的 skipped record 缺少 item/path")
-                item = resolve(raw_item)
-                (deferred if self._skip_category(raw_record) == "deferred" else failed).append(item)
-                reason = str(raw_record.get("reason", "") or "").strip()
-                if reason:
-                    errors.append(reason)
-            deferred = tuple(deferred)
-            failed = tuple(failed)
+                return resolve(item)
 
-        seen: set[tuple[object, ...]] = set()
-        for name, values in (
-            ("ready_items", ready),
-            ("deferred_items", deferred),
-            ("failed_items", failed),
-        ):
-            for item in values:
-                item_key = key(item)
-                if item_key not in pending_lookup:
-                    raise ValueError(f"内容构建结果的 {name} 包含不属于当前 Album 的项")
-                if item_key in seen:
-                    raise ValueError("内容构建结果的 item outcome 重复")
-                seen.add(item_key)
+            deferred, failed, errors = split_skipped_outcomes(
+                raw_skipped, resolve_skipped, builder="legacy video builder",
+            )
 
-        pending_keys = set(pending_lookup)
-        if seen != pending_keys:
-            missing = [str(item.path) for item in pending if key(item) not in seen]
-            raise ValueError("legacy video builder 未覆盖全部待上传项：" + ", ".join(missing))
+        validate_outcome_partition(
+            pending, (ready, deferred, failed), builder="legacy video builder", identity=key,
+        )
         if len(contents) != len(ready):
             raise ValueError("legacy video builder 的 contents 数量必须与 ready_items 数量一致")
         return ContentBuildResult(

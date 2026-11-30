@@ -14,6 +14,7 @@ from PySide6.QtCore import QLibraryInfo, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 
 from ..config.paths import DATA_DIR, RESOURCE_DIR
+from ..processes.media_tools import find_ffmpeg as detect_ffmpeg, hidden_subprocess_kwargs
 from ..processes.runner import run_cancellable_process
 
 PROJECT_DIR = RESOURCE_DIR
@@ -62,19 +63,6 @@ def path_text(value: Any) -> str:
     return str(value) if value is not None else ""
 
 
-def hidden_subprocess_kwargs() -> dict[str, Any]:
-    """Prevent a console window when validating tools on Windows."""
-    if os.name != "nt":
-        return {}
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = 0
-    return {
-        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        "startupinfo": startupinfo,
-    }
-
-
 def validate_exiftool_path(value: str, runner=None) -> str:
     """Return a user-facing error when ExifTool cannot answer ``-ver`` quickly."""
     if runner is None:
@@ -119,30 +107,6 @@ def validate_exiftool_path(value: str, runner=None) -> str:
     if not str(result.stdout or "").strip():
         return "ExifTool 未返回版本号，请确认路径指向可执行文件。"
     return ""
-
-
-def detect_ffmpeg() -> str | None:
-    """Detect available FFmpeg executable from environment, bundled tools, or PATH."""
-    import shutil
-    configured = os.environ.get("IMAGEIO_FFMPEG_EXE", "").strip()
-    if configured and Path(configured).is_file():
-        return configured
-    names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)
-    for candidate in (
-        RESOURCE_DIR / "tools" / "ffmpeg" / names[0],
-        DATA_DIR / "tools" / "ffmpeg" / names[0],
-    ):
-        if candidate.is_file():
-            return str(candidate)
-    try:
-        import imageio_ffmpeg
-        if hasattr(imageio_ffmpeg, "get_ffmpeg_exe"):
-            exe = imageio_ffmpeg.get_ffmpeg_exe()
-            if exe and Path(exe).is_file():
-                return str(exe)
-    except Exception:
-        pass
-    return shutil.which("ffmpeg")
 
 
 def prepare_windows_app_identity() -> None:

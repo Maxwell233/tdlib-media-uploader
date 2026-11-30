@@ -69,6 +69,25 @@ class MediaItem:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
+def media_item_record(item: MediaItem) -> dict:
+    values = dict(item.metadata) if isinstance(item.metadata, Mapping) else {}
+    values.update(
+        {
+            "path": item.path,
+            "source_root": item.source_root,
+            "media_kind": item.media_kind,
+            "scan_size": item.snapshot.size,
+            "scan_mtime_ns": item.snapshot.mtime_ns,
+            "capture_time": item.capture_time,
+            "group_name": item.group_name,
+            "month_key": item.month_key,
+            "date_tag": item.date_tag,
+            "fallback": item.fallback,
+        }
+    )
+    return values
+
+
 @dataclass(frozen=True, slots=True)
 class AlbumPlan:
     """A complete, stable Album boundary produced before preflight/upload."""

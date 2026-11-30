@@ -61,10 +61,13 @@ packaged_ffprobe = PROJECT_DIR / "tools" / "ffmpeg" / (
     "ffprobe.exe" if os.name == "nt" else "ffprobe"
 )
 packaged_ffmpeg_license = PROJECT_DIR / "tools" / "ffmpeg" / "LICENSE.txt"
-if packaged_ffmpeg.is_file():
-    binaries.append((str(packaged_ffmpeg), "tools/ffmpeg"))
-if packaged_ffprobe.is_file():
-    binaries.append((str(packaged_ffprobe), "tools/ffmpeg"))
+if os.name == "nt":
+    # The tools are independent executables. Keep their matched DLLs beside
+    # them without pulling a second copy into PyInstaller's dependency graph.
+    media_tools = (packaged_ffmpeg, packaged_ffprobe, *sorted(packaged_ffmpeg.parent.glob("*.dll")))
+    datas.extend((str(path), "tools/ffmpeg") for path in media_tools if path.is_file())
+else:
+    binaries.extend((str(path), "tools/ffmpeg") for path in (packaged_ffmpeg, packaged_ffprobe) if path.is_file())
 if packaged_ffmpeg_license.is_file():
     datas.append((str(packaged_ffmpeg_license), "tools/ffmpeg"))
 ffmpeg_build_info = PROJECT_DIR / "tools" / "ffmpeg" / "BUILD_INFO.txt"

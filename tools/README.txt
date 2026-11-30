@@ -62,7 +62,7 @@ FFmpeg（发布包内置）
 发布的 Windows ZIP 和 macOS DMG 已内置经过许可检查的 LGPL FFmpeg。应用仅支持从发布包
 运行，不提供源码启动方式，也不需要用户自行准备 FFmpeg。
 
-Windows 构建 workflow 使用 FFmpeg-Builds 固定的月底 Windows x64 LGPL 构建，下载或从 CI
+Windows 构建 workflow 使用 FFmpeg-Builds 固定的月底 Windows x64 LGPL 共享库构建，FFmpeg 和 FFprobe 共用同目录下的 DLL。下载或从 CI
 缓存恢复后均校验 SHA-256。上游对月底构建的保留期为两年。macOS 构建 workflow 从
 FFmpeg 9.0.2 官方源码编译 arm64 LGPL 构建。两者都会把
 LICENSE.txt 一起放进应用，并检查 `-version` 输出。不要把启用 GPL/nonfree 编码器的

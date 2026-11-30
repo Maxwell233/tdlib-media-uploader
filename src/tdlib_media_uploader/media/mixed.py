@@ -28,6 +28,8 @@ from ..core.models import (
 )
 
 from .strategy_support import (
+    split_skipped_outcomes,
+    validate_outcome_partition,
     StrategyLogUI,
     is_cancelled as _shared_is_cancelled,
     model_identity as _model_identity,
@@ -584,67 +586,22 @@ class MixedMediaStrategy:
             else:
                 path_lookup[key] = item
 
-        ready: list[MediaItem] = []
-        deferred: list[MediaItem] = []
-        failed: list[MediaItem] = []
-        errors: list[str] = []
-        seen: set[tuple[object, ...]] = set()
-
-        def add_outcome(item: MediaItem, bucket: list[MediaItem]) -> None:
-            identity = _model_identity(item)
-            if identity not in pending_lookup:
-                raise ValueError("legacy mixed builder 返回了不属于当前 Album 的项")
-            if identity in seen:
-                raise ValueError("legacy mixed builder 重复返回了 item outcome")
-            seen.add(identity)
-            bucket.append(pending_lookup[identity])
-
+        ready = []
         for raw_item in raw_valid or ():
             identity = _raw_identity(raw_item, plan.source_root)
             if identity is None or identity not in pending_lookup:
-                raise ValueError(
-                    "legacy mixed builder 返回了不属于当前 Album 的 ready 项"
-                )
-            add_outcome(pending_lookup[identity], ready)
+                raise ValueError("legacy mixed builder 返回了不属于当前 Album 的 ready 项")
+            ready.append(pending_lookup[identity])
 
-        for record in raw_skipped or ():
-            if not isinstance(record, Mapping):
-                raise TypeError("legacy mixed builder 返回了无效 skipped record")
-            item = self._resolve_outcome_item(
-                record.get("item"),
-                record,
-                lookup=pending_lookup,
-                path_lookup=path_lookup,
-                source_root=plan.source_root,
+        def resolve_skipped(record):
+            return self._resolve_outcome_item(
+                record.get("item"), record, lookup=pending_lookup,
+                path_lookup=path_lookup, source_root=plan.source_root,
             )
-            category = (
-                str(record.get("category", "unreadable") or "unreadable")
-                .strip()
-                .lower()
-            )
-            bucket = (
-                deferred
-                if category
-                in {
-                    "deferred",
-                    "changed",
-                    "network",
-                    "cancelled",
-                    "read_failed",
-                }
-                else failed
-            )
-            add_outcome(item, bucket)
-            reason = str(record.get("reason", "") or "").strip()
-            if reason:
-                errors.append(reason)
 
-        missing = [item for item in pending if _model_identity(item) not in seen]
-        if missing:
-            raise ValueError(
-                "legacy mixed builder 未覆盖全部待上传项："
-                + ", ".join(str(item.path) for item in missing)
-            )
+        builder = "legacy mixed builder"
+        deferred, failed, errors = split_skipped_outcomes(raw_skipped, resolve_skipped, builder=builder)
+        validate_outcome_partition(pending, (ready, deferred, failed), builder=builder)
 
         contents = tuple(raw_contents or ())
         include, numbered, _limit = self._caption_settings(context)

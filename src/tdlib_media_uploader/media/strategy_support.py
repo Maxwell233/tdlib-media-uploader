@@ -1,7 +1,7 @@
 """Small shared adapters for media strategy boundaries.
 
-Media scanners and builders keep their own grouping, snapshot fallback and
-outcome rules; these helpers only translate the protocols they share.
+Media scanners and builders keep their own grouping and item resolution.
+These helpers translate their shared outcomes and verify complete partitions.
 """
 
 from __future__ import annotations
@@ -190,3 +190,37 @@ def build_item_lookup(
         by_identity[key] = item
         by_path.setdefault((normalized_path, media_kind), []).append(item)
     return {"by_identity": by_identity, "by_path": by_path}
+
+def split_skipped_outcomes(records, resolve, *, builder, strip_category=True):
+    deferred, failed, errors = [], [], []
+    transient = {"deferred", "changed", "network", "cancelled", "read_failed"}
+    for record in records or ():
+        if not isinstance(record, Mapping):
+            raise TypeError(f"{builder} 返回了无效 skipped record")
+        item = resolve(record)
+        category = str(record.get("category") or "unreadable").lower()
+        if strip_category:
+            category = category.strip()
+        (deferred if category in transient else failed).append(item)
+        reason = str(record.get("reason", "") or "").strip()
+        if reason:
+            errors.append(reason)
+    return deferred, failed, errors
+
+
+def validate_outcome_partition(pending, groups, *, builder, identity=model_identity):
+    expected = {identity(item) for item in pending}
+    if len(expected) != len(pending):
+        raise ValueError("Album 待上传项 identity 重复")
+    seen = set()
+    for items in groups:
+        for item in items:
+            key = identity(item)
+            if key not in expected:
+                raise ValueError(f"{builder} 返回了不属于当前 Album 的项")
+            if key in seen:
+                raise ValueError(f"{builder} 重复返回了 item outcome")
+            seen.add(key)
+    if seen != expected:
+        missing = ", ".join(str(item.path) for item in pending if identity(item) not in seen)
+        raise ValueError(f"{builder} 未覆盖全部待上传项：{missing}")
