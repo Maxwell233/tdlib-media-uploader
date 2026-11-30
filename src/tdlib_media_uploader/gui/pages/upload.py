@@ -33,8 +33,7 @@ from ...core.album import (
     CaptionLimitError,
     CaptionStore,
     compose_caption,
-    validate_caption,
-    with_filename_description,
+    format_upload_caption,
 )
 from ...core.filesystem import stable_path
 from ...core.identity import canonical_target
@@ -77,11 +76,10 @@ class UploadPageServices:
     size_formatter: Callable[[float | int | None], str] = _format_size
     item_size: Callable[[Any], int] = _item_size
     stable_path: Callable[[Any], str] = stable_path
-    filename_description: Callable[..., str] = with_filename_description
+    render_caption: Callable[..., str] = format_upload_caption
     compose_caption: Callable[..., str] = compose_caption
-    validate_caption: Callable[..., str] = validate_caption
     caption_store_factory: Callable[[str], Any] = CaptionStore
-    caption_limit: int = 4096
+    caption_limit: int | None = None
     dialog_class: Any = QDialog
     message_box_class: Any = QMessageBox
     file_dialog_class: Any = QFileDialog
@@ -103,6 +101,7 @@ class UploadPage(QWidget):
         self.services = services or UploadPageServices()
         self.kind = self.services.require_kind(kind)
         self.result = None
+        self.caption_limit = self.services.caption_limit
         self._running = False
         self._scanning = False
         self._target_label_provider: Callable[[Mapping[str, Any]], Mapping[str, str]] | None = None
@@ -323,7 +322,7 @@ class UploadPage(QWidget):
 
         self.reset_state_button = QPushButton("重置断点")
         self.reset_state_button.setObjectName("dangerGhostButton")
-        self.reset_state_button.setToolTip(f"清空{accent}类型的全部本地断点（操作前会弹窗二次确认）")
+        self.reset_state_button.setToolTip(f"重置当前目录和 Telegram 目标的{accent}上传断点")
         self.reset_state_button.clicked.connect(lambda: self.reset_state_requested.emit(self.kind))
 
         self.status_label = QLabel("就绪")
@@ -432,6 +431,23 @@ class UploadPage(QWidget):
             entry for entry in plan.get("pending_items", ())
             if self._stable(_item_path(entry)) not in completed
         ]
+
+    def _caption_filenames(self) -> tuple[bool, bool]:
+        prefix = f"{self.kind.upper()}_CAPTION_"
+        return (
+            bool(self._cfg(f"{prefix}INCLUDE_FILENAMES", False)),
+            bool(self._cfg(f"{prefix}INCLUDE_FILENAME_NUMBERS", True)),
+        )
+
+    def _caption_tooltip(self, plan: Mapping[str, Any], filenames: tuple[bool, bool]) -> str:
+        caption = (plan.get("caption") or {}).get("text", "")
+        pending = plan.get("pending_items", ())
+        if pending:
+            try:
+                caption = self.services.render_caption(caption, pending, *filenames, account_limit=self.caption_limit)
+            except CaptionLimitError as exc:
+                return str(exc)
+        return caption or "无标题"
 
     @staticmethod
     def _item_snapshot(item: Any) -> tuple[int, int] | None:
@@ -544,19 +560,7 @@ class UploadPage(QWidget):
         self._clear_preview_indexes()
         skipped = set(result.get("skipped_album_keys", ()))
         source_root = Path(result["source_dir"]) if result.get("source_dir") else None
-        include_key = {
-            "video": "VIDEO_CAPTION_INCLUDE_FILENAMES",
-            "mixed": "MIXED_CAPTION_INCLUDE_FILENAMES",
-            "image": "IMAGE_CAPTION_INCLUDE_FILENAMES",
-        }[self.kind]
-        number_key = {
-            "video": "VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS",
-            "mixed": "MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS",
-            "image": "IMAGE_CAPTION_INCLUDE_FILENAME_NUMBERS",
-        }[self.kind]
-        include_filenames = bool(self._cfg(include_key, False))
-        include_numbers = bool(self._cfg(number_key, True))
-        caption_limit = int(self.services.caption_limit)
+        caption_filenames = self._caption_filenames()
         self._plan_index_by_key = {
             getattr(plan_obj, "key", ""): idx
             for idx, plan_obj in enumerate(result.get("plans", ()))
@@ -582,14 +586,6 @@ class UploadPage(QWidget):
                 for item in album_items:
                     if self._stable(_item_path(item)) in completed_paths:
                         completed_count += 1
-                caption = plan.get("caption", {}) or {}
-                caption_text = self.services.filename_description(
-                    caption.get("text", ""),
-                    album_items,
-                    include_filenames,
-                    include_numbers,
-                    max_chars=caption_limit,
-                )
                 album_delivery = (
                     "已完成"
                     if not unfinished
@@ -616,7 +612,7 @@ class UploadPage(QWidget):
                     excluded=album_excluded,
                 )
                 album_row.tooltips[0] = album_tooltip
-                album_row.tooltips[1] = caption_text or "无标题"
+                album_row.tooltips[1] = self._caption_tooltip(plan, caption_filenames)
                 self._album_rows[key] = album_row
                 self._album_to_group_idx[key] = group_idx
                 self._album_plan_by_key[key] = plan
@@ -725,7 +721,7 @@ class UploadPage(QWidget):
             self.tree.expandToDepth(0)
         self._filter_preview()
 
-    def set_result(self, result: dict):
+    def set_result(self, result: dict, *, caption_limit: int | None = None):
         result = dict(result or {})
         completed_paths = set()
         normalized_completed_paths = []
@@ -736,6 +732,7 @@ class UploadPage(QWidget):
                 normalized_completed_paths.append(stable)
         result["completed_paths"] = normalized_completed_paths
         self.result = result
+        self.caption_limit = self.services.caption_limit if caption_limit is None else caption_limit
         self.tree.setUpdatesEnabled(False)
         try:
             self._build_scan_result_tree(result, completed_paths)
@@ -947,6 +944,7 @@ class UploadPage(QWidget):
         touched_groups: set[int] = set()
         touched_plan_indices: list[int] = []
         touched_album_rows: list[PreviewRow] = []
+        caption_filenames = self._caption_filenames()
 
         for key in album_keys:
             plan = self._album_plan_by_key.get(key)
@@ -1012,7 +1010,7 @@ class UploadPage(QWidget):
             self._preview_model.update_row(
                 row,
                 text={0: display_album, 3: desc},
-                tooltips={0: album_tooltip},
+                tooltips={0: album_tooltip, 1: self._caption_tooltip(plan, caption_filenames)},
                 delivery_status=album_delivery,
                 excluded=excluded,
             )
@@ -1204,41 +1202,32 @@ class UploadPage(QWidget):
         current = plan.get("caption") or {}
         base_label = str(current.get("base_label", ""))
         custom_text = str(current.get("custom_text", ""))
-        separator_key = {
-            "video": "VIDEO_ALBUM_CAPTION_SEPARATOR",
-            "mixed": "MIXED_ALBUM_CAPTION_SEPARATOR",
-            "image": "IMAGE_ALBUM_CAPTION_SEPARATOR",
-        }[self.kind]
-        separator = str(self._cfg(separator_key, " · "))
-        include_key = {
-            "video": "VIDEO_CAPTION_INCLUDE_FILENAMES",
-            "mixed": "MIXED_CAPTION_INCLUDE_FILENAMES",
-            "image": "IMAGE_CAPTION_INCLUDE_FILENAMES",
-        }[self.kind]
-        number_key = {
-            "video": "VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS",
-            "mixed": "MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS",
-            "image": "IMAGE_CAPTION_INCLUDE_FILENAME_NUMBERS",
-        }[self.kind]
-        caption_limit = int(self.services.caption_limit)
+        prefix = self.kind.upper()
+        separator = str(self._cfg(f"{prefix}_ALBUM_CAPTION_SEPARATOR", " · "))
+        base_key = "IMAGE_ALBUM_NUMBERING" if self.kind == "image" else f"{prefix}_CAPTION_INCLUDE_GROUP_TITLE"
+        include_base = bool(self._cfg(base_key, True))
+        caption_filenames = self._caption_filenames()
 
         dialog = CaptionEditDialog(
             base_label=base_label,
             custom_text=custom_text,
             separator=separator,
-            items=plan.get("items", []),
+            items=plan.get("pending_items", []),
             kind=self.kind,
-            caption_limit=caption_limit,
-            include_filenames=bool(self._cfg(include_key, False)),
-            include_filename_numbers=bool(self._cfg(number_key, True)),
+            caption_limit=self.caption_limit,
+            include_filenames=caption_filenames[0],
+            include_filename_numbers=caption_filenames[1],
+            include_base=include_base,
             parent=self,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             new_base = dialog.base_text
             new_custom = dialog.custom_text
-            caption = self.services.compose_caption(new_base, new_custom, separator)
+            caption = self.services.compose_caption(new_base if include_base else "", new_custom, separator)
             try:
-                rendered = self.services.validate_caption(caption, limit=caption_limit)
+                rendered = self.services.render_caption(
+                    caption, plan.get("pending_items", ()), *caption_filenames, account_limit=self.caption_limit,
+                )
             except CaptionLimitError as exc:
                 self.status_label.setText(f"标题未保存：{exc}")
                 QMessageBox.warning(self, "标题过长", str(exc))
@@ -1250,21 +1239,14 @@ class UploadPage(QWidget):
                 QMessageBox.warning(self, "标题保存失败", str(exc))
                 return
             if self.result is not None:
-                self.result.setdefault("caption_overrides", {})[plan["key"]] = rendered
+                self.result.setdefault("caption_overrides", {})[plan["key"]] = caption
             plan["caption"] = {
-                "text": rendered,
+                "text": caption,
                 "base_label": new_base,
                 "custom_text": new_custom,
             }
-            caption_text = self.services.filename_description(
-                rendered,
-                plan.get("items", []),
-                bool(self._cfg(include_key, False)),
-                bool(self._cfg(number_key, True)),
-                max_chars=caption_limit,
-            )
             self._preview_model.update_row(item, text={1: self._album_title(plan)},
-                                           tooltips={1: caption_text or "无标题"})
+                                           tooltips={1: rendered or "无标题"})
             self._filter_preview(updated_album_rows=[item])
 
 

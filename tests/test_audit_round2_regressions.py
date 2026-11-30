@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog
 
 from conftest import TARGET, task_for
 from tdlib_media_uploader.config import loader
@@ -31,6 +32,7 @@ from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.contracts import ScanResult, UploadContext
 from tdlib_media_uploader.gui import main_window
+from tdlib_media_uploader.gui.dialogs.caption_dialog import CaptionEditDialog
 from tdlib_media_uploader.gui.queue_controller import QueueController
 from tdlib_media_uploader.gui.pages.task import TaskPage
 from tdlib_media_uploader.gui.pages.upload import UploadPage, UploadPageServices
@@ -231,6 +233,47 @@ def _preview_for(root: Path, plans: tuple[AlbumPlan, ...], *, completed_paths: t
         "skipped_album_keys": [],
         "scan_errors": (),
     }
+
+
+@pytest.mark.parametrize("account_limit", [None, 2048])
+def test_caption_editor_tree_and_queue_use_the_same_pending_items(tmp_path, qt_app, monkeypatch, account_limit):
+    root = tmp_path / "media"
+    paths = [root / f"photo-{index}-{'x' * 140}.jpg" for index in range(10)]
+    items = tuple(
+        MediaItem(path, root, "image", FileSnapshot(str(path), 8, index))
+        for index, path in enumerate(paths)
+    )
+    config = SimpleNamespace(IMAGE_ALBUM_NUMBERING=False, IMAGE_CAPTION_INCLUDE_FILENAMES=True)
+    page = UploadPage("image", services=UploadPageServices(
+        config_getter=lambda name, default=None: getattr(config, name, default),
+    ))
+    plan = _plan("album", root, items, caption="拍摄清单")
+    preview = _preview_for(root, (plan,), completed_paths=(str(items[0].path),))
+    preview["groups"][0]["album_plans"][0]["caption"].update(base_label="1", custom_text=plan.caption)
+    page.set_result(preview, caption_limit=account_limit)
+    row = page._album_rows[plan.key]
+    dialog_text = None
+
+    def edit(dialog):
+        nonlocal dialog_text
+        assert dialog.preview.toPlainText() == row.tooltips[1]
+        dialog.custom_edit.setPlainText("编辑后的标题")
+        dialog_text = dialog.preview.toPlainText()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(CaptionEditDialog, "exec", edit)
+    page._edit_album(page.tree.model().index(0, 0))
+    task = UploadTask.from_preview("image", page.result, config, caption_limit=page.caption_limit)
+    assert task.plans[0].caption == dialog_text == row.tooltips[1]
+    assert dialog_text.startswith("编辑后的标题\n1. photo-1-")
+    assert "photo-0-" not in dialog_text
+    assert dialog_text.endswith("…（文件名已省略）") is (account_limit is None)
+
+    updated = replace(task, confirmed_paths=(stable_path(items[1].path),))
+    page.sync_task_outcomes(updated)
+    task = UploadTask.from_preview("image", page.result, config, caption_limit=page.caption_limit)
+    assert task.plans[0].caption == row.tooltips[1]
+    assert row.tooltips[1].startswith("编辑后的标题\n1. photo-2-")
 
 
 class _Sink:

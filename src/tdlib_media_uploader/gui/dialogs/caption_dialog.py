@@ -14,7 +14,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ...core.album import compose_caption, with_filename_description
+from ...core.album import (
+    DEFAULT_CAPTION_LIMIT,
+    OFFLINE_CAPTION_EDIT_LIMIT,
+    CaptionLimitError,
+    compose_caption,
+    format_upload_caption,
+)
 from ..theme import THEME
 
 
@@ -29,7 +35,7 @@ class CaptionEditDialog(QDialog):
         items: list | None = None,
         *,
         kind: str = "video",
-        caption_limit: int = 4096,
+        caption_limit: int | None = None,
         include_filenames: bool = False,
         include_filename_numbers: bool = True,
         include_base: bool = True,
@@ -58,6 +64,7 @@ class CaptionEditDialog(QDialog):
         self.base_edit = QLineEdit(base_label)
         self.base_edit.setReadOnly(kind == "image")
         form.addRow("基础组标题", self.base_edit)
+        form.setRowVisible(self.base_edit, include_base)
 
         self.custom_edit = QPlainTextEdit(custom_text)
         self.custom_edit.setPlaceholderText("可输入多行追加文字；留空表示仅使用基础标题")
@@ -75,9 +82,14 @@ class CaptionEditDialog(QDialog):
         self.caption_count.setObjectName("captionCount")
         layout.addWidget(self.caption_count)
 
-        caption_hint = QLabel(
-            f"编辑器使用 {caption_limit} 字符软上限；连接 Telegram 后将根据当前账号与会员特权最终确认。"
-        )
+        if caption_limit is None:
+            hint = (
+                f"账号上限待确认。自动附加文件名按 {DEFAULT_CAPTION_LIMIT} 字符计算，"
+                f"手写标题最多 {OFFLINE_CAPTION_EDIT_LIMIT} 字符，发送前按实际账号上限核对。"
+            )
+        else:
+            hint = f"当前预览按已读取的 Telegram 账号上限 {caption_limit} 字符计算。"
+        caption_hint = QLabel(hint)
         caption_hint.setObjectName("mutedLabel")
         caption_hint.setWordWrap(True)
         layout.addWidget(caption_hint)
@@ -85,6 +97,7 @@ class CaptionEditDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        self.save_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -100,30 +113,27 @@ class CaptionEditDialog(QDialog):
             self.separator,
         )
         try:
-            rendered = with_filename_description(
+            rendered = format_upload_caption(
                 caption,
                 self.items,
                 self.include_filenames,
                 self.include_filename_numbers,
-                max_chars=self.caption_limit,
+                account_limit=self.caption_limit,
             )
-            self.preview.setPlainText(rendered)
-            chars = len(rendered)
-            self.caption_count.setText(
-                f"标题长度 {len(caption)}/{self.caption_limit} 字符 · 发送预览 {chars}/{self.caption_limit} 字符"
-            )
-            if chars > self.caption_limit:
-                self.caption_count.setProperty("over_limit", "true")
-            else:
-                self.caption_count.setProperty("over_limit", "false")
-            self.caption_count.style().unpolish(self.caption_count)
-            self.caption_count.style().polish(self.caption_count)
-        except Exception as exc:
-            self.preview.setPlainText(str(exc))
-            self.caption_count.setText(f"标题格式错误：{exc}")
-            self.caption_count.setProperty("over_limit", "true")
-            self.caption_count.style().unpolish(self.caption_count)
-            self.caption_count.style().polish(self.caption_count)
+        except CaptionLimitError as exc:
+            valid = False
+            preview = str(exc)
+            count = "请缩短手写标题"
+        else:
+            valid = True
+            preview = rendered
+            count = f"手写标题 {len(caption)} 字符 · 发送预览 {len(rendered)} 字符"
+        self.preview.setPlainText(preview)
+        self.caption_count.setText(count)
+        self.caption_count.setProperty("over_limit", "false" if valid else "true")
+        self.caption_count.style().unpolish(self.caption_count)
+        self.caption_count.style().polish(self.caption_count)
+        self.save_button.setEnabled(valid)
 
     @property
     def custom_text(self) -> str:

@@ -19,6 +19,10 @@ from .identity import media_file_identity
 from ..config.paths import CAPTIONS_DIR
 
 
+DEFAULT_CAPTION_LIMIT = 1024
+OFFLINE_CAPTION_EDIT_LIMIT = 4096
+
+
 class CaptionLimitError(ValueError):
     """A user-authored caption cannot fit Telegram's current limit."""
 
@@ -134,7 +138,7 @@ def with_filename_description(
     items,
     enabled: bool,
     numbered: bool = True,
-    max_chars: int = 1024,
+    max_chars: int = DEFAULT_CAPTION_LIMIT,
 ) -> str:
     limit = max(1, int(max_chars))
     caption = str(caption or "")
@@ -153,7 +157,7 @@ def with_filename_description(
     return f"{caption}\n{description}" if caption else description
 
 
-def validate_caption(caption: str, limit: int = 1024) -> str:
+def validate_caption(caption: str, limit: int = DEFAULT_CAPTION_LIMIT) -> str:
     """Validate a final caption without silently truncating user text."""
 
     value = str(caption or "")
@@ -163,6 +167,25 @@ def validate_caption(caption: str, limit: int = 1024) -> str:
             f"标题超过 Telegram Caption 限制（{len(value)}/{maximum} 字符）"
         )
     return value
+
+
+def format_upload_caption(
+    caption: str,
+    items,
+    include_filenames: bool,
+    include_filename_numbers: bool = True,
+    *,
+    account_limit: int | None = None,
+) -> str:
+    """Render the same final text for the draft preview and queued Album."""
+    if account_limit is None:
+        caption = validate_caption(caption, OFFLINE_CAPTION_EDIT_LIMIT)
+        # Allow longer authored captions before login. Automatic filenames
+        # only use space within the standard limit when the account is unknown.
+        account_limit = max(DEFAULT_CAPTION_LIMIT, len(caption))
+    return with_filename_description(
+        caption, items, include_filenames, include_filename_numbers, max_chars=account_limit,
+    )
 
 
 class CaptionStore:

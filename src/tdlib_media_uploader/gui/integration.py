@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core.album import DEFAULT_CAPTION_LIMIT
 from ..core.compat import call_supported as _call_supported
 from ..core.filesystem import stable_path
 
@@ -909,6 +910,22 @@ def _run_v2_upload(
         if callable(validate_target):
             validate_target()
 
+        account_limit = getattr(client, "caption_length_limit", None)
+        if type(account_limit) is not int or account_limit <= 0:
+            account_limit = None
+        if (preview_result or {}).get("queued") and account_limit is not None:
+            already_completed = set(completed_paths)
+            for plan in captured_plans:
+                if len(plan.caption) > account_limit and any(
+                    stable_path(item.path) not in already_completed for item in plan.pending_items
+                ):
+                    return UploadRunResult(
+                        "FAILED",
+                        error=(f"第 {plan.number} 组的入队标题有 {len(plan.caption)} 字符，"
+                               f"当前 Telegram 账号上限为 {account_limit} 字符。"
+                               "请重新扫描、核对标题预览后入队。"),
+                    )
+
         add_callback = getattr(client, "add_update_callback", None)
         if callable(add_callback):
             add_callback(progress.handle_update)
@@ -918,7 +935,7 @@ def _run_v2_upload(
 
         journal_root = getattr(runtime_paths, "UPLOAD_INFLIGHT_DIR", None) if runtime_paths is not None else None
         journal = InflightJournal(Path(journal_root) if journal_root is not None else None)
-        caption_limit = getattr(client, "caption_length_limit", None) or 1024
+        caption_limit = account_limit or DEFAULT_CAPTION_LIMIT
         sender = TDLibSender(
             client,
             progress,

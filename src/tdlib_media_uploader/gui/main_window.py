@@ -22,8 +22,10 @@ if __name__ == "__main__" and not getattr(sys, "frozen", False):
     raise SystemExit(2)
 
 from ..core.album import album_key
-from ..core.identity import canonical_target
+from ..core.filesystem import stable_path
+from ..core.identity import canonical_target, validate_send_target
 from ..core.logging import write_app_log
+from ..core.upload_state import UploadState
 from PySide6.QtCore import QTimer, Signal, Slot, Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -66,7 +68,6 @@ APP_VERSION = read_version()
 
 from .tools import (
     MEDIA_KINDS,
-    CAPTION_EDITOR_SOFT_LIMIT,
     KIND_PATH_KEYS,
     KIND_PATH_CONFIG_KEYS,
     require_kind as _require_kind,
@@ -89,7 +90,7 @@ from .config_service import (
 )
 from . import config_service
 from .history_service import load_history as _load_history, save_history as _save_history
-from .cache_service import ALL_CACHE_KEYS, clear_cache, current_cache_targets, cache_usage as _cache_usage
+from .cache_service import ALL_CACHE_KEYS, current_cache_targets, cache_usage as _cache_usage
 from .scanner import scan_result as _scan_result
 
 
@@ -333,44 +334,82 @@ class MainWindow(QMainWindow):
         worker.deleteLater()
 
 
+    def _checkpoint_reset_allowed(self, kind, source_root, target) -> bool:
+        if self.queue.recovery_busy:
+            self.statusBar().showMessage("请等待当前队列检查结束后再重置断点")
+            return False
+        if self._cache_clear_worker is not None:
+            self.statusBar().showMessage("请等待缓存清理结束后再重置断点")
+            return False
+        if self.worker is not None or self.scanners:
+            QMessageBox.warning(self, "任务运行中", "请等待扫描完成或安全停止上传后再重置断点。")
+            return False
+        if self.queue.store.error:
+            self.statusBar().showMessage(self.queue.store.error)
+            return False
+        source_key = stable_path(source_root)
+        if any(
+            task.status in ACTIVE | ACTION_REQUIRED | {TaskStatus.PENDING}
+            and task.kind == kind and task.target == target and stable_path(task.source_root) == source_key
+            for task in self.queue.store.tasks
+        ):
+            self.statusBar().showMessage("当前目录和目标仍有队列任务，请先处理任务再重置断点")
+            return False
+        return True
+
     @Slot(str)
     def _reset_upload_state(self, kind: str):
         kind = _require_kind(kind)
-        if self.queue.recovery_busy:
-            self.statusBar().showMessage("请等待当前队列检查结束后再重置断点")
+        if not _cfg(KIND_PATH_KEYS[kind], ""):
+            self.statusBar().showMessage("请先配置媒体来源目录和 Telegram 目标")
             return
-        if self._cache_clear_worker is not None:
-            self.statusBar().showMessage("请等待缓存清理结束后再重置断点")
+        source_root = _source_root_for(kind).absolute()
+        try:
+            target = validate_send_target(_target_for(kind))
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc))
             return
-        if (self.worker is not None and self.worker.isRunning()) or any(
-            scanner.isRunning() for scanner in self.scanners.values()
-        ):
-            QMessageBox.warning(self, "任务运行中", "请等待扫描完成或安全停止上传后再重置断点。")
+        if not self._checkpoint_reset_allowed(kind, source_root, target):
             return
-        if self.queue.store.error or any(task.kind == kind and task.status in ACTIVE | ACTION_REQUIRED | {TaskStatus.PENDING}
-               for task in self.queue.store.tasks):
-            self.statusBar().showMessage("此媒体类型仍有队列任务，请先处理任务再重置断点")
+        store = self.queue.store
+        try:
+            checkpoint = UploadState(
+                kind=kind, source_root=source_root, target=target, create=False,
+                state_dir=getattr(store.runtime_paths, f"{kind.upper()}_STATE_DIR"),
+                database=store.database,
+            )
+            count = len(checkpoint.data["completed"])
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(self, "无法读取断点", str(exc))
+            return
+        if not count:
+            self.statusBar().showMessage("当前目录和目标没有可重置的断点")
             return
         label = _kind_label(kind)
+        summary = self.nav_sidebar.preferences.format_target_summary(target)
+        target_ids = f"Chat ID {target['chat_id']}"
+        if target["forum_topic_id"]:
+            target_ids += f" · Topic ID {target['forum_topic_id']}"
         answer = QMessageBox.warning(
             self,
             f"确认重置{label}断点",
-            f"将一次性清空{label}类型的全部本地断点（包括不同来源目录和上传目标的记录）。\n"
-            "已上传文件下次扫描会重新列为待上传，继续上传可能产生重复消息。\n\n"
-            "其他类型断点和未确认上传记录会保留；未确认上传仍需核对处理。是否重置？",
+            f"来源：{source_root}\n目标：{summary}（{target_ids}）\n"
+            f"将清除该目录和目标的 {count} 条{label}文件断点。"
+            "下次扫描时这些文件可能重新列为待上传，继续上传可能产生重复消息。\n\n"
+            "未确认上传仍需核对处理。是否重置？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if answer != QMessageBox.StandardButton.Yes or self.queue.recovery_busy:
+        if answer != QMessageBox.StandardButton.Yes or not self._checkpoint_reset_allowed(kind, source_root, target):
             return
-        _removed, errors = clear_cache((f"{kind}_state",), targets=current_cache_targets())
+        try:
+            checkpoint.reset_completed()
+        except (OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, "断点重置失败", str(exc))
+            return
         self._upload_page(kind).clear_scan_result()
         self.home.clear_scan()
-        if errors:
-            QMessageBox.warning(self, "断点重置未完成", "\n".join(errors))
-            self.statusBar().showMessage(f"{label}断点重置未完成，请重新扫描")
-            return
-        self.statusBar().showMessage(f"{label}断点已重置，请重新扫描；未确认上传记录已保留")
+        self.statusBar().showMessage(f"已重置当前目录和目标的 {count} 条{label}断点，请重新扫描")
 
     @Slot(str)
     def _stop_scan(self, kind: str):
@@ -416,7 +455,7 @@ class MainWindow(QMainWindow):
             page.set_cancelled(result)
             self.statusBar().showMessage(f"{_kind_label(kind)}扫描已取消")
         else:
-            page.set_result(result)
+            page.set_result(result, caption_limit=self.telegram_session.caption_limit)
             self.home.update_scan(result)
             self.statusBar().showMessage(f"{_kind_label(kind)}扫描完成")
 
@@ -617,8 +656,9 @@ class MainWindow(QMainWindow):
         if not result or not result.get("pending_files"):
             self.statusBar().showMessage("请先扫描包含待上传媒体的目录")
             return
+        plans = result.get("plans")
         try:
-            task = UploadTask.from_preview(kind, result, config_service.get_config())
+            task = UploadTask.from_preview(kind, result, config_service.get_config(), caption_limit=page.caption_limit)
         except (ValueError, TypeError, KeyError) as exc:
             QMessageBox.warning(self, "无法加入队列", str(exc))
             return
@@ -642,8 +682,12 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(go_btn)
         box.exec()
         clicked = box.clickedButton()
-        if (clicked in (go_btn, stay_btn) and not self.queue.recovery_busy
-                and self.queue.enqueue(task)):
+        if clicked not in (go_btn, stay_btn) or self.queue.recovery_busy:
+            return
+        if page.result is not result or result.get("plans") is not plans:
+            self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
+            return
+        if self.queue.enqueue(task):
             if clicked is go_btn:
                 self.sidebar.setCurrentRow(self.sidebar_rows["task"])
                 self.task_page.select_task(task.task_id)

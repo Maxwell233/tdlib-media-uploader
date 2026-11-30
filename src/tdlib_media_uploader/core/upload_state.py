@@ -145,9 +145,8 @@ class UploadState:
 
         self.database.migrate("checkpoint", self._source_key, import_legacy)
         if reset:
-            with self.database.write() as connection:
-                connection.execute("DELETE FROM checkpoint_sources WHERE source_key=?", (self._source_key,))
-                self._store_records(connection, {}, metadata=self._new())
+            self.reset_completed()
+            return self.data
         with self.database.read() as connection:
             source = connection.execute(
                 "SELECT metadata FROM checkpoint_sources WHERE source_key=?", (self._source_key,)
@@ -182,6 +181,18 @@ class UploadState:
     def _save(self, data):
         data["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         atomic_write_json(self.path, data)
+
+    def reset_completed(self) -> None:
+        """Clear the checkpoints for this source and Telegram target."""
+        with self.lock:
+            data = self._new()
+            if self.database is None:
+                self._save(data)
+            else:
+                with self.database.write() as connection:
+                    connection.execute("DELETE FROM checkpoint_sources WHERE source_key=?", (self._source_key,))
+                    self._store_records(connection, {}, metadata=data)
+            self.data = data
 
     def signature(self, item_or_path, snapshot=None) -> str:
         item = item_or_path if isinstance(item_or_path, dict) else None

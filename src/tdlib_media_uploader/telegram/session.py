@@ -68,6 +68,14 @@ class TDLibSessionManager:
         with self._condition:
             return self._state
 
+    @property
+    def caption_limit(self) -> int | None:
+        with self._condition:
+            if self._state in {"disconnected", "closing", "authorization_required"}:
+                return None
+            limit = getattr(self._client, "caption_length_limit", None)
+            return limit if type(limit) is int and limit > 0 else None
+
     def owns(self, client):
         with self._condition:
             return client is not None and client is self._client

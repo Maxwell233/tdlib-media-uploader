@@ -13,7 +13,7 @@ from types import MappingProxyType
 from uuid import UUID, uuid4
 
 from ..config.snapshot import FrozenConfig, snapshot_config
-from ..core.album import with_filename_description
+from ..core.album import CaptionLimitError, format_upload_caption
 from ..core.filesystem import stable_path
 from ..core.identity import validate_send_target
 from ..core.models import AlbumPlan, BatchStatus, FAILURE_STAGES, FileSnapshot, MediaItem, ScanResult
@@ -192,7 +192,7 @@ class UploadTask:
     paused_by_policy: bool = False
 
     @classmethod
-    def from_preview(cls, kind, preview, config):
+    def from_preview(cls, kind, preview, config, *, caption_limit=None):
         if preview.get("cancelled") or not preview.get("plans"):
             raise ValueError("请先完成扫描")
         captions = {
@@ -207,16 +207,20 @@ class UploadTask:
         }
         final_plans = []
         skipped = set(preview.get("skipped_album_keys", ()))
+        include_filenames = bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAMES", False))
+        include_numbers = bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAME_NUMBERS", True))
         for plan in preview["plans"]:
             if plan.key in skipped:
                 continue
-            base = captions.get(plan.key, plan.caption)
-            caption = with_filename_description(
-                base, [{"path": item.path} for item in plan.pending_items],
-                bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAMES", False)),
-                bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAME_NUMBERS", True)),
-                max_chars=max(1024, len(base)),
-            )
+            caption = captions.get(plan.key, plan.caption)
+            if plan.pending_items:
+                try:
+                    caption = format_upload_caption(
+                        caption, (item.path for item in plan.pending_items),
+                        include_filenames, include_numbers, account_limit=caption_limit,
+                    )
+                except CaptionLimitError as exc:
+                    raise CaptionLimitError(f"第 {plan.number} 组：{exc}") from exc
             final_plans.append(replace(plan, caption=caption))
         task = cls(
             str(uuid4()), kind, Path(preview["source_dir"]).absolute(), target, settings,

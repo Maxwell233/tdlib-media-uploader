@@ -19,6 +19,7 @@ from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.gui import integration, models
 from tdlib_media_uploader.media import image_pipeline
 from tdlib_media_uploader.telegram import tdlib_common as td
+from tdlib_media_uploader.upload.queue import UploadTask
 from tdlib_media_uploader.upload.reconciliation import ReconciliationService, SourceRootRequired
 
 TARGET = {'target_mode': 'channel', 'chat_id': -1001, 'channel_chat_id': -1001}
@@ -113,6 +114,17 @@ class UploadConsistencyTest(unittest.TestCase):
         self.photo.write_bytes(b'replacement')
         self.run_upload(preview)
         self.assertEqual(OfflineClient.sent, [])
+
+    def test_account_caption_limit_rejects_a_queued_caption_before_submission(self):
+        preview = self.preview()
+        preview['caption_overrides'] = {preview['plans'][0].key: 'x' * 1100}
+        task = UploadTask.from_preview('image', preview, self.config)
+        result = self.run_upload(task.preview())
+        self.assertEqual(result.status, 'FAILED')
+        self.assertIn('1100 字符', result.error)
+        self.assertIn('1024 字符', result.error)
+        self.assertEqual(OfflineClient.sent, [])
+        self.assertEqual(InflightJournal(self.runtime.UPLOAD_INFLIGHT_DIR).list_unresolved(), [])
 
     def test_target_is_explicit_even_if_global_configuration_changes(self):
         preview = self.preview()
