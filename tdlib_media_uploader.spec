@@ -61,12 +61,7 @@ packaged_ffprobe = PROJECT_DIR / "tools" / "ffmpeg" / (
     "ffprobe.exe" if os.name == "nt" else "ffprobe"
 )
 packaged_ffmpeg_license = PROJECT_DIR / "tools" / "ffmpeg" / "LICENSE.txt"
-if os.name == "nt":
-    # The tools are independent executables. Keep their matched DLLs beside
-    # them without pulling a second copy into PyInstaller's dependency graph.
-    media_tools = (packaged_ffmpeg, packaged_ffprobe, *sorted(packaged_ffmpeg.parent.glob("*.dll")))
-    datas.extend((str(path), "tools/ffmpeg") for path in media_tools if path.is_file())
-else:
+if os.name != "nt":
     binaries.extend((str(path), "tools/ffmpeg") for path in (packaged_ffmpeg, packaged_ffprobe) if path.is_file())
 if packaged_ffmpeg_license.is_file():
     datas.append((str(packaged_ffmpeg_license), "tools/ffmpeg"))
@@ -115,6 +110,13 @@ a = Analysis(
     ],
     noarchive=False,
 )
+
+if os.name == "nt":
+    # The tools run as separate processes and carry their complete DLL set.
+    # Add them after Analysis so its PE dependency scan cannot duplicate DLLs
+    # at the bundle root.
+    media_tools = (packaged_ffmpeg, packaged_ffprobe, *sorted(packaged_ffmpeg.parent.glob("*.dll")))
+    a.datas += [(f"tools/ffmpeg/{path.name}", str(path), "DATA") for path in media_tools if path.is_file()]
 
 pyz = PYZ(a.pure)
 
