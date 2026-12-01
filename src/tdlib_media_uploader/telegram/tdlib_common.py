@@ -35,7 +35,7 @@ from .send_result import SendRequestRejected, flood_wait_seconds, is_file_refere
 from .send_result import _error_text as _send_failure_text
 
 
-REQUIRED_TDJSON_VERSION = "1.8.71"
+REQUIRED_TDJSON_VERSION = "1.8.71.post1"
 _PRELIMINARY_REQUEST_PREFIX = "req:preliminary:"
 
 

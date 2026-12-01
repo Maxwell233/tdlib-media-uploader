@@ -164,7 +164,7 @@ data/
 
 ## 开发与构建
 
-源码使用 Python 3.13 和锁定的 `tdjson 1.8.71`。将 FFmpeg 与 FFprobe 加到 `PATH`，在仓库根目录运行本地离线检查。
+源码使用 Python 3.13 和锁定的 `tdjson 1.8.71.post1`。将 FFmpeg 与 FFprobe 加到 `PATH`，在仓库根目录运行本地离线检查。
 
 ```bash
 python -m pip install -r requirements-build-lock.txt -r requirements-test.txt
