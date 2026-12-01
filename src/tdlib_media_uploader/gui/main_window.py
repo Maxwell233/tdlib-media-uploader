@@ -7,6 +7,7 @@ truth for scanning, Album creation, TDLib requests and resumable state.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import partial
 import os
 import sys
@@ -59,6 +60,8 @@ from .workers import ScanWorker, UploadWorker
 from .queue_controller import QueueController
 from ..config.snapshot import snapshot_config
 from ..telegram.session import TDLibSessionManager
+from ..telegram.targets import TargetRejected, pending_media_kinds
+from .target_lookup import TargetLookupWorker, has_telegram_credentials
 from ..upload.queue import ACTION_REQUIRED, ACTIVE, TaskStatus, UploadTask
 from ..upload.queue_store import UploadQueue
 
@@ -125,6 +128,10 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(860, 560)
         self.resize(1240, 800)
         self._cache_clear_worker = None
+        self._target_editor_open = False
+        self._target_check_worker = None
+        self._target_check_draft = None
+        self._close_after_target_check = False
         self._close_after_recovery = False
         self._close_after_upload = False
         self._close_after_session = False
@@ -648,6 +655,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message)
 
     def _start_upload(self, kind: str):
+        if self._target_check_worker is not None:
+            self.statusBar().showMessage("正在验证 Telegram 目标")
+            return
         if self.queue.recovery_busy:
             self.statusBar().showMessage("请等待当前队列检查结束后再入队")
             return
@@ -663,18 +673,71 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "无法加入队列", str(exc))
             return
 
+        client = self.telegram_session.target_client(config_service.get_config())
+        if client is None:
+            self._confirm_enqueue(page, result, plans, task)
+            return
+        kinds = pending_media_kinds(task.plans)
+        worker = TargetLookupWorker(
+            lambda cancelled: TargetLookupWorker.directory(client, cancelled).check(task.target, kinds), self,
+        )
+        self._target_check_worker = worker
+        self._target_check_draft = (page, result, plans, task)
+        worker.finished.connect(self._finish_target_check)
+        self.statusBar().showMessage("正在验证 Telegram 目标与媒体权限…")
+        worker.start()
+
+    @Slot()
+    def _finish_target_check(self):
+        worker, self._target_check_worker = self._target_check_worker, None
+        page, result, plans, task = self._target_check_draft
+        self._target_check_draft = None
+        worker.deleteLater()
+        if self._close_after_target_check:
+            self._close_after_target_check = False
+            QTimer.singleShot(0, self.close)
+            return
+        if worker.cancelled.is_set():
+            return
+        if page.result is not result or result.get("plans") is not plans:
+            self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
+            return
+        if isinstance(worker.error, TargetRejected):
+            QMessageBox.warning(self, "目标验证失败", str(worker.error))
+            return
+        detail = "等待验证。连接 Telegram 后会在发送前复核。"
+        if worker.error is not None:
+            detail = f"等待验证。当前无法完成查询（{worker.error}），发送前会再次复核。"
+        elif worker.result is not None:
+            check = worker.result
+            preferences = self.nav_sidebar.preferences
+            if preferences.save_target_label(task.target, chat_title=check.chat_title, topic_name=check.topic_name):
+                page.refresh_target_label()
+                self.task_page.refresh_target_labels()
+            if check.verified:
+                task = replace(task, target_verified=True)
+                detail = "已验证目标与本批媒体权限。发送前会再次复核。"
+        self._confirm_enqueue(page, result, plans, task, verification=detail)
+
+    def _confirm_enqueue(self, page, result, plans, task, *, verification="等待验证。发送前会复核目标与权限。"):
+        if page.result is not result or result.get("plans") is not plans:
+            self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
+            return
         target = task.target
-        target_summary = self.nav_sidebar.preferences.format_target_summary(target)
+        preferences = self.nav_sidebar.preferences
+        target_summary = preferences.format_target_summary(target)
         detail_lines = [
             f"待上传 {result['pending_files']} 个文件，约 {_fmt_size(result['pending_bytes'])}，共 {result['album_count']} 组。",
             f"来源：{task.source_root}",
             f"目标：{target_summary}（Chat ID: {target['chat_id']}"
             + (f" · Topic: {target['forum_topic_id']}）" if target["forum_topic_id"] else " · 频道）"),
+            verification,
             "入队后会按队列顺序自动执行。",
         ]
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("确认加入上传队列")
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText("\n".join(detail_lines))
         go_btn = box.addButton("加入并前往任务中心", QMessageBox.ButtonRole.AcceptRole)
         stay_btn = box.addButton("加入并继续扫描", QMessageBox.ButtonRole.ActionRole)
@@ -688,6 +751,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
             return
         if self.queue.enqueue(task):
+            preferences.remember_target(target)
             if clicked is go_btn:
                 self.sidebar.setCurrentRow(self.sidebar_rows["task"])
                 self.task_page.select_task(task.task_id)
@@ -696,12 +760,11 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("上传任务已加入队列，可继续扫描")
 
     def _can_start_queue(self):
-        if self._cache_clear_worker is not None:
+        if self._cache_clear_worker is not None or self._target_editor_open:
             return False
         from ..telegram.tdlib_common import TDJsonClient
 
-        api_hash = str(_cfg("API_HASH", "")).strip()
-        if _cfg("API_ID", 12345678) in {0, 12345678} or api_hash in {"", "YOUR_API_HASH"}:
+        if not has_telegram_credentials(config_service.get_config()):
             self.queue.set_paused(True)
             self._queue_error("队列已暂停，请先配置 Telegram API ID 和 API Hash，再继续队列。")
             return False
@@ -1039,15 +1102,24 @@ class MainWindow(QMainWindow):
         kind = _require_kind(kind)
         if not self._can_change_configuration():
             return
-        dialog = TargetDialog(kind, self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        dialog = TargetDialog(
+            kind, self, session=self.telegram_session, config=config_service.get_config(),
+            preferences=self.nav_sidebar.preferences, can_login=lambda: self.worker is None,
+        )
+        self._target_editor_open = True
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._target_editor_open = False
+            self.queue.schedule()
+        if accepted:
             saved_kind = dialog.kind
             self._upload_page(saved_kind).clear_scan_result()
             self._upload_page(saved_kind).refresh_config()
             self.settings_page.refresh()
-            self.statusBar().showMessage(
-                f"{_kind_label(saved_kind)}上传目标已保存"
-            )
+            self.task_page.refresh_target_labels()
+            self.statusBar().showMessage(f"{_kind_label(saved_kind)}上传目标已保存")
+        dialog.deleteLater()
 
     def _open_upload_parameters(self, kind: str = "video"):
         kind = _require_kind(kind)
@@ -1085,6 +1157,11 @@ class MainWindow(QMainWindow):
                 worker.request_stop()
 
     def closeEvent(self, event):
+        if self._target_check_worker is not None:
+            self._close_after_target_check = True
+            self._target_check_worker.request_stop()
+            event.ignore()
+            return
         if self._close_after_upload:
             event.ignore()
             return

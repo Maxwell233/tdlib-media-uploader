@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from threading import Condition
+from time import monotonic
 
 from ..core.logging import write_app_log
 
@@ -76,6 +77,16 @@ class TDLibSessionManager:
             limit = getattr(self._client, "caption_length_limit", None)
             return limit if type(limit) is int and limit > 0 else None
 
+    def target_client(self, config):
+        """Return the connected client for independent read-only target requests."""
+        with self._condition:
+            client = self._client
+            if (self._state == "connectionStateReady" and self._settings == _session_settings(config)
+                    and getattr(client, "authorization_ready", False)
+                    and callable(getattr(client, "request_target_info", None))):
+                return client
+            return None
+
     def owns(self, client):
         with self._condition:
             return client is not None and client is self._client
@@ -119,8 +130,9 @@ class TDLibSessionManager:
                         and not client.closed_event.is_set()):
                     self._set_state(client, state)
 
-    def wait_until_ready(self, cancel_token):
+    def wait_until_ready(self, cancel_token, *, timeout=None):
         """Wake on network recovery or a request to stop at an Album boundary."""
+        deadline = monotonic() + timeout if timeout is not None else None
         with self._condition:
             while not _stopped(cancel_token):
                 if self._state == "disconnected":
@@ -131,6 +143,8 @@ class TDLibSessionManager:
                     raise RuntimeError("Telegram 会话需要重新登录")
                 if self._state == "connectionStateReady":
                     return True
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError("等待 Telegram 连接超时")
                 self._condition.wait(0.05)
             return False
 

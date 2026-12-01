@@ -44,6 +44,7 @@ from ..media.runtime import media_scope, pipeline_value
 from ..core.models import media_item_record as _legacy_item
 from ..core.source_snapshot import validate_snapshots
 from ..telegram.send_result import SendResult
+from ..telegram.targets import TargetRejected, pending_media_kinds
 from ..upload.retry import AlbumRetryPolicy, QueueSendPolicy
 from ..upload.staging import LocalStager
 from ..upload.engine import (
@@ -890,7 +891,16 @@ def _run_v2_upload(
                     method()
         validate_target = getattr(client, "validate_target", None)
         if callable(validate_target):
-            validate_target()
+            kinds = (pending_media_kinds(captured_plans, completed_paths) if captured_plans is not None
+                     else ({normalized} if normalized != "mixed" else set()))
+            if kinds or captured_plans is None:
+                try:
+                    _call_supported(
+                        validate_target, target=target, media_kinds=kinds,
+                        cancelled=lambda: token.is_cancelled() or token.stop_after_current(),
+                    )
+                except TargetRejected as error:
+                    return UploadRunResult("FAILED", error=str(error))
 
         account_limit = getattr(client, "caption_length_limit", None)
         if type(account_limit) is not int or account_limit <= 0:

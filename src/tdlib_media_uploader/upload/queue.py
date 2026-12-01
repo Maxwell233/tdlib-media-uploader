@@ -190,6 +190,7 @@ class UploadTask:
     skipped_albums: tuple[str, ...] = ()
     retry_album_key: str | None = None
     paused_by_policy: bool = False
+    target_verified: bool = False
 
     @classmethod
     def from_preview(cls, kind, preview, config, *, caption_limit=None):
@@ -373,7 +374,7 @@ class UploadTask:
             "confirmed_paths": list(self.confirmed_paths),
             "album_outcomes": [outcome.to_record() for outcome in self.album_outcomes],
             "skipped_albums": list(self.skipped_albums), "retry_album_key": self.retry_album_key,
-            "paused_by_policy": self.paused_by_policy,
+            "paused_by_policy": self.paused_by_policy, "target_verified": self.target_verified,
         }
 
     def to_record(self) -> dict:
@@ -429,6 +430,9 @@ class UploadTask:
         skipped = tuple(raw.get("skipped_albums", ()))
         retry = raw.get("retry_album_key")
         paused_by_policy = raw.get("paused_by_policy", False)
+        target_verified = raw.get("target_verified", False)
+        if type(target_verified) is not bool:
+            raise ValueError("无效的目标验证状态")
         if type(paused_by_policy) is not bool:
             raise ValueError("无效的队列暂停状态")
         if len(set(skipped)) != len(skipped) or not set(skipped).issubset(pending_by_album):
@@ -437,7 +441,7 @@ class UploadTask:
                    raw["created_at"], TaskStatus(raw["status"]), raw["started_at"],
                    raw["finished_at"], raw["outcome"], raw["error"], tuple(raw["scan_errors"]),
                    tuple(confirmed), album_outcomes=tuple(outcomes), skipped_albums=skipped,
-                   retry_album_key=retry, paused_by_policy=paused_by_policy)
+                   retry_album_key=retry, paused_by_policy=paused_by_policy, target_verified=target_verified)
         if retry is not None and (
             retry in skipped or task.album_retry_policy(retry)[0] not in {"album", "failed_files"}
         ):

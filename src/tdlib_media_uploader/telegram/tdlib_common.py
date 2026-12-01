@@ -723,9 +723,17 @@ class TDJsonClient:
             if callable(show):
                 show(0)
 
+    def request_target_info(self, query, *, cancelled=None):
+        """Read target information without sharing the upload's cancellation flag."""
+        def stopped():
+            return (self.close_sent or self.closed_event.is_set() or not self.authorization_ready
+                    or (cancelled is not None and cancelled()))
+
+        return self._request_once(query, timeout=10, cancel_token=stopped, use_upload_stop=False)
+
     def _request_once(self, query: dict, timeout: int | float | None = None, *, preliminary_generation=None,
-                      cancel_token=None):
-        task_stop = getattr(self, "_upload_work_cancelled", None)
+                      cancel_token=None, use_upload_stop=True):
+        task_stop = getattr(self, "_upload_work_cancelled", None) if use_upload_stop else None
         preliminary_start = query.get("@type") == "preliminaryUploadFile" and preliminary_generation is not None
 
         def check_cancelled():
@@ -1039,10 +1047,10 @@ class TDJsonClient:
                 return None
             raise
 
-    def _load_chat_list_until_found(self, chat_list, label: str, max_rounds: int = 100):
+    def _load_chat_list_until_found(self, chat_id, chat_list, label: str, max_rounds: int = 100):
         self.ui.info(f"正在加载 Telegram {label}，以定位目标群…")
         for index in range(1, max_rounds + 1):
-            chat = self._try_get_chat(self.config.CHAT_ID)
+            chat = self._try_get_chat(chat_id)
             if chat is not None:
                 self.ui.success(f"已在{label}中找到目标聊天。")
                 return chat
@@ -1054,29 +1062,29 @@ class TDJsonClient:
                 }, timeout=60)
             except TDLibError as exc:
                 if exc.code == 404:
-                    return self._try_get_chat(self.config.CHAT_ID)
+                    return self._try_get_chat(chat_id)
                 raise
             if self.cancel_event.wait(0.05):
                 self._raise_if_cancelled()
-            chat = self._try_get_chat(self.config.CHAT_ID)
+            chat = self._try_get_chat(chat_id)
             if chat is not None:
                 self.ui.success(f"已在{label}中找到目标聊天（第 {index} 批）。")
                 return chat
         return None
 
-    def ensure_target_chat(self):
-        chat = self._try_get_chat(self.config.CHAT_ID)
+    def ensure_target_chat(self, chat_id):
+        chat = self._try_get_chat(chat_id)
         if chat is not None:
             return chat
         self.ui.info("当前 TDLib 数据库尚未加载目标聊天，开始加载聊天列表。")
-        chat = self._load_chat_list_until_found(None, "主聊天列表")
+        chat = self._load_chat_list_until_found(chat_id, None, "主聊天列表")
         if chat is not None:
             return chat
-        chat = self._load_chat_list_until_found({"@type": "chatListArchive"}, "归档聊天列表")
+        chat = self._load_chat_list_until_found(chat_id, {"@type": "chatListArchive"}, "归档聊天列表")
         if chat is not None:
             return chat
-        if self.config.CHAT_ID <= -1000000000001:
-            supergroup_id = -int(self.config.CHAT_ID) - 1000000000000
+        if chat_id <= -1000000000001:
+            supergroup_id = -int(chat_id) - 1000000000000
             try:
                 return self.request({
                     "@type": "createSupergroupChat",
@@ -1089,43 +1097,17 @@ class TDJsonClient:
             "找不到目标聊天。请确认登录账号仍在目标群组/频道中，且 config.toml 中的 chat_id 正确。"
         )
 
-    def validate_target(self):
-        chat = self.ensure_target_chat()
-        chat_type = chat.get("type") or {}
-        if chat_type.get("@type") != "chatTypeSupergroup":
-            raise RuntimeError("目标聊天必须是超级群组或频道。")
+    def validate_target(self, *, target=None, media_kinds=(), cancelled=None):
+        from .targets import TargetDirectory, TargetRejected
 
-        if getattr(self.config, "TARGET_MODE", "forum_topic") == "channel":
-            if not chat_type.get("is_channel", False):
-                raise RuntimeError("当前 Chat ID 不是频道，请在目标设置中选择正确的频道。")
-            self.ui.target(
-                chat.get("title", ""),
-                "",
-                self.config.CHAT_ID,
-                None,
-            )
-            return chat, None
-
-        if chat_type.get("is_channel", False):
-            raise RuntimeError("当前 Chat ID 是频道；请切换目标模式为 Channel 频道。")
-        try:
-            topic = self.request({
-                "@type": "getForumTopic",
-                "chat_id": int(self.config.CHAT_ID),
-                "forum_topic_id": int(self.config.FORUM_TOPIC_ID),
-            })
-        except TDLibError as exc:
-            raise RuntimeError(
-                f"CHAT_ID 已找到，但 Topic 无法解析。FORUM_TOPIC_ID={self.config.FORUM_TOPIC_ID}；{exc}"
-            ) from exc
-        topic_name = topic.get("info", {}).get("name", "")
-        self.ui.target(
-            chat.get("title", ""),
-            topic_name,
-            self.config.CHAT_ID,
-            self.config.FORUM_TOPIC_ID,
-        )
-        return chat, topic
+        target = validate_send_target(dict(target) if target is not None else self._target_identity())
+        chat_id, topic_id = target["chat_id"], target["forum_topic_id"]
+        directory = TargetDirectory(lambda query: self.request_target_info(query, cancelled=cancelled))
+        check = directory.check(target, media_kinds, chat=self.ensure_target_chat(chat_id))
+        self.ui.target(check.chat_title, check.topic_name, chat_id, topic_id or None)
+        if not check.verified:
+            raise TargetRejected("无法确认当前账号的 Telegram 发送权限，请核对账号权限后重新验证任务")
+        return check
 
     def set_fast_options(self):
         for name, value in (("use_quick_ack", True), ("online", True)):

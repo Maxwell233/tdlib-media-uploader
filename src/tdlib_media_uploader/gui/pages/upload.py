@@ -179,11 +179,13 @@ class UploadPage(QWidget):
 
         self.chat_label = QLabel("未配置")
         self.chat_label.setObjectName("valueLabel")
+        self.chat_label.setTextFormat(Qt.TextFormat.PlainText)
 
         self.topic_tag = QLabel("Topic:")
         self.topic_tag.setObjectName("mutedLabel")
         self.topic_label = QLabel("未配置")
         self.topic_label.setObjectName("valueLabel")
+        self.topic_label.setTextFormat(Qt.TextFormat.PlainText)
 
         edit_target = QPushButton("修改目标")
         edit_target.setObjectName("secondaryButton")
@@ -204,6 +206,9 @@ class UploadPage(QWidget):
         target_row.addWidget(edit_target)
         target_row.addWidget(self.edit_params_button)
         st_layout.addLayout(target_row)
+        self.target_ids_label = QLabel()
+        self.target_ids_label.setObjectName("mutedLabel")
+        st_layout.addWidget(self.target_ids_label)
 
         layout.addWidget(st_card)
 
@@ -372,6 +377,9 @@ class UploadPage(QWidget):
 
         is_channel = mode == "channel"
         self.topic_tag.setVisible(not is_channel)
+        ids = f"Chat ID {chat_id}" if is_channel else f"Chat ID {chat_id} · Topic ID {topic_id}"
+        self.target_ids_label.setText(ids)
+        self.target_ids_label.setVisible(bool(chat_title or (topic_name and not is_channel)))
         if is_channel:
             self.topic_label.setText("不使用 Topic")
             self.topic_label.setToolTip("频道目标不使用 Forum Topic")

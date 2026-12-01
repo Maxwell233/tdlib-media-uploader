@@ -1,0 +1,283 @@
+"""Browse known Telegram chats and forum topics without sending a message."""
+
+from PySide6.QtCore import Qt, Slot
+from PySide6.QtWidgets import (
+    QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QVBoxLayout,
+)
+
+from ...config.snapshot import snapshot_config
+from ...core.identity import canonical_target
+from ..events import AuthBridge, GuiConsoleUI
+from ..integration import GuiCancelToken
+from ..target_lookup import TargetLookupWorker, has_telegram_credentials
+
+
+class TargetPicker(QDialog):
+    def __init__(self, session, config, preferences, can_login, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("选择 Telegram 上传目标")
+        self.resize(620, 480)
+        self.session = session
+        self.config = snapshot_config(config, immutable=True)
+        self.preferences = preferences
+        self.can_login = can_login
+        self.selection = None
+        self._worker = None
+        self._success = None
+        self._closing = False
+        self._chat = None
+        self._chat_query = ""
+        self._next_offset = None
+        self._paged_query = ""
+        self._topic_ids = set()
+
+        layout = QVBoxLayout(self)
+        controls = QHBoxLayout()
+        self.back = QPushButton("返回群组")
+        self.recent = QPushButton("最近目标")
+        self.login = QPushButton("登录 Telegram")
+        for button in (self.back, self.recent, self.login):
+            controls.addWidget(button)
+        controls.addStretch()
+        layout.addLayout(controls)
+
+        search_row = QHBoxLayout()
+        self.query = QLineEdit()
+        self.query.setClearButtonEnabled(True)
+        self.search = QPushButton("搜索")
+        self.search.setAutoDefault(False)
+        search_row.addWidget(self.query, 1)
+        search_row.addWidget(self.search)
+        layout.addLayout(search_row)
+
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.results = QListWidget()
+        layout.addWidget(self.results, 1)
+
+        actions = QHBoxLayout()
+        self.more = QPushButton("加载更多话题")
+        self.choose = QPushButton("选择")
+        self.choose.setAutoDefault(False)
+        self.cancel = QPushButton("取消")
+        self.cancel.setAutoDefault(False)
+        actions.addWidget(self.more)
+        actions.addStretch()
+        actions.addWidget(self.cancel)
+        actions.addWidget(self.choose)
+        layout.addLayout(actions)
+
+        self.back.clicked.connect(self._back_to_chats)
+        self.recent.clicked.connect(self._show_recent)
+        self.login.clicked.connect(self._login)
+        self.search.clicked.connect(self._search)
+        self.query.returnPressed.connect(self._search)
+        self.query.textChanged.connect(self._update_controls)
+        self.more.clicked.connect(self._load_more)
+        self.choose.clicked.connect(self._select)
+        self.results.itemDoubleClicked.connect(self._select)
+        self.results.currentItemChanged.connect(self._update_controls)
+        self.cancel.clicked.connect(self.reject)
+        self._show_recent()
+        if self._client() is not None and not self.results.count():
+            self._search()
+
+    def _client(self):
+        return self.session.target_client(self.config)
+
+    def _update_controls(self, *_):
+        busy = self._worker is not None
+        connected = self._client() is not None
+        self.back.setVisible(self._chat is not None)
+        self.back.setEnabled(not busy)
+        self.more.setVisible(self._next_offset is not None)
+        self.more.setEnabled(not busy and self.query.text().strip() == self._paged_query)
+        self.login.setVisible(not connected)
+        self.login.setEnabled(not busy)
+        self.choose.setEnabled(not busy and self.results.currentItem() is not None)
+        for widget in (self.query, self.search, self.results, self.recent):
+            widget.setEnabled(not busy)
+        self.query.setPlaceholderText("按话题名称搜索" if self._chat else "按群组或频道名称搜索")
+
+    def _add_result(self, text, data):
+        item = QListWidgetItem(text)
+        item.setData(Qt.ItemDataRole.UserRole, data)
+        self.results.addItem(item)
+
+    def _show_recent(self):
+        self._chat = self._next_offset = None
+        self.query.clear()
+        self.results.clear()
+        for target in self.preferences.recent_targets:
+            names = self.preferences.get_target_label(target)
+            summary = self.preferences.format_target_summary(target)
+            self._add_result(f"{summary}  ·  {self._ids(target)}", (target, names))
+        self.status.setText("最近目标" if self.results.count() else "登录后可浏览和搜索群组、频道或话题。")
+        self._update_controls()
+
+    @staticmethod
+    def _ids(target):
+        ids = f"Chat ID {target['chat_id']}"
+        if target["forum_topic_id"]:
+            ids += f" · Topic ID {target['forum_topic_id']}"
+        return ids
+
+    def _start(self, operation, success, *, login_ui=None):
+        if self._worker is not None:
+            return
+        self._success = success
+        self._worker = TargetLookupWorker(operation, self, login_ui=login_ui)
+        self._worker.finished.connect(self._finished)
+        self.status.setText("正在登录 Telegram…" if login_ui else "正在查询 Telegram…")
+        self._update_controls()
+        self._worker.start()
+
+    @Slot()
+    def _finished(self):
+        worker, self._worker = self._worker, None
+        worker.deleteLater()
+        if self._closing:
+            super().reject()
+            return
+        self._update_controls()
+        if worker.cancelled.is_set():
+            self.status.setText("已取消 Telegram 查询或登录")
+        elif worker.error is not None:
+            self.status.setText(str(worker.error))
+        else:
+            self._success(worker.result)
+
+    def _login(self):
+        if self._client() is not None:
+            self._search()
+            return
+        if not has_telegram_credentials(self.config):
+            self.status.setText("请先在“设置 → Telegram”填写 API ID 和 API Hash。")
+            return
+        if not self.can_login():
+            self.status.setText("现有上传任务正在连接 Telegram。连接后可搜索目标。")
+            return
+        auth = AuthBridge()
+        ui = GuiConsoleUI(auth, "target")
+        auth.requested.connect(self._prompt, Qt.ConnectionType.QueuedConnection)
+        ui.message_added.connect(self._login_message, Qt.ConnectionType.QueuedConnection)
+
+        def login(_cancelled):
+            from ...telegram.tdlib_common import TDJsonClient
+
+            with self.session.acquire(ui, "TDLib Media Uploader", config=self.config, factory=TDJsonClient):
+                token = GuiCancelToken(ui.cancel_event, ui.stop_after_current_event)
+                self.session.wait_until_ready(token, timeout=30)
+
+        self._start(login, lambda _result: self._search(), login_ui=ui)
+
+    @Slot(str, str)
+    def _login_message(self, _level, text):
+        if self._worker is not None and self._worker.login_ui is not None:
+            self.status.setText(text)
+
+    @Slot(str, bool)
+    def _prompt(self, text, password):
+        worker = self._worker
+        if worker is None or worker.cancelled.is_set():
+            return
+        echo = QLineEdit.EchoMode.Password if password else QLineEdit.EchoMode.Normal
+        value, accepted = QInputDialog.getText(self, "Telegram 登录", text, echo)
+        if not password:
+            value = value.strip()
+        if accepted and value:
+            worker.login_ui.auth_bridge.answer(value)
+        else:
+            worker.request_stop()
+
+    def _search(self):
+        if self._worker is not None:
+            return
+        client = self._client()
+        if client is None:
+            self.status.setText("请先登录并连接 Telegram。")
+            self._update_controls()
+            return
+        query = self.query.text().strip()
+        self._next_offset = None
+        self.results.clear()
+        if self._chat is None:
+            self._chat_query = query
+            self._start(lambda cancelled: TargetLookupWorker.directory(client, cancelled).chats(query),
+                        self._show_chats)
+        else:
+            self._topic_ids.clear()
+            self._request_topics(client, query, (0, 0, 0))
+
+    def _show_chats(self, chats):
+        for chat_id, title, channel in chats:
+            if channel:
+                target = canonical_target({"target_mode": "channel", "channel_chat_id": chat_id})
+                data = target, {"chat_title": title, "topic_name": ""}
+            else:
+                data = chat_id, title
+            self._add_result(f"{title}  ·  {'频道' if channel else '群组'}  ·  Chat ID {chat_id}", data)
+        self.status.setText("选择频道，或进入群组选择话题。" if chats else "未找到匹配的群组或频道。")
+
+    def _back_to_chats(self):
+        self._chat = None
+        self.query.setText(self._chat_query)
+        self._search()
+
+    def _request_topics(self, client, query, offset):
+        chat_id, title = self._chat
+        self._paged_query = query
+
+        def show_topics(page):
+            topics, self._next_offset = page
+            for topic_id, name, closed in topics:
+                if topic_id in self._topic_ids:
+                    continue
+                self._topic_ids.add(topic_id)
+                target = canonical_target({
+                    "target_mode": "forum_topic", "chat_id": chat_id, "forum_topic_id": topic_id,
+                })
+                label = f"{name}  ·  Topic ID {topic_id}" + ("  ·  已关闭" if closed else "")
+                self._add_result(label, (target, {"chat_title": title, "topic_name": name}))
+            self.status.setText(f"{title} · Chat ID {chat_id}" if self._topic_ids else f"{title} · 未找到匹配的话题")
+            self._update_controls()
+
+        self._start(lambda cancelled: TargetLookupWorker.directory(client, cancelled).topics(chat_id, query, offset),
+                    show_topics)
+
+    def _load_more(self):
+        client = self._client()
+        if client is not None and self._next_offset is not None:
+            self._request_topics(client, self._paged_query, self._next_offset)
+
+    def _select(self, *_):
+        item = self.results.currentItem()
+        if item is None or self._worker is not None:
+            return
+        first, second = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(first, int):
+            self._chat = first, second
+            self.query.clear()
+            self._search()
+            return
+        self.selection = first, second
+        self.accept()
+
+    def closeEvent(self, event):
+        if self._worker is not None:
+            self.reject()
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def reject(self):
+        if self._worker is not None:
+            self._closing = True
+            self._worker.request_stop()
+            self.status.setText("正在结束 Telegram 查询…")
+            return
+        super().reject()

@@ -8,22 +8,30 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QLabel,
     QMessageBox,
+    QPushButton,
     QVBoxLayout,
 )
 
 from ...config.paths import read_version
+from ...core.identity import canonical_target
 from ..components.telegram_target_editor import TelegramTargetEditor
 from ..config_service import write_config_values as _write_config_values
+from .target_picker import TargetPicker
 from ..tools import kind_label as _kind_label, require_kind as _require_kind
 
 
 class TargetDialog(QDialog):
     """Lightweight dialog editing ONLY the Telegram destination target for the selected media kind."""
 
-    def __init__(self, kind="video", parent=None):
+    def __init__(self, kind="video", parent=None, *, session=None, config=None, preferences=None, can_login=None):
         kind = _require_kind(kind)
         super().__init__(parent)
         self.kind = kind
+        self.session = session
+        self.config = config
+        self.preferences = preferences
+        self.can_login = can_login if can_login is not None else lambda: True
+        self._selected = None
         accent = _kind_label(self.kind)
         version = read_version()
         self.setWindowTitle(f"修改{accent}上传目标 · V{version}")
@@ -37,6 +45,11 @@ class TargetDialog(QDialog):
         # 1. Target editor component
         self.target_editor = TelegramTargetEditor(self.kind, self)
         layout.addWidget(self.target_editor)
+        if session is not None and preferences is not None:
+            pick = QPushButton("查找群组、频道或话题…")
+            pick.setAutoDefault(False)
+            pick.clicked.connect(self._pick)
+            layout.addWidget(pick)
 
         # 2. Informative hint
         hint = QLabel(
@@ -74,6 +87,19 @@ class TargetDialog(QDialog):
     def topic_id(self):
         return self.target_editor.topic_id
 
+    def _pick(self):
+        picker = TargetPicker(self.session, self.config, self.preferences, self.can_login, self)
+        if picker.exec() == QDialog.DialogCode.Accepted:
+            self._selected = picker.selection
+            target, _ = self._selected
+            self.target_mode.setCurrentIndex(self.target_mode.findData(target["target_mode"]))
+            if target["target_mode"] == "channel":
+                self.channel_chat_id.setText(str(target["chat_id"]))
+            else:
+                self.chat_id.setText(str(target["chat_id"]))
+                self.topic_id.setText(str(target["forum_topic_id"]))
+        picker.deleteLater()
+
     def _save(self):
         valid, msg = self.target_editor.validate()
         if not valid:
@@ -85,6 +111,11 @@ class TargetDialog(QDialog):
         if error:
             QMessageBox.critical(self, "保存失败", error)
             return
+        if self.preferences is not None:
+            target = canonical_target({key: value for (_, key), value in values.items()})
+            if self._selected is not None and target == self._selected[0]:
+                self.preferences.save_target_label(target, **self._selected[1])
+            self.preferences.remember_target(target)
         self.accept()
 
 

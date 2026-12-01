@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import paths
-from ..core.identity import canonical_target
+from ..core.identity import canonical_target, validate_send_target
 from ..core.logging import write_app_log
 from ..core.persistence import atomic_write_json
 
@@ -24,12 +24,16 @@ def target_label_key(target: Mapping[str, Any] | None) -> str:
     return f"{canonical.get('target_mode', '')}:{chat_id}:{canonical.get('forum_topic_id', 0)}"
 
 
+MAX_RECENT_TARGETS = 20
+
+
 class UiPreferences:
     def __init__(self, path: Path | None = None):
         self.path = path if path is not None else paths.DATA_DIR / "ui_preferences.json"
         self.error = None
         self.theme_mode = "dark"
         self.target_labels: dict[str, dict[str, str]] = {}
+        self.recent_targets: list[dict] = []
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(value, dict) or value.get("schema_version", 1) != 1:
@@ -45,6 +49,20 @@ class UiPreferences:
                             "chat_title": str(entry.get("chat_title", "") or ""),
                             "topic_name": str(entry.get("topic_name", "") or ""),
                         }
+            recent = value.get("recent_targets")
+            if isinstance(recent, list):
+                seen = set()
+                for target in recent:
+                    try:
+                        target = validate_send_target(target)
+                    except ValueError:
+                        continue
+                    key = target_label_key(target)
+                    if key not in seen:
+                        seen.add(key)
+                        self.recent_targets.append(target)
+                    if len(self.recent_targets) == MAX_RECENT_TARGETS:
+                        break
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as exc:
@@ -54,6 +72,8 @@ class UiPreferences:
         payload: dict[str, Any] = {"schema_version": 1, "theme_mode": self.theme_mode}
         if self.target_labels:
             payload["target_labels"] = dict(self.target_labels)
+        if self.recent_targets:
+            payload["recent_targets"] = self.recent_targets
         return payload
 
     def save_theme(self, mode):
@@ -112,6 +132,21 @@ class UiPreferences:
             )
             return False
         return True
+
+    def remember_target(self, target):
+        if self.error:
+            return
+        target = validate_send_target(dict(target))
+        previous = self.recent_targets
+        updated = [target, *(entry for entry in previous if entry != target)][:MAX_RECENT_TARGETS]
+        if updated == previous:
+            return
+        self.recent_targets = updated
+        try:
+            atomic_write_json(self.path, self._payload())
+        except (OSError, RuntimeError) as error:
+            self.recent_targets = previous
+            write_app_log("WARNING", f"保存最近 Telegram 目标失败：{error}", source="gui/preferences")
 
     def format_target_summary(self, target: Mapping[str, Any] | None) -> str:
         """Format a compact target string preferring cached names with numeric fallback."""

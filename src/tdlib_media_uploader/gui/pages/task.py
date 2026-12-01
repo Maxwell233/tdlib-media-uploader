@@ -691,6 +691,8 @@ class TaskPage(QWidget):
         }
         for index, task in enumerate(store.tasks, 1):
             state = "部分完成" if task.status is TaskStatus.FAILED and task.outcome == "PARTIAL" else labels[task.status]
+            if task.status is TaskStatus.PENDING and not task.target_verified:
+                state = "等待验证"
             status_tooltip = task.error or state
             if task.task_id == self._active_task_id and self._cooldown_seconds:
                 state = "冷却中"

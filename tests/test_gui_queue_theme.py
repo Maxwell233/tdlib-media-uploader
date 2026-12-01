@@ -580,3 +580,36 @@ def test_window_closes_only_after_recovery_can_end_safely(window, tmp_path, pump
     else:
         assert store.tasks[0].status is TaskStatus.PENDING
         assert store.tasks[0].task_id == failed.task_id
+
+
+def test_online_enqueue_validates_media_and_caches_names(window, tmp_path, pump, monkeypatch):
+    win, config, prefs = window
+    source = seed(tmp_path / "photos", "image")
+    monkeypatch.setattr(main_window, "_source_root_for", lambda _kind: source)
+    assert win.queue.set_paused(True)
+
+    def request(query, *, cancelled):
+        assert not cancelled()
+        method = query["@type"]
+        if method == "getChat":
+            return {"id": query["chat_id"], "title": "摄影频道",
+                    "type": {"@type": "chatTypeSupergroup", "supergroup_id": 101, "is_channel": True}}
+        if method == "getSupergroup":
+            return {"status": {"@type": "chatMemberStatusMember"}}
+        if method == "getMe":
+            return {"id": 29}
+        if method == "getChatMember":
+            return {"status": {"@type": "chatMemberStatusAdministrator", "rights": {"can_post_messages": True}}}
+        pytest.fail(f"Unexpected {method} request")
+
+    client = SimpleNamespace(request_target_info=request)
+    monkeypatch.setattr(win.telegram_session, "target_client", lambda _config: client)
+    assert win._scan("image")
+    pump(lambda: not win.scanners)
+    win._start_upload("image")
+    pump(lambda: bool(win.queue.store.tasks))
+    task = win.queue.store.tasks[0]
+    assert task.target_verified
+    assert prefs.get_target_label(task.target)["chat_title"] == "摄影频道"
+    assert prefs.recent_targets == [dict(task.target)]
+    assert "摄影频道" in win.task_page._queue_rows[task.task_id].text(4)

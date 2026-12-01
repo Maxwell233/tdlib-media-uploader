@@ -19,6 +19,7 @@ from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.gui import integration, models
 from tdlib_media_uploader.media import image_pipeline
 from tdlib_media_uploader.telegram import tdlib_common as td
+from tdlib_media_uploader.telegram.targets import TargetRejected
 from tdlib_media_uploader.upload.queue import UploadTask
 from tdlib_media_uploader.upload.reconciliation import ReconciliationService, SourceRootRequired
 
@@ -84,14 +85,14 @@ class UploadConsistencyTest(unittest.TestCase):
         OfflineClient.journal_root = self.runtime.UPLOAD_INFLIGHT_DIR
         OfflineClient.submitted_records = []
 
-    def preview(self):
-        bundle = integration.scan_v2('image', source_root=self.source, target=TARGET,
+    def preview(self, target=TARGET):
+        bundle = integration.scan_v2('image', source_root=self.source, target=target,
                                      config=self.config, runtime_paths=self.runtime)
         return models.scan_result(bundle)
 
-    def run_upload(self, preview):
+    def run_upload(self, preview, *, target=TARGET):
         return integration.run_v2_upload('image', ui=td.HeadlessUI(), source_root=self.source,
-            target=TARGET, config=self.config, runtime_paths=self.runtime,
+            target=target, config=self.config, runtime_paths=self.runtime,
             preview_result=preview, client_factory=OfflineClient)
 
     def test_confirmed_preview_does_not_discover_added_files_and_keeps_caption_edit(self):
@@ -133,6 +134,26 @@ class UploadConsistencyTest(unittest.TestCase):
         self.assertEqual(result.status, 'COMPLETED')
         self.assertEqual(OfflineClient.sent[0]['chat_id'], TARGET['chat_id'])
         self.assertIsNone(OfflineClient.sent[0]['topic_id'])
+
+    def test_queued_upload_revalidates_its_original_topic_before_preparing_media(self):
+        target = {"target_mode": "forum_topic", "chat_id": -1000000000101, "forum_topic_id": 41}
+        task = UploadTask.from_preview("image", self.preview(target), self.config)
+        self.config.FORUM_TOPIC_ID = 42
+        verify_calls = []
+
+        def validate(_client, *, target, media_kinds, cancelled):
+            verify_calls.append((target["forum_topic_id"], media_kinds))
+            assert not cancelled()
+            raise TargetRejected("当前 Telegram 账号不能在此群组发送图片")
+
+        with patch.object(OfflineClient, "validate_target", validate), \
+                patch.object(integration, "LocalStager", side_effect=AssertionError("entered media preparation")):
+            result = self.run_upload(task.preview(), target=task.target)
+        self.assertEqual(verify_calls, [(41, {"image"})])
+        self.assertEqual(result.status, "FAILED")
+        self.assertIn("不能在此群组发送图片", result.error)
+        self.assertEqual(OfflineClient.sent, [])
+        self.assertEqual(InflightJournal(self.runtime.UPLOAD_INFLIGHT_DIR).list_unresolved(), [])
 
     def test_partial_outcome_preserves_ids_and_blocks_regrouped_files(self):
         preview = self.preview()
