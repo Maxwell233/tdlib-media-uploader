@@ -19,7 +19,7 @@ from shiboken6 import getCppPointer, isValid
 from tdlib_media_uploader.config import paths
 from tdlib_media_uploader.core import album, logging as app_logging, upload_journal
 from tdlib_media_uploader.core.models import AlbumPlan, FileSnapshot, MediaItem
-from tdlib_media_uploader.gui import history_service, preferences
+from tdlib_media_uploader.gui import history_service
 from tdlib_media_uploader.upload.queue import UploadTask
 
 TARGET = {"target_mode": "channel", "chat_id": -100123}
@@ -64,7 +64,6 @@ def _isolate_test_data_dirs(request, tmp_path, monkeypatch):
     monkeypatch.setattr(upload_journal, "UPLOAD_INFLIGHT_DIR", inflight_dir)
     monkeypatch.setattr(album, "CAPTIONS_DIR", captions_dir)
     monkeypatch.setattr(history_service, "HISTORY_PATH", base / "history.json")
-    monkeypatch.setattr(preferences, "PREFERENCES_PATH", base / "ui_preferences.json", raising=False)
 
 
 def _drain_qt_widgets(app: QApplication, widgets) -> None:

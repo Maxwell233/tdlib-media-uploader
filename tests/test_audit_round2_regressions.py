@@ -2,20 +2,15 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from pathlib import Path
-import time
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog
 
 from conftest import TARGET, task_for
-from tdlib_media_uploader.config import loader
-from tdlib_media_uploader.config.snapshot import snapshot_config
 from tdlib_media_uploader.core.concurrency import CancellationToken
 from tdlib_media_uploader.core.filesystem import file_snapshot, stable_path
 from tdlib_media_uploader.core.identity import validate_send_target
@@ -31,17 +26,14 @@ from tdlib_media_uploader.core.models import (
 from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.contracts import ScanResult, UploadContext
-from tdlib_media_uploader.gui import main_window
 from tdlib_media_uploader.gui.dialogs.caption_dialog import CaptionEditDialog
-from tdlib_media_uploader.gui.queue_controller import QueueController
 from tdlib_media_uploader.gui.pages.task import TaskPage
 from tdlib_media_uploader.gui.pages.upload import UploadPage, UploadPageServices
 from tdlib_media_uploader.media import image_pipeline
 from tdlib_media_uploader.telegram.send_result import SendRequestRejected
-from tdlib_media_uploader.upload import preflight, reconciliation
 from tdlib_media_uploader.upload.engine import UploadEngine
 from tdlib_media_uploader.upload.preflight import PreflightDecision, PreflightStatus
-from tdlib_media_uploader.upload.queue import AlbumOutcome, AlbumStatus, TaskStatus, UploadTask, finish_task
+from tdlib_media_uploader.upload.queue import AlbumOutcome, AlbumStatus, TaskStatus, UploadTask
 from tdlib_media_uploader.upload.queue_store import UploadQueue
 from tdlib_media_uploader.upload.reconciliation import ReconciledAlbum, ReconciliationService
 from tdlib_media_uploader.upload.retry import AlbumRetryPolicy, QueueSendPolicy
@@ -170,8 +162,7 @@ class _FakeSender:
         return [100 + i for i in range(len(contents))]
 
 
-def _make_upload_page(target_getter, root_getter=None) -> UploadPage:
-    del root_getter
+def _make_upload_page(target_getter) -> UploadPage:
     services = UploadPageServices(
         config_getter=lambda _k, default=None: default,
         target_getter=target_getter,
@@ -889,7 +880,6 @@ def test_regrouped_albums_keep_consistent_parent_delivery_errors_and_review_bloc
     assert page3._album_rows["same_alb"].values[0] == "待核对"
 
     # 4. Snapshot mismatch on file does NOT copy historical failure to modified file.
-    time.sleep(0.01)
     f1.write_bytes(b"modified-bytes-longer")
     modified_i1 = _item(f1, root)
     new_mod_plan = _plan("mod_alb", root, (modified_i1,), number=1)

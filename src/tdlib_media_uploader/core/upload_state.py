@@ -65,10 +65,6 @@ class UploadState:
         self.state_dir = Path(state_dir)
         ensure_private_directory(self.state_dir)
         self.target = canonical_target(target or {})
-        self._target_mode = self.target.get("target_mode", "")
-        self._chat_id = int(self.target.get("chat_id", 0) or 0)
-        self._forum_topic_id = int(self.target.get("forum_topic_id", 0) or 0)
-        self._channel_chat_id = int(self.target.get("channel_chat_id", 0) or 0)
         identity = json.dumps(
             {
                 "kind": self.kind,

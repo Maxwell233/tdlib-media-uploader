@@ -328,8 +328,7 @@ class UploadReconciliationTest(unittest.TestCase):
                     {"target": target_a, "source_root": str(Path(directory) / "images")},
                     fallback_target=target_b,
                 )
-                self.assertEqual(state._chat_id, target_a["chat_id"])
-                self.assertEqual(state._forum_topic_id, target_a["forum_topic_id"])
+                self.assertEqual(state.target, target_a)
 
     def test_engine_repairs_confirmed_checkpoint_without_resending(self):
         root = Path("/media")

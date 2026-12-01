@@ -12,6 +12,7 @@ def bounded_communicate(process, input_data, limit, *, encoding=None, errors=Non
     termination interrupts a child blocked on writing one of the streams.
     """
     buffers = [None, None]
+    truncated = [False, False]
     failures = []
 
     def drain(index, pipe):
@@ -22,6 +23,8 @@ def bounded_communicate(process, input_data, limit, *, encoding=None, errors=Non
         try:
             while chunk := pipe.read(65536):
                 remaining = max(0, limit - len(output))
+                if len(chunk) > remaining:
+                    truncated[index] = True
                 output.extend(chunk[:remaining])
         except OSError as exc:
             failures.append(exc)
@@ -49,11 +52,12 @@ def bounded_communicate(process, input_data, limit, *, encoding=None, errors=Non
     if failures:
         raise failures[0]
     result = []
-    for buffer in buffers:
+    for index, buffer in enumerate(buffers):
         value = bytes(buffer) if buffer is not None else None
         if value is not None and encoding:
             # An incomplete final character caused by the byte limit is omitted.
-            value = codecs.getincrementaldecoder(encoding)(errors or "strict").decode(value, final=False)
+            decoder = codecs.getincrementaldecoder(encoding)(errors or "strict")
+            value = decoder.decode(value, final=not truncated[index])
             value = value.replace("\r\n", "\n").replace("\r", "\n")
         result.append(value)
     return tuple(result)

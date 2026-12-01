@@ -15,7 +15,7 @@ from conftest import TARGET, task_for
 from tdlib_media_uploader.config import loader, paths
 from tdlib_media_uploader.config.snapshot import snapshot_config
 from tdlib_media_uploader.contracts import MediaStrategy, ScanResult, UploadContext
-from tdlib_media_uploader.core import album, logging as app_logging, upload_journal, upload_state
+from tdlib_media_uploader.core import album, logging as app_logging, upload_journal
 from tdlib_media_uploader.core.concurrency import CancellationToken
 from tdlib_media_uploader.core.filesystem import file_snapshot, stable_path
 from tdlib_media_uploader.core.models import (
@@ -24,10 +24,8 @@ from tdlib_media_uploader.core.models import (
     ContentBuildResult,
     FileSnapshot,
     MediaItem,
-    UploadBatchResult,
     UploadRunResult,
 )
-from tdlib_media_uploader.core.source_snapshot import SourceChanged
 from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.core.uploader_database import database_for
@@ -38,7 +36,7 @@ from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.gui.theme import initialize_theme
 from tdlib_media_uploader.media import image_pipeline
 from tdlib_media_uploader.telegram.send_result import SendRequestRejected
-from tdlib_media_uploader.upload import preflight, reconciliation
+from tdlib_media_uploader.upload import reconciliation
 from tdlib_media_uploader.upload.engine import UploadEngine
 from tdlib_media_uploader.upload.preflight import PreflightDecision, PreflightStatus
 from tdlib_media_uploader.upload.queue import AlbumOutcome, AlbumStatus, TaskStatus, UploadTask, finish_task
@@ -241,17 +239,13 @@ def _preview_result_for(
     }
 
 
-def _make_upload_page(kind: str, target_getter, root_getter, prefs: UiPreferences | None = None) -> UploadPage:
-    del root_getter
+def _make_upload_page(kind: str, target_getter) -> UploadPage:
     services = UploadPageServices(
         config_getter=lambda key, default=None: default,
         target_getter=target_getter,
         caption_limit=1024,
     )
-    page = UploadPage(kind, services=services)
-    if prefs is not None:
-        page.set_target_label_provider(prefs.get_target_label)
-    return page
+    return UploadPage(kind, services=services)
 
 
 @pytest.fixture
@@ -799,7 +793,7 @@ def test_reconciliation_sync_rejects_mismatched_target_source_and_changed_files(
     snap1 = item1.snapshot
 
     target_b = {**TARGET, "chat_id": -100999888777}
-    page = _make_upload_page("image", lambda _k: dict(TARGET), lambda _k: root_a)
+    page = _make_upload_page("image", lambda _k: dict(TARGET))
     page.set_result(_preview_result_for(root_a, TARGET, (plan1,)))
 
     bad_target = ReconciledAlbum(
@@ -849,7 +843,7 @@ def test_reconciliation_legacy_missing_target_or_snapshots_keeps_persistence_and
     state_dir = tmp_path / "state"
     monkeypatch.setattr(image_pipeline, "STATE_DIR", state_dir)
 
-    page = _make_upload_page("image", lambda _k: dict(TARGET), lambda _k: root)
+    page = _make_upload_page("image", lambda _k: dict(TARGET))
     page.set_result(_preview_result_for(root, TARGET, (plan1,)))
 
     # 1. Legacy record without Telegram target (`sent=False`)
@@ -951,7 +945,7 @@ def test_reconciliation_partial_success_restores_only_unconfirmed_and_keeps_othe
     )
     journal.unknown("image", "alb_other", error="unknown", target=dict(TARGET))
 
-    page = _make_upload_page("image", lambda _k: dict(TARGET), lambda _k: root)
+    page = _make_upload_page("image", lambda _k: dict(TARGET))
     page.set_result(_preview_result_for(root, TARGET, (p1, p2)))
     task = UploadTask(
         "t1", "image", root, dict(TARGET), {}, (p1, p2), "2026-01-01T00:00:00Z",
@@ -1041,7 +1035,7 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
     journal.prepare("image", "alb_review", [{"path": str(files[2]), "source_root": str(root), "scan_size": items[2].snapshot.size, "scan_mtime_ns": items[2].snapshot.mtime_ns}], target=dict(TARGET))
     journal.unknown("image", "alb_review", error="check telegram", target=dict(TARGET))
 
-    page = _make_upload_page("image", lambda _k: dict(TARGET), lambda _k: root)
+    page = _make_upload_page("image", lambda _k: dict(TARGET))
     page.set_result(
         _preview_result_for(
             root,
@@ -1137,7 +1131,7 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
     select_album("alb_fail")
     page.toggle_skip_button.click()
     # Clear 待核对 by completing review on page via standalone empty page for the clean 5-scenario check.
-    page2 = _make_upload_page("image", lambda _k: dict(TARGET), lambda _k: root)
+    page2 = _make_upload_page("image", lambda _k: dict(TARGET))
     p_a = _make_plan("pa", root, (items[0],), number=1)
     p_b = _make_plan("pb", root, (items[1],), number=2)
     page2.set_result(_preview_result_for(root, TARGET, (p_a, p_b)))

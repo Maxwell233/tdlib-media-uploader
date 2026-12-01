@@ -40,22 +40,6 @@ VIDEO_MAX_BYTES = VIDEO_PREMIUM_MAX_BYTES
 IMAGE_MAX_BYTES = 10 * 1024 ** 2
 
 
-def video_size_status(size: int, *, is_premium: bool | None = None) -> str:
-    """Classify a video without changing the complete Album plan.
-
-    ``requires_premium`` is intentionally returned for about 2–4 GB files while
-    the scanner still includes them.  The upload worker filters them only
-    after TDLib reports the account status.
-    """
-
-    value = int(size)
-    if value > VIDEO_PREMIUM_MAX_BYTES:
-        return "oversize"
-    if value > VIDEO_STANDARD_MAX_BYTES and is_premium is not True:
-        return "requires_premium"
-    return "allowed"
-
-
 def _load():
     # The packaged health check must be independent of any user configuration
     # (including a partially written or invalid one).  Read the immutable
@@ -345,19 +329,8 @@ def target_for(kind: str) -> dict:
     return dict(_TARGETS[normalized])
 
 
-def activate_target(kind: str) -> dict:
-    """Activate a media-specific target for the synchronous upload core."""
-    target = target_for(kind)
-    globals()["GROUP_CHAT_ID"] = target["group_chat_id"]
-    globals()["CHANNEL_CHAT_ID"] = target["channel_chat_id"]
-    globals()["TARGET_MODE"] = target["target_mode"]
-    globals()["CHAT_ID"] = target["chat_id"]
-    globals()["FORUM_TOPIC_ID"] = target["forum_topic_id"]
-    return target
-
-
 # Keep the historical flat constants available for callers that do not select
-# a media type explicitly. GUI workers activate the relevant media target.
+# a media type explicitly. GUI workers use per-task target snapshots.
 GROUP_CHAT_ID = _BASE_TARGET["group_chat_id"]
 CHANNEL_CHAT_ID = _BASE_TARGET["channel_chat_id"]
 TARGET_MODE = _BASE_TARGET["target_mode"]

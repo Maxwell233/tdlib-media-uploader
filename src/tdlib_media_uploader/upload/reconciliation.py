@@ -217,15 +217,11 @@ class ReconciliationService:
         record: dict,
         confirmed_items=(),
         reupload_items=(),
-        verified_target: Mapping | None = None,
         verified_source_root: Path | None = None,
         fallback_reason: str = "",
     ) -> ReconciledAlbum:
         recorded_target = self._journal_target(record)
         target = dict(recorded_target) if recorded_target else {}
-        if not target and verified_target:
-            # Keep empty when the journal itself lacked a target so GUI sync never skips target checks.
-            pass
         confirmed_snaps = self._to_snapshots(confirmed_items)
         reupload_snaps = self._to_snapshots(reupload_items)
         has_all_snaps = bool(confirmed_snaps or reupload_snaps)
@@ -286,7 +282,6 @@ class ReconciliationService:
             confirmed_items: list[dict] = []
             reupload_items: list[dict] = []
             verified_root: Path | None = None
-            verified_target: Mapping = {}
             fallback_reason = ""
             if successful:
                 snapshots = self._snapshot_items(record)
@@ -306,7 +301,6 @@ class ReconciliationService:
                     from ..core.filesystem import stable_path
 
                     verified_root = Path(stable_path(state.source_root))
-                verified_target = dict(getattr(state, "target", {}) or {})
             self.inflight_journal.mark_not_sent(selected_kind, album_key, target=lookup_target)
             if not successful:
                 try:
@@ -326,7 +320,6 @@ class ReconciliationService:
                 record=record,
                 confirmed_items=confirmed_items,
                 reupload_items=reupload_items,
-                verified_target=verified_target,
                 verified_source_root=verified_root,
                 fallback_reason=fallback_reason,
             )
@@ -358,7 +351,6 @@ class ReconciliationService:
             record=record,
             confirmed_items=items,
             reupload_items=(),
-            verified_target=dict(getattr(state, "target", {}) or {}),
             verified_source_root=verified_root,
         )
         complete = getattr(self.inflight_journal, "complete_album", None)
