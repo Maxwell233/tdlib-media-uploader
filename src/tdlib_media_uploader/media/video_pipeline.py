@@ -752,11 +752,6 @@ def _media_creation_metadata(path_text: str, size: int, mtime_ns: int, cancel_ev
     return result
 
 
-def _clear_media_metadata_cache():
-    with _media_metadata_cache_lock:
-        _media_metadata_cache.clear()
-
-
 def read_media_creation_time(path: Path, cancel_event=None):
     if not video_dates_enabled():
         return None

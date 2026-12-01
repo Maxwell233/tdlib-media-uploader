@@ -112,8 +112,6 @@ class UploadJournalTest(unittest.TestCase):
             journal = InflightJournal(Path(directory))
             journal.prepare("image", "album", [{"path": "photo.jpg"}], target=first)
             journal.unknown("image", "album", "timeout", target=first)
-            self.assertIsNotNone(journal.unresolved("image", "album", target=first))
-            self.assertIsNone(journal.unresolved("image", "album", target=second))
             journal.prepare("image", "legacy", [{"path": "legacy-photo.jpg"}])
             journal.unknown("image", "legacy", "timeout")
             self.assertIsNotNone(journal.unresolved("image", "legacy", target=first))

@@ -6,8 +6,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from conftest import task_for
 from tdlib_media_uploader.core.filesystem import stable_path
+from tdlib_media_uploader.core.models import BatchStatus, UploadBatchResult, UploadRunResult
 from tdlib_media_uploader.core.upload_journal import CONFIRMED, CORRUPT, InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.core.uploader_database import UploaderDatabase, encode_record
@@ -175,3 +178,67 @@ class DatabaseStorageTest(unittest.TestCase):
         journal.mark_not_sent(task.kind, plan.key, target=target)
         self.assertEqual(store.recheck(task.task_id).status, TaskStatus.INTERRUPTED)
         self.assertEqual(store.restore(task.task_id).status, TaskStatus.PENDING)
+
+
+@pytest.mark.parametrize("confirmed_count,legacy_review", [(1, False), (2, False), (2, True)])
+def test_restart_selected_retry_after_delivery_receipt(tmp_path, runtime_paths, confirmed_count, legacy_review):
+    source = tmp_path / "source"
+    source.mkdir()
+    files = [source / f"{number}.jpg" for number in range(3)]
+    for path in files:
+        path.write_bytes(b"snapshot")
+    task = task_for(source, paths=files)
+    plan, = task.plans
+    database = UploaderDatabase(tmp_path / "uploader.db")
+    queue_path = tmp_path / "queue.json"
+
+    def reopen():
+        return UploadQueue(queue_path, runtime_paths=runtime_paths, database=database)
+
+    store = reopen()
+    store.enqueue(task)
+    run = store.start(store.prepare(task))
+    failed, deferred = plan.items[:2], plan.items[2:]
+    store.finish(run, UploadRunResult(
+        "PARTIAL", batches=(UploadBatchResult(plan.key, BatchStatus.FAILED, error="delivery failed",
+                                              failure_stage="partial_delivery"),),
+        failed_items=failed, deferred_items=deferred,
+    ))
+    retry = store.retry_album(task.task_id, plan.key)
+    store.set_paused(False)
+    running = store.start(store.prepare(retry))
+
+    target = dict(task.target)
+    state = UploadState(kind=task.kind, source_root=source, target=target,
+                        state_dir=runtime_paths.IMAGE_STATE_DIR, database=database)
+    journal = InflightJournal(runtime_paths.UPLOAD_INFLIGHT_DIR, database=database)
+    rows = [{"path": item.path, "size": item.snapshot.size, "mtime_ns": item.snapshot.mtime_ns}
+            for item in failed[:confirmed_count]]
+    ids = list(range(101, 101 + confirmed_count))
+    journal.prepare(task.kind, plan.key, rows, target=target)
+    journal.submitted(task.kind, plan.key, ids, target=target)
+    journal.mark_confirmed(task.kind, plan.key, ids, target=target)
+    assert journal.complete_album(state, rows, ids, kind=task.kind, album_key=plan.key,
+                                  target=target, queue_task_id=task.task_id)
+    confirmed = tuple(sorted(stable_path(row["path"]) for row in rows))
+    if legacy_review:
+        # A previous release persisted this combination on its first restart.
+        old = replace(running, status=TaskStatus.NEEDS_REVIEW, confirmed_paths=confirmed)
+        with database.write() as connection:
+            connection.execute("UPDATE upload_queue_task_states SET state=? WHERE queue_key=? AND task_id=?",
+                               (encode_record(old.state_record()), database.key(queue_path), task.task_id))
+
+    store = reopen()
+    assert store.error is None
+    if legacy_review:
+        store.recheck(task.task_id)
+    restored = store.tasks[0]
+    assert restored.status is TaskStatus.INTERRUPTED
+    assert restored.confirmed_paths == confirmed
+    assert store.paused and store.next_pending() is None
+    if confirmed_count == len(failed):
+        assert restored.retry_album_key is None
+    else:
+        assert restored.retry_album_key == plan.key
+        assert restored.execution_plans()[0].pending_items == failed[confirmed_count:]
+    assert reopen().tasks == (restored,)

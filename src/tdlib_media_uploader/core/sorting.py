@@ -29,7 +29,7 @@ def _natural_parts(value: object) -> tuple[tuple[int, object, int, str], ...]:
     for part in _NATURAL_PART_RE.split(_text(value)):
         if not part:
             continue
-        if part.isdigit():
+        if part.isdecimal():
             # Include len(part) as the 3rd element so shorter numeric runs evaluate as smaller
             # when values are equal (e.g. 1 < 01 < 001).
             parts.append((1, int(part), len(part), part))

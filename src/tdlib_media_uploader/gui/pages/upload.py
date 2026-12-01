@@ -1113,24 +1113,6 @@ class UploadPage(QWidget):
         )
         self._filter_preview(updated_album_rows=touched_album_rows)
 
-    def _recompute_preview_totals(
-        self,
-        completed: set[str],
-        skipped: set[str],
-        outcomes: Mapping[str, Any] = (),
-        *,
-        snapshots: Mapping[str, Any] | None = None,
-        task_skipped: bool = False,
-        updated_album_keys: set[str] | None = None,
-    ):
-        del outcomes, snapshots, task_skipped
-        if updated_album_keys is not None:
-            self._apply_album_updates(completed, skipped, updated_album_keys, refresh_plans=True)
-            return
-        self._apply_album_updates(
-            completed, skipped, set(self._album_rows), refresh_plans=True,
-        )
-
     def _toggle_album_skip(self, index):
         item = self._album_row(index)
         if item is None or self._scanning or self.result is None:

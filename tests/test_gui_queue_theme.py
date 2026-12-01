@@ -20,7 +20,7 @@ from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.gui import main_window, preferences, scanner
 from tdlib_media_uploader.gui.integration import run_v2_upload
 from tdlib_media_uploader.gui.icons import get_svg_icon
-from tdlib_media_uploader.gui.pages import inflight, upload
+from tdlib_media_uploader.gui.pages import upload
 from tdlib_media_uploader.gui.pages.task import TaskPage
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.gui.theme import DARK_PALETTE, LIGHT_PALETTE, build_stylesheet, initialize_theme

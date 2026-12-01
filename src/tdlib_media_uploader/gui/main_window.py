@@ -77,7 +77,6 @@ from .tools import (
     kind_label as _kind_label,
     format_size as _fmt_size,
     format_eta as _fmt_eta,
-    validate_exiftool_path,
     prepare_windows_app_identity as _prepare_windows_app_identity,
     prepare_qt_plugins as _prepare_qt_plugins,
     application_icon as _application_icon,
@@ -88,16 +87,14 @@ from .config_service import (
     get_cfg as _cfg,
     target_for as _target_for,
     source_root_for as _source_root_for,
-    update_toml_value as _update_toml_value,
     write_config_values,
 )
 from . import config_service
 from .history_service import load_history as _load_history, save_history as _save_history
-from .cache_service import ALL_CACHE_KEYS, current_cache_targets, cache_usage as _cache_usage
+from .cache_service import ALL_CACHE_KEYS, current_cache_targets
 from .scanner import scan_result as _scan_result
 
 
-_validate_exiftool_path = validate_exiftool_path
 _write_config_values = write_config_values
 
 

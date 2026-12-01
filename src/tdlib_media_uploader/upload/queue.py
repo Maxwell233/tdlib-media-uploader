@@ -305,6 +305,16 @@ class UploadTask:
             return "failed_files", tuple(path for path in unconfirmed if path in failed_set)
         return "album", unconfirmed
 
+    def with_confirmed_paths(self, confirmed):
+        retry = self.retry_album_key
+        if retry is not None:
+            # Delivery may commit before the Worker persists its terminal result.
+            # Retire the selection only when every file it could retry is accounted for.
+            _, selected = self.album_retry_policy(retry)
+            if selected and set(selected).issubset(confirmed):
+                retry = None
+        return replace(self, confirmed_paths=confirmed, retry_album_key=retry)
+
     def execution_plans(self):
         plans = tuple(plan for plan in self.plans if plan.key not in self.skipped_albums)
         if self.retry_album_key is not None:
@@ -442,10 +452,12 @@ class UploadTask:
                    raw["finished_at"], raw["outcome"], raw["error"], tuple(raw["scan_errors"]),
                    tuple(confirmed), album_outcomes=tuple(outcomes), skipped_albums=skipped,
                    retry_album_key=retry, paused_by_policy=paused_by_policy, target_verified=target_verified)
-        if retry is not None and (
-            retry in skipped or task.album_retry_policy(retry)[0] not in {"album", "failed_files"}
-        ):
-            raise ValueError("Album 跳过或重试选择不属于原始任务")
+        if retry is not None and task.album_retry_policy(retry)[0] not in {"album", "failed_files"}:
+            # Older restarts could save the final confirmations alongside the spent selection.
+            if task.status in {TaskStatus.INTERRUPTED, TaskStatus.NEEDS_REVIEW}:
+                task = replace(task, confirmed_paths=()).with_confirmed_paths(tuple(confirmed))
+            if task.retry_album_key is not None:
+                raise ValueError("Album 跳过或重试选择不属于原始任务")
         digest = cls._digest(task._manifest())
         if "manifest_digest" in raw and raw["manifest_digest"] != digest:
             raise ValueError("原始任务清单已变化，Album 成员、顺序、目标与配置必须保持一致")

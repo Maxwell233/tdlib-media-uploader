@@ -134,6 +134,6 @@ def recover_task(task, *, runtime_paths=paths, database=None):
         return replace(task, status=TaskStatus.NEEDS_REVIEW, finished_at=now(), outcome="RESTARTED",
                        error=f"上次运行的任务需要核对：{exc}")
     return replace(
-        task, status=TaskStatus.INTERRUPTED, finished_at=now(), outcome="RESTARTED",
-        confirmed_paths=confirmed, error=f"上次运行中断，已核对 {len(confirmed)}/{len(task.items)} 个文件的断点。",
+        task.with_confirmed_paths(confirmed), status=TaskStatus.INTERRUPTED, finished_at=now(), outcome="RESTARTED",
+        error=f"上次运行中断，已核对 {len(confirmed)}/{len(task.items)} 个文件的断点。",
     )

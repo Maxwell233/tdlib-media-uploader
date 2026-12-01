@@ -182,7 +182,7 @@ class UploadQueue:
         confirmed = set(task.confirmed_paths)
         for (saved,) in rows:
             confirmed.update(json.loads(saved))
-        return replace(task, confirmed_paths=tuple(sorted(confirmed)))
+        return task.with_confirmed_paths(tuple(sorted(confirmed)))
 
     @property
     def revision(self):
@@ -388,6 +388,7 @@ class UploadQueue:
             retry = retry_failed_album(task, album_key, confirmed)
             verify_task(retry, self.runtime_paths, cancel_event=cancel_event, progress=progress, database=self.database)
             return retry
+        task = task.with_confirmed_paths(confirmed)
         confirmed_set = set(confirmed)
         plans_by_key = {plan.key: plan for plan in task.plans}
         outcomes = []
@@ -412,13 +413,13 @@ class UploadQueue:
                 )
         outcomes = tuple(outcomes)
         if action == "restore":
-            return replace(task, status=TaskStatus.PENDING, confirmed_paths=confirmed, album_outcomes=outcomes,
+            return replace(task, status=TaskStatus.PENDING, album_outcomes=outcomes,
                            started_at=None, finished_at=None, outcome=None, error=None, paused_by_policy=False)
         if action == "skip":
-            return replace(task, status=TaskStatus.SKIPPED, confirmed_paths=confirmed,
+            return replace(task, status=TaskStatus.SKIPPED,
                            finished_at=now(), outcome="SKIPPED", error="用户选择跳过未完成的任务。",
                            paused_by_policy=False)
-        return replace(task, status=TaskStatus.INTERRUPTED, confirmed_paths=confirmed, album_outcomes=outcomes,
+        return replace(task, status=TaskStatus.INTERRUPTED, album_outcomes=outcomes,
                        error="发送记录和断点已核对。请选择恢复或跳过此任务。")
 
     def _review_updates(self, record, cancel_event, progress):
