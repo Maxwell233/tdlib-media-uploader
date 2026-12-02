@@ -726,10 +726,49 @@ class TDJsonClient:
     def request_target_info(self, query, *, cancelled=None):
         """Read target information without sharing the upload's cancellation flag."""
         def stopped():
-            return (self.close_sent or self.closed_event.is_set() or not self.authorization_ready
-                    or (cancelled is not None and cancelled()))
+            return self._target_session_unavailable() or (cancelled is not None and cancelled())
 
         return self._request_once(query, timeout=10, cancel_token=stopped, use_upload_stop=False)
+
+    def _target_session_unavailable(self):
+        return self.close_sent or self.closed_event.is_set() or not self.authorization_ready
+
+    def create_forum_topic(self, chat_id: int, name: str) -> tuple[int, str]:
+        name = name.strip()
+        if not 1 <= len(name) <= 128:
+            raise ValueError("话题名称须为 1 到 128 个字符")
+
+        unconfirmed = "无法确认话题是否已创建。请先搜索同名话题，再决定是否重试。"
+        try:
+            # A request without a definite response may still have created a topic.
+            topic = self._request_once({
+                "@type": "createForumTopic",
+                "chat_id": chat_id,
+                "name": name,
+                "is_name_implicit": False,
+                "icon": {"@type": "forumTopicIcon", "color": 0x6FB9F0, "custom_emoji_id": "0"},
+            }, timeout=30, cancel_token=self._target_session_unavailable, use_upload_stop=False)
+        except TimeoutError as error:
+            raise RuntimeError(unconfirmed) from error
+        except TDLibCancelled as error:
+            if getattr(error, "submitted", None) is False:
+                raise RuntimeError("Telegram 会话当前不可用，请连接后再创建话题。") from error
+            raise RuntimeError(unconfirmed) from error
+        except TDLibError as error:
+            if error.code == 403 or error.message in {
+                "Not enough rights to create a topic", "CHAT_ADMIN_REQUIRED", "CHAT_WRITE_FORBIDDEN",
+            }:
+                raise RuntimeError("当前账号没有权限在此群组创建话题。") from error
+            if error.code >= 500:
+                raise RuntimeError(unconfirmed) from error
+            raise RuntimeError(f"Telegram 未能创建话题（{error}）。") from error
+
+        topic_id = topic.get("forum_topic_id")
+        if topic.get("@type") != "forumTopicInfo" or topic.get("chat_id") != chat_id:
+            raise RuntimeError(unconfirmed)
+        if type(topic_id) is not int or topic_id <= 0:
+            raise RuntimeError(unconfirmed)
+        return topic_id, str(topic.get("name") or name)
 
     def _request_once(self, query: dict, timeout: int | float | None = None, *, preliminary_generation=None,
                       cancel_token=None, use_upload_stop=True):

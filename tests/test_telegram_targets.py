@@ -5,13 +5,13 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QInputDialog
 
 from conftest import task_for
 from tdlib_media_uploader.gui.dialogs.target_picker import TargetPicker
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram.targets import TargetDirectory, TargetRejected
-from tdlib_media_uploader.telegram.tdlib_common import TDJsonClient, TDLibError
+from tdlib_media_uploader.telegram.tdlib_common import TDJsonClient, TDLibCancelled, TDLibError
 from tdlib_media_uploader.upload.queue import UploadTask
 
 
@@ -140,6 +140,88 @@ def test_qt_picker_finds_closed_topic_on_next_page_and_reuses_it_offline(qt_app,
     assert offline.results.currentItem().data(Qt.ItemDataRole.UserRole)[0] == target
     offline.choose.click()
     assert offline.selection == (target, names)
+
+
+def test_create_topic_uses_one_request_and_checks_identity():
+    replies = iter([
+        {"@type": "forumTopicInfo", "chat_id": GROUP, "forum_topic_id": 45, "name": "新相册"},
+        {"@type": "forumTopicInfo", "chat_id": CHANNEL, "forum_topic_id": 45, "name": "新相册"},
+    ])
+    requests = []
+
+    def request(query, **options):
+        requests.append((query, options))
+        return next(replies)
+
+    client = SimpleNamespace(_request_once=request, _target_session_unavailable=lambda: False)
+    with pytest.raises(ValueError, match="1 到 128"):
+        TDJsonClient.create_forum_topic(client, GROUP, "    ")
+    with pytest.raises(ValueError, match="1 到 128"):
+        TDJsonClient.create_forum_topic(client, GROUP, "图" * 129)
+    assert not requests
+
+    assert TDJsonClient.create_forum_topic(client, GROUP, "  新相册  ") == (45, "新相册")
+    (query, options), = requests
+    assert query == {
+        "@type": "createForumTopic", "chat_id": GROUP, "name": "新相册", "is_name_implicit": False,
+        "icon": {"@type": "forumTopicIcon", "color": 0x6FB9F0, "custom_emoji_id": "0"},
+    }
+    assert options["use_upload_stop"] is False
+    with pytest.raises(RuntimeError, match="无法确认话题是否已创建"):
+        TDJsonClient.create_forum_topic(client, GROUP, "新相册")
+
+
+@pytest.mark.parametrize(("error", "message"), [
+    (TDLibError(400, "Not enough rights to create a topic"), "没有权限"),
+    (TimeoutError(), "无法确认话题是否已创建"),
+    (TDLibCancelled(), "无法确认话题是否已创建"),
+    (TDLibError(429, "Too Many Requests: retry after 10"), "未能创建话题"),
+])
+def test_create_topic_reports_error_without_retry(error, message):
+    requests = []
+
+    def request(query, **_options):
+        requests.append(query)
+        raise error
+
+    client = SimpleNamespace(_request_once=request, _target_session_unavailable=lambda: False)
+    with pytest.raises(RuntimeError, match=message):
+        TDJsonClient.create_forum_topic(client, GROUP, "新相册")
+    assert len(requests) == 1
+
+
+def test_qt_picker_creates_and_selects_topic(qt_app, pump, tmp_path, monkeypatch):
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    requests = []
+
+    def create(chat_id, name):
+        requests.append((chat_id, name))
+        return 45, name
+
+    client.create_forum_topic = create
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker._worker is None)
+    assert picker.create_topic.isHidden()
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    pump(lambda: picker._worker is None)
+    assert not picker.create_topic.isHidden()
+    assert picker.create_topic.isEnabled()
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("放弃的标题", False))
+    picker.create_topic.click()
+    assert requests == []
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("新相册", True))
+    picker.create_topic.click()
+    assert not picker.create_topic.isEnabled()
+    picker.reject()
+    pump(lambda: picker._worker is None)
+    assert picker.result() == QDialog.DialogCode.Accepted
+    assert requests == [(GROUP, "新相册")]
+    target, names = picker.selection
+    assert (target["chat_id"], target["forum_topic_id"]) == (GROUP, 45)
+    assert names == {"chat_title": "摄影交流群", "topic_name": "新相册"}
 
 
 def test_legacy_task_records_wait_for_validation_without_changing_their_digest(tmp_path):

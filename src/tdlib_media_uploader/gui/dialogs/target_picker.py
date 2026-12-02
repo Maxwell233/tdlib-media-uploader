@@ -1,4 +1,4 @@
-"""Browse known Telegram chats and forum topics without sending a message."""
+"""Browse Telegram destinations and create forum topics."""
 
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
@@ -26,6 +26,7 @@ class TargetPicker(QDialog):
         self._worker = None
         self._success = None
         self._closing = False
+        self._creating_topic = False
         self._chat = None
         self._chat_query = ""
         self._next_offset = None
@@ -61,11 +62,14 @@ class TargetPicker(QDialog):
 
         actions = QHBoxLayout()
         self.more = QPushButton("加载更多话题")
+        self.create_topic = QPushButton("创建话题…")
+        self.create_topic.setAutoDefault(False)
         self.choose = QPushButton("选择")
         self.choose.setAutoDefault(False)
         self.cancel = QPushButton("取消")
         self.cancel.setAutoDefault(False)
         actions.addWidget(self.more)
+        actions.addWidget(self.create_topic)
         actions.addStretch()
         actions.addWidget(self.cancel)
         actions.addWidget(self.choose)
@@ -78,6 +82,7 @@ class TargetPicker(QDialog):
         self.query.returnPressed.connect(self._search)
         self.query.textChanged.connect(self._update_controls)
         self.more.clicked.connect(self._load_more)
+        self.create_topic.clicked.connect(self._create_topic)
         self.choose.clicked.connect(self._select)
         self.results.itemDoubleClicked.connect(self._select)
         self.results.currentItemChanged.connect(self._update_controls)
@@ -96,6 +101,9 @@ class TargetPicker(QDialog):
         self.back.setEnabled(not busy)
         self.more.setVisible(self._next_offset is not None)
         self.more.setEnabled(not busy and self.query.text().strip() == self._paged_query)
+        self.create_topic.setVisible(self._chat is not None)
+        self.create_topic.setEnabled(not busy and connected)
+        self.cancel.setEnabled(not self._creating_topic)
         self.login.setVisible(not connected)
         self.login.setEnabled(not busy)
         self.choose.setEnabled(not busy and self.results.currentItem() is not None)
@@ -126,19 +134,20 @@ class TargetPicker(QDialog):
             ids += f" · Topic ID {target['forum_topic_id']}"
         return ids
 
-    def _start(self, operation, success, *, login_ui=None):
+    def _start(self, operation, success, *, login_ui=None, status="正在查询 Telegram…"):
         if self._worker is not None:
             return
         self._success = success
         self._worker = TargetLookupWorker(operation, self, login_ui=login_ui)
         self._worker.finished.connect(self._finished)
-        self.status.setText("正在登录 Telegram…" if login_ui else "正在查询 Telegram…")
+        self.status.setText(status)
         self._update_controls()
         self._worker.start()
 
     @Slot()
     def _finished(self):
         worker, self._worker = self._worker, None
+        self._creating_topic = False
         worker.deleteLater()
         if self._closing:
             super().reject()
@@ -173,7 +182,7 @@ class TargetPicker(QDialog):
                 token = GuiCancelToken(ui.cancel_event, ui.stop_after_current_event)
                 self.session.wait_until_ready(token, timeout=30)
 
-        self._start(login, lambda _result: self._search(), login_ui=ui)
+        self._start(login, lambda _result: self._search(), login_ui=ui, status="正在登录 Telegram…")
 
     @Slot(str, str)
     def _login_message(self, _level, text):
@@ -238,16 +247,45 @@ class TargetPicker(QDialog):
                 if topic_id in self._topic_ids:
                     continue
                 self._topic_ids.add(topic_id)
-                target = canonical_target({
-                    "target_mode": "forum_topic", "chat_id": chat_id, "forum_topic_id": topic_id,
-                })
                 label = f"{name}  ·  Topic ID {topic_id}" + ("  ·  已关闭" if closed else "")
-                self._add_result(label, (target, {"chat_title": title, "topic_name": name}))
+                self._add_result(label, self._forum_selection(chat_id, title, topic_id, name))
             self.status.setText(f"{title} · Chat ID {chat_id}" if self._topic_ids else f"{title} · 未找到匹配的话题")
             self._update_controls()
 
         self._start(lambda cancelled: TargetLookupWorker.directory(client, cancelled).topics(chat_id, query, offset),
                     show_topics)
+
+    @staticmethod
+    def _forum_selection(chat_id, title, topic_id, name):
+        target = canonical_target({
+            "target_mode": "forum_topic", "chat_id": chat_id, "forum_topic_id": topic_id,
+        })
+        return target, {"chat_title": title, "topic_name": name}
+
+    def _create_topic(self):
+        if self._chat is None or self._worker is not None:
+            return
+        chat_id, title = self._chat
+        name, accepted = QInputDialog.getText(
+            self, f"创建话题 · {title}",
+            f"目标群组 Chat ID {chat_id}\n话题名称（1–128 字符）\n确认后会立即在 Telegram 创建话题。",
+        )
+        if not accepted:
+            return
+        client = self._client()
+        if client is None:
+            self.status.setText("请先登录并连接 Telegram。")
+            self._update_controls()
+            return
+
+        def select_created(topic):
+            topic_id, name = topic
+            self.selection = self._forum_selection(chat_id, title, topic_id, name)
+            self.accept()
+
+        self._creating_topic = True
+        self._start(lambda _cancelled: client.create_forum_topic(chat_id, name), select_created,
+                    status="正在创建 Telegram 话题…")
 
     def _load_more(self):
         client = self._client()
@@ -275,6 +313,9 @@ class TargetPicker(QDialog):
         super().closeEvent(event)
 
     def reject(self):
+        if self._creating_topic:
+            self.status.setText("正在等待 Telegram 确认话题是否创建…")
+            return
         if self._worker is not None:
             self._closing = True
             self._worker.request_stop()
