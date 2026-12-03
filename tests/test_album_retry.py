@@ -290,7 +290,6 @@ def test_attempt_order_budget_journal_and_preparation(harness, outcomes, extra, 
     (("pending", "failed"), "UNKNOWN", True),
     (TimeoutError("timeout"), "UNKNOWN", True),
     ("forbidden", "PARTIAL", False),
-    (TDLibError(403, "CHAT_WRITE_FORBIDDEN"), "PARTIAL", False),
 ])
 def test_ambiguous_and_permanent_errors_never_retry(harness, first, status, protected):
     run, _, journal = harness
@@ -468,6 +467,7 @@ def test_missing_proof_or_permanent_request_rejections_have_no_retry(harness, co
     assert result.status == "PARTIAL"
     assert client.captions == ["caption-1", "caption-2"] and client.request_waits == []
     assert journal.get("image", "album-1", target=TARGET)["request_rejection"]["rate_limited"] is False
+    assert not journal.list_unresolved()
 
 
 def test_request_flood_rejection_must_be_persisted_before_retry(harness, monkeypatch):

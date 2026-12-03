@@ -60,7 +60,6 @@ THUMB_CACHE_DIR = THUMBNAIL_CACHE_DIR
 LAST_SCAN_ERRORS: list[str] = []
 LAST_SCAN_WARNINGS: list[str] = []
 LAST_SCAN_SIZE_SKIPS: list[dict] = []
-LAST_SCAN_PREMIUM_REQUIRED: list[dict] = []
 LAST_SCAN_SNAPSHOTS: dict[str, tuple[int, int]] = {}
 STAGED_UPLOAD_PATHS: dict[str, Path] = {}
 
@@ -199,7 +198,6 @@ def scan_videos(cancel_event=None) -> list[Path]:
         runtime["LAST_SCAN_ERRORS"] = []
         runtime["LAST_SCAN_WARNINGS"] = ["目录扫描已取消"]
         runtime["LAST_SCAN_SIZE_SKIPS"] = []
-        runtime["LAST_SCAN_PREMIUM_REQUIRED"] = []
         runtime["LAST_SCAN_SNAPSHOTS"] = {}
         return []
     scan_result = iter_files(
@@ -225,7 +223,6 @@ def scan_videos(cancel_event=None) -> list[Path]:
     if cancelled:
         runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
     runtime["LAST_SCAN_SIZE_SKIPS"] = []
-    runtime["LAST_SCAN_PREMIUM_REQUIRED"] = []
     runtime["LAST_SCAN_SNAPSHOTS"] = {
         key: snapshot.as_tuple()
         for key, snapshot in getattr(scan_result, "snapshots", {}).items()
@@ -253,13 +250,6 @@ def scan_videos(cancel_event=None) -> list[Path]:
                     f"源文件大小 {format_size(size)} 超过 Telegram 视频上限 "
                     f"{video_limit_text(config.VIDEO_MAX_BYTES)}；转封装后将按输出大小复核"
                 ),
-            })
-        if size > getattr(config, "VIDEO_STANDARD_MAX_BYTES", 4000 * 524_288):
-            runtime["LAST_SCAN_PREMIUM_REQUIRED"].append({
-                "path": path,
-                "size": size,
-                "category": "premium",
-                "reason": "视频超过约 2 GB，需要 Telegram Premium 才能上传",
             })
         runtime["LAST_SCAN_SNAPSHOTS"][normalize_path(path)] = (int(size), int(mtime_ns))
         accepted.append(path)

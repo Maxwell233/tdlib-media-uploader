@@ -16,11 +16,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Mapping
 from typing import Any, Sequence
 import uuid
 
+from ..core.persistence import atomic_write_json
 from ..core.source_snapshot import SourceChanged, capture_snapshot, validate_snapshots
 from ..core.concurrency import CancellationRequested, raise_if_cancelled
 from ..config import loader as cfg
@@ -37,6 +39,8 @@ from .video_probe import (
 )
 
 MANIFEST_FILE_NAME = "manifest.json"
+_REMUX_POLICY = "remux-v3"
+_MANIFEST_PUBLISH_LOCK = threading.Lock()
 
 
 def _optional_thumbnail(path, *, cancel_event=None, **kwargs):
@@ -124,20 +128,10 @@ def _load_group_manifest(group_dir: Path) -> dict[str, Any]:
     return {"version": 1, "outputs": {}}
 
 
-def _save_group_manifest(group_dir: Path, manifest: dict[str, Any]) -> None:
-    """Safely persist the internal manifest for reuse after interruption."""
-    try:
-        group_dir.mkdir(parents=True, exist_ok=True)
-        manifest_path = group_dir / MANIFEST_FILE_NAME
-        temp_path = group_dir / f"{MANIFEST_FILE_NAME}.tmp.{uuid.uuid4().hex}"
-        with open(temp_path, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2, ensure_ascii=False)
-        temp_path.replace(manifest_path)
-    except Exception:
-        pass
-
-
-def resolve_processed_filename(orig_path: Path, group_dir: Path, manifest: dict[str, Any]) -> str:
+def resolve_processed_filename(
+    orig_path: Path, group_dir: Path, manifest: dict[str, Any], *,
+    expected_entry: Mapping[str, Any] | None = None,
+) -> str:
     """Determine a deterministic non-hash output filename for a remuxed video.
 
     Standard naming: <stem>.mp4 (e.g. clip.ts -> clip.mp4).
@@ -156,13 +150,18 @@ def resolve_processed_filename(orig_path: Path, group_dir: Path, manifest: dict[
     manifest_by_fold: dict[str, tuple[str, Mapping[str, Any]]] = {}
     if isinstance(outputs, Mapping):
         for k, v in outputs.items():
-            if isinstance(k, str) and isinstance(v, Mapping):
+            if isinstance(k, str) and Path(k).name == k and isinstance(v, Mapping):
                 manifest_by_fold[k.casefold()] = (k, v)
+
+    def owns_name(entry: Mapping[str, Any]) -> bool:
+        return entry.get("source_path") == stable_src and (
+            expected_entry is None or entry == expected_entry
+        )
 
     # If this source already has an output recorded in manifest, check if it can be stably reused.
     stem_fold = orig_path.stem.casefold()
     for actual_k, entry in manifest_by_fold.values():
-        if entry.get("source_path") == stable_src:
+        if owns_name(entry):
             k_fold = actual_k.casefold()
             # Stably reuse if it matches stem prefix and ends with .mp4 (no legacy hashes)
             if k_fold.startswith(stem_fold) and k_fold.endswith(".mp4"):
@@ -206,7 +205,7 @@ def resolve_processed_filename(orig_path: Path, group_dir: Path, manifest: dict[
 
         if manifest_match is not None:
             actual_key, entry = manifest_match
-            if entry.get("source_path") == stable_src:
+            if owns_name(entry):
                 return actual_key
             # Recorded for another source -> collision!
             continue
@@ -439,66 +438,49 @@ def prepare_video_for_telegram(
 
         validate_snapshots(source_snapshots)
         source_size, source_mtime = original_snapshot[1:]
-        cache_key = get_video_process_cache_key(orig_path, source_size, source_mtime)
+        cache_key = get_video_process_cache_key(orig_path, source_size, source_mtime, _REMUX_POLICY)
         safe_group = safe_group_key(group_key)
         group_dir = VIDEO_PROCESSED_CACHE_DIR / safe_group
         group_dir.mkdir(parents=True, exist_ok=True)
 
+        entry = {
+            "source_path": stable_path(orig_path),
+            "size": source_size,
+            "mtime_ns": source_mtime,
+            "policy": _REMUX_POLICY,
+        }
         manifest = _load_group_manifest(group_dir)
-        target_filename = resolve_processed_filename(orig_path, group_dir, manifest)
-        final_mp4 = group_dir / target_filename
+        filename = resolve_processed_filename(orig_path, group_dir, manifest, expected_entry=entry)
+        processed_path = group_dir / filename
+        processed_info = None
+        if manifest["outputs"].get(filename) == entry and processed_path.is_file():
+            try:
+                cached_info = probe_video(processed_path, cancel_event=cancel_event)
+                if _valid_stream_copy(cached_info, info):
+                    processed_info = cached_info
+            except Exception:
+                raise_if_cancelled(cancel_event=cancel_event)
 
-        processed_path: Path
-        processed_info: VideoMediaInfo
-        can_reuse = False
-
-        if final_mp4.is_file() and final_mp4.stat().st_size > 0:
-            outputs = manifest.get("outputs", {})
-            entry = outputs.get(target_filename)
-            if entry is None and isinstance(outputs, Mapping):
-                tf_fold = target_filename.casefold()
-                for k, v in outputs.items():
-                    if isinstance(k, str) and k.casefold() == tf_fold:
-                        entry = v
-                        break
-            if (
-                entry is not None
-                and entry.get("source_path") == stable_path(orig_path)
-                and entry.get("size") == source_size
-                and entry.get("mtime_ns") == source_mtime
-                and entry.get("policy") == "remux-v2"
-            ):
-                try:
-                    cached_info = probe_video(final_mp4, cancel_event=cancel_event)
-                    if _valid_stream_copy(cached_info, info):
-                        processed_path = final_mp4
-                        processed_info = cached_info
-                        can_reuse = True
-                except Exception:
-                    pass
-
-        if not can_reuse:
-            final_mp4.unlink(missing_ok=True)
-            processed_path = remux_video_lossless(
-                w_path, final_mp4, cancel_event=cancel_event, expected_info=info,
-            )
-            processed_info = probe_video(processed_path, cancel_event=cancel_event)
-            validate_snapshots(source_snapshots)
-            outputs = manifest.setdefault("outputs", {})
-            tf_fold = target_filename.casefold()
-            stale_keys = [
-                k for k in outputs.keys()
-                if isinstance(k, str) and k.casefold() == tf_fold and k != target_filename
-            ]
-            for sk in stale_keys:
-                del outputs[sk]
-            outputs[target_filename] = {
-                "source_path": stable_path(orig_path),
-                "size": source_size,
-                "mtime_ns": source_mtime,
-                "policy": "remux-v2",
-            }
-            _save_group_manifest(group_dir, manifest)
+        if processed_info is None:
+            staging_path = group_dir / f".remux-{uuid.uuid4().hex}.mp4"
+            try:
+                remux_video_lossless(w_path, staging_path, cancel_event=cancel_event, expected_info=info)
+                processed_info = probe_video(staging_path, cancel_event=cancel_event)
+                validate_snapshots(source_snapshots)
+                # Re-read after parallel FFmpeg jobs finish. Only name allocation
+                # and publication share the lock; probing and remuxing stay parallel.
+                with _MANIFEST_PUBLISH_LOCK:
+                    raise_if_cancelled(cancel_event=cancel_event)
+                    manifest = _load_group_manifest(group_dir)
+                    filename = resolve_processed_filename(orig_path, group_dir, manifest, expected_entry=entry)
+                    processed_path = group_dir / filename
+                    # Reserve the name before exposing the file. If publication
+                    # fails, a retry sees the missing file and fills the same slot.
+                    manifest["outputs"][filename] = entry
+                    atomic_write_json(group_dir / MANIFEST_FILE_NAME, manifest)
+                    staging_path.replace(processed_path)
+            finally:
+                staging_path.unlink(missing_ok=True)
 
         p_size = processed_path.stat().st_size
         if p_size > effective_max:

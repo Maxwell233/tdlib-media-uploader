@@ -1,7 +1,4 @@
 """Offline regressions: no Telegram login or network requests."""
-import os
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 import sys
 import tempfile
 import threading
@@ -16,16 +13,8 @@ SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-from tdlib_media_uploader.gui import main_window as gui
-from PySide6.QtWidgets import QApplication
-
 
 class ImprovementsTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-
     def test_immediate_tdlib_send_failure_is_recorded_as_failed(self):
         from tdlib_media_uploader.telegram import tdlib_common
         from tdlib_media_uploader.core.upload_journal import FAILED, InflightJournal
@@ -69,7 +58,7 @@ class ImprovementsTest(unittest.TestCase):
         client.cancel_event = threading.Event()
         client._config = SimpleNamespace(TDLIB_MESSAGE_SEND_TIMEOUT=1)
         client.send_events = {
-            -17: {
+            (-1001, -17): {
                 "@type": "updateMessageSendFailed",
                 "old_message_id": -17,
                 "error": {"code": 400, "message": "VIDEO_CONTENT_TYPE_INVALID"},
@@ -79,7 +68,7 @@ class ImprovementsTest(unittest.TestCase):
 
         result = client.wait_for_send_results(
             [{
-                "id": -17,
+                "chat_id": -1001, "id": -17,
                 "sending_state": {"@type": "messageSendingStatePending"},
             }]
         )

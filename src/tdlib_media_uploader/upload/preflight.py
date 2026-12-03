@@ -123,6 +123,8 @@ def _normalize_decision(value: Any) -> PreflightDecision:
         raw_status = getattr(value, "status", None)
         reason = getattr(value, "reason", getattr(value, "message", ""))
 
+    if isinstance(raw_status, PreflightStatus):
+        return PreflightDecision(raw_status, str(reason or ""))
     normalized = str(raw_status or PreflightStatus.READY.value).strip().upper()
     aliases = {
         "OK": PreflightStatus.READY,

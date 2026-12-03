@@ -70,7 +70,7 @@ def parse_hex_color(color_str: str) -> tuple[int, int, int]:
 
 def get_image_cache_key(
     source_sig: str,
-    policy_version: str = "image-v2",
+    policy_version: str = "image-v3",
     target_format: str = "jpeg",
     max_side: int = PHOTO_TARGET_MAX_SIDE,
     target_bytes: int = TELEGRAM_PHOTO_TARGET_BYTES,
@@ -211,7 +211,6 @@ def prepare_image_for_telegram(
     source_sig = f"{stable_path(source_path)}|{source_snapshot[1]}|{source_snapshot[2]}"
     cache_key = get_image_cache_key(
         source_sig=source_sig,
-        policy_version="image-v2",
         target_format="jpeg",
         max_side=max_side,
         target_bytes=target_bytes,
@@ -264,12 +263,8 @@ def prepare_image_for_telegram(
         img = ImageOps.exif_transpose(raw_img)
 
         # Step 2: Handle alpha compositing
-        has_alpha = (
-            img.mode in ("RGBA", "LA", "PA")
-            or (img.mode == "P" and "transparency" in img.info)
-        )
         bg_rgb = parse_hex_color(background)
-        if has_alpha:
+        if img.has_transparency_data:
             rgba = img.convert("RGBA")
             bg_canvas = Image.new("RGBA", rgba.size, (*bg_rgb, 255))
             img = Image.alpha_composite(bg_canvas, rgba).convert("RGB")

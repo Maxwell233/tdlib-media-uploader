@@ -25,7 +25,7 @@ TELEGRAM_PHOTO_MAX_DIMENSION_SUM = 10000
 TELEGRAM_PHOTO_MAX_ASPECT_RATIO = 20.0
 
 PHOTO_TARGET_MAX_SIDE = 2560
-_CACHE_PROBE = f"pillow-photo-v1:{PILLOW_VERSION}"
+_CACHE_PROBE = f"pillow-photo-v2:{PILLOW_VERSION}"
 
 
 @dataclass(frozen=True)
@@ -105,10 +105,7 @@ def probe_image(path: Path | str) -> ImageMediaInfo:
             fmt = str(raw_img.format or "").upper()
             frame_count = getattr(raw_img, "n_frames", 1)
             is_animated = bool(getattr(raw_img, "is_animated", False) or frame_count > 1)
-            has_alpha = (
-                raw_img.mode in ("RGBA", "LA", "PA")
-                or (raw_img.mode == "P" and "transparency" in raw_img.info)
-            )
+            has_alpha = raw_img.has_transparency_data
 
             # Decode once to reject truncated/corrupt input, without allocating a
             # second full-size image just to inspect its oriented dimensions.

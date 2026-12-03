@@ -990,6 +990,7 @@ def _run_v2_upload(
         )
         if (preview_result or {}).get("queued"):
             completed_at_start = set(completed_paths)
+            completed_at_start.update(stable_path(item.path) for item in result.confirmed_before_run)
             result = replace(result, confirmed_before_run=tuple(
                 item for item in captured_scan.items if stable_path(item.path) in completed_at_start
             ))

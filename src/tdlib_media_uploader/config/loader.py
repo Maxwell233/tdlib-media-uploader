@@ -760,9 +760,7 @@ def _path_contains(parent: Path, child: Path) -> bool:
     """Lexically compare paths without resolving network mounts or links."""
 
     try:
-        parent_parts = tuple(os.path.normcase(os.path.abspath(str(parent))).split(os.sep))
-        child_parts = tuple(os.path.normcase(os.path.abspath(str(child))).split(os.sep))
-        return len(child_parts) >= len(parent_parts) and child_parts[:len(parent_parts)] == parent_parts
+        return Path(os.path.abspath(child)).is_relative_to(Path(os.path.abspath(parent)))
     except (OSError, ValueError):
         return False
 

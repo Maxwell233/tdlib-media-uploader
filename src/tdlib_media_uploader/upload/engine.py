@@ -28,6 +28,7 @@ from .delivery import _as_ids, _ObservedSend, _normalize_send_result, _normalize
 from ..config.paths import VIDEO_PROCESSED_CACHE_DIR
 from ..contracts import CancelToken, EventSink, MediaStrategy, UploadContext
 from ..core.identity import canonical_target
+from ..core.filesystem import stable_path
 from ..core.models import (
     AlbumAttemptEvent,
     AlbumPlan,
@@ -202,6 +203,7 @@ def _strict_sequential(context: UploadContext | None) -> bool:
 @dataclass(slots=True)
 class _PreparedBatch:
     plan: AlbumPlan
+    recovered_items: tuple[MediaItem, ...] = ()
     effective_plan: AlbumPlan | None = None
     send_plan: AlbumPlan | None = None
     contents: Sequence[Mapping[str, Any]] = ()
@@ -575,6 +577,7 @@ class UploadEngine:
         token: CancelToken | None,
         sink: EventSink | None,
         kind: str,
+        recovered_items: list[MediaItem],
     ) -> _PreparedBatch:
         # Strategy adapters may emit through context.event_sink instead of the
         # explicit event_sink argument. Keep both paths isolated for prefetch.
@@ -640,6 +643,14 @@ class UploadEngine:
                     from .reconciliation import ReconciliationService
 
                     try:
+                        recorded_root = ReconciliationService._resolve_record_source_root(
+                            unresolved, require_explicit=False,
+                        )
+                        if recorded_root is not None and str(recorded_root) != stable_path(run_context.source_root):
+                            raise ValueError("已确认的记录属于其他来源目录，请先在原目录核对上传断点")
+                        saved = set(ReconciliationService._to_snapshots(
+                            ReconciliationService._snapshot_items(unresolved)
+                        ))
                         repaired = ReconciliationService(journal).recover_confirmed(
                             kind,
                             protected_key,
@@ -662,8 +673,10 @@ class UploadEngine:
                         )
                     if repaired:
                         self._log(sink, "INFO", f"Album {plan.key} 已恢复本地断点并清理保护记录")
-                        if protected_key == plan.key:
-                            return _PreparedBatch(plan=plan, skipped=True)
+                        recovered_items.extend(
+                            item for item in plan.pending_items
+                            if replace(item.snapshot, path=stable_path(item.path)) in saved
+                        )
                         unresolved = None
                 message = (
                     f"Album {protected_key} 的发送状态为 {status}，"
@@ -678,7 +691,8 @@ class UploadEngine:
                         batch_result=UploadBatchResult(plan.key, BatchStatus.UNKNOWN, error=message),
                     )
             pending = tuple(
-                item for item in plan.pending_items if not self._state_completed(state, item)
+                item for item in plan.pending_items
+                if item not in recovered_items and not self._state_completed(state, item)
             )
             current_plan = restrict_plan(plan, pending)
         except Exception as error:
@@ -1292,6 +1306,7 @@ class UploadEngine:
         ambiguous = False
         cancelled = False
         confirmed_count = 0
+        recovered_items = []
         confirmed_recovery_failed = False
         retry_policy = run_context.metadata.get("album_retry", AlbumRetryPolicy())
         send_policy = run_context.metadata.get("queue_send_policy")
@@ -1415,9 +1430,13 @@ class UploadEngine:
             else bool(run_context.metadata.get("prefetch_next", False))
         )
         def prepare_album(plan, context):
-            return self._prepare_plan(
+            repaired = []
+            prepared = self._prepare_plan(
                 strategy, plan, context, state, journal, context.cancel_token, context.event_sink, kind,
+                repaired,
             )
+            prepared.recovered_items = tuple(repaired)
+            return prepared
 
         prefetch = AlbumPrefetch(
             run_context, plans, candidate_bytes, enabled=prefetch_enabled,
@@ -1474,6 +1493,7 @@ class UploadEngine:
 
                 plan = prep.plan
                 active_prep = prep
+                recovered_items.extend(prep.recovered_items)
                 errors.extend(prep.errors)
                 failed_items.extend(prep.extra_failed_items)
                 failed_items.extend(prep.preflight_failed)
@@ -1746,6 +1766,7 @@ class UploadEngine:
                 failed_items=tuple(failed_items),
                 scanned_items=scanned_items,
                 cancelled=True,
+                confirmed_before_run=tuple(recovered_items),
             )
 
         if ambiguous:
@@ -1769,6 +1790,7 @@ class UploadEngine:
             failed_items=tuple(failed_items),
             scanned_items=scanned_items,
             cancelled=False,
+            confirmed_before_run=tuple(recovered_items),
         )
 
 

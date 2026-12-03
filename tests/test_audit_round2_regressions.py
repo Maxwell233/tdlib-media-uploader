@@ -25,6 +25,7 @@ from tdlib_media_uploader.core.models import (
 )
 from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
+from tdlib_media_uploader.core.uploader_database import UploaderDatabase
 from tdlib_media_uploader.contracts import ScanResult, UploadContext
 from tdlib_media_uploader.gui.dialogs.caption_dialog import CaptionEditDialog
 from tdlib_media_uploader.gui.pages.task import TaskPage
@@ -368,6 +369,65 @@ def _select_task_album(page: TaskPage, task_id: str, row_idx: int = 0) -> None:
     item = page.albums.topLevelItem(row_idx)
     assert item is not None
     page.albums.setCurrentItem(item)
+
+
+@pytest.mark.parametrize("confirmed_count", [1, 2])
+def test_repair_confirmed_subset_sends_only_remaining_files_and_restores_queue(tmp_path, runtime_paths, confirmed_count):
+    root = tmp_path / "source"
+    items = tuple(_item(_seed(root / name), root) for name in ("a.jpg", "b.jpg"))
+    plan = _plan("same-key", root, items)
+    task = _make_task(root, (plan,))
+    db = UploaderDatabase(tmp_path / "data/uploader.db")
+    queue_path = tmp_path / "queue.json"
+    queue = UploadQueue(queue_path, runtime_paths=runtime_paths, database=db)
+    queue.enqueue(task)
+    run = queue.start(queue.prepare(task))
+    state = UploadState(kind="image", source_root=root, target=plan.target,
+                        state_dir=runtime_paths.IMAGE_STATE_DIR, database=db)
+    journal = InflightJournal(runtime_paths.UPLOAD_INFLIGHT_DIR, database=db)
+    records = [{"path": item.path, "source_root": root, "size": item.snapshot.size,
+                "mtime_ns": item.snapshot.mtime_ns} for item in items[:confirmed_count]]
+    ids = list(range(10, 10 + confirmed_count))
+    journal.prepare("image", plan.key, records, target=plan.target)
+    journal.mark_confirmed("image", plan.key, ids, target=plan.target)
+    sender = _FakeSender()
+    result = UploadEngine(state=state, journal=journal, sender=sender).run(
+        _StubStrategy((plan,)), source_root=root, target=plan.target,
+    )
+    assert result.status == "COMPLETED"
+    assert result.confirmed_before_run == items[:confirmed_count]
+    sent = [entry["photo"]["path"] for _, contents in sender.calls for entry in contents]
+    assert sent == [str(item.path) for item in items[confirmed_count:]]
+    assert journal.unresolved("image", plan.key, plan.target) is None
+    assert all(state.is_completed(item.path) for item in items)
+    finished = queue.finish(run, result)
+    assert finished.status is TaskStatus.COMPLETED
+    assert finished.confirmed_paths == tuple(sorted(stable_path(item.path) for item in items))
+    reopened = UploadQueue(queue_path, runtime_paths=runtime_paths, database=db)
+    assert reopened.tasks == (finished,)
+
+
+def test_confirmed_overlap_from_another_source_keeps_its_protection(tmp_path, runtime_paths):
+    original_root = tmp_path / "source"
+    nested_root = original_root / "child"
+    item = _item(_seed(nested_root / "a.jpg"), nested_root)
+    plan = _plan("nested", nested_root, (item,))
+    db = UploaderDatabase(tmp_path / "data/uploader.db")
+    state = UploadState(kind="image", source_root=nested_root, target=plan.target,
+                        state_dir=runtime_paths.IMAGE_STATE_DIR, database=db)
+    journal = InflightJournal(runtime_paths.UPLOAD_INFLIGHT_DIR, database=db)
+    record = {"path": item.path, "source_root": original_root, "size": item.snapshot.size,
+              "mtime_ns": item.snapshot.mtime_ns}
+    journal.prepare("image", "original", [record], target=plan.target)
+    journal.mark_confirmed("image", "original", [10], target=plan.target)
+    sender = _FakeSender()
+    result = UploadEngine(state=state, journal=journal, sender=sender).run(
+        _StubStrategy((plan,)), source_root=nested_root, target=plan.target,
+    )
+    assert result.status == "PARTIAL" and not sender.calls
+    assert "其他来源目录" in result.error
+    assert not state.is_completed(item.path)
+    assert journal.unresolved("image", "original", plan.target)["status"] == "CONFIRMED"
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tdlib_media_uploader.telegram import tdlib_common as td
 from tdlib_media_uploader.telegram.send_result import map_send_result
@@ -71,7 +71,7 @@ class RateLimitRecoveryTests(unittest.TestCase):
 
     def test_resend_uses_failed_message_id_instead_of_previous_temporary_id(self):
         client = self.client()
-        client.send_events[-1] = {
+        client.send_events[-1001, -1] = {
             "@type": "updateMessageSendFailed", "old_message_id": -1,
             "message": failed(41), "error": {"code": 429},
         }
@@ -81,6 +81,37 @@ class RateLimitRecoveryTests(unittest.TestCase):
         ], chat_id=-1001)
         self.assertEqual(client.request.call_args.args[0]["message_ids"], [41])
         self.assertEqual(result["succeeded"], [101])
+
+    def test_late_receipt_from_another_chat_cannot_confirm_current_send(self):
+        client = self.client()
+        client.stop_event = threading.Event()
+        client.update_callbacks = []
+        client.client_id = 1
+
+        def receive_receipt(chat_id, final_id):
+            update = {"@type": "updateMessageSendSucceeded", "old_message_id": 17,
+                      "message": {"chat_id": chat_id, "id": final_id}}
+            client.stop_event.clear()
+
+            def receive(_timeout):
+                client.stop_event.set()
+                return client._encode(update)
+
+            with patch.object(td.tdjson, "td_receive", receive):
+                client._receiver_loop()
+
+        def wait(chat_id):
+            return client.wait_for_send_results(
+                [{"chat_id": chat_id, "id": 17, "sending_state": {"@type": "messageSendingStatePending"}}],
+                chat_id=chat_id,
+            )
+
+        receive_receipt(-1001, 101)
+        with self.assertRaises(td.SendResultUnknown):
+            wait(-1002)
+        receive_receipt(-1002, 202)
+        self.assertEqual(wait(-1001)["succeeded"], [101])
+        self.assertEqual(wait(-1002)["succeeded"], [202])
 
     def test_partial_or_pending_album_does_not_resend_its_failed_sibling(self):
         client = self.client()

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import getpass
-import importlib.metadata
 import json
 import math
 import platform
@@ -35,7 +34,6 @@ from .send_result import SendRequestRejected, flood_wait_seconds, is_file_refere
 from .send_result import _error_text as _send_failure_text
 
 
-REQUIRED_TDJSON_VERSION = "1.8.71.post1"
 _PRELIMINARY_REQUEST_PREFIX = "req:preliminary:"
 
 
@@ -102,20 +100,6 @@ def _send_failure_summary(result) -> str:
     if not values and result.get("error"):
         values.append(str(result["error"]))
     return "；".join(dict.fromkeys(values))
-
-
-def verify_tdjson_version() -> str:
-    try:
-        installed = importlib.metadata.version("tdjson")
-    except importlib.metadata.PackageNotFoundError as exc:
-        raise RuntimeError("未安装 tdjson，请使用完整发布包，或按构建文档重新构建应用。") from exc
-    if installed != REQUIRED_TDJSON_VERSION:
-        raise RuntimeError(
-            "tdjson 版本不符合要求。\n\n"
-            f"当前：{installed}\n要求：{REQUIRED_TDJSON_VERSION}\n\n"
-            "请使用匹配的发布包，或按构建文档重新构建固定版本。"
-        )
-    return installed
 
 
 def formatted_text(text: str = "") -> dict:
@@ -534,7 +518,7 @@ class TDJsonClient:
         self.pending: dict[str, queue.Queue] = {}
         self.pending_lock = threading.Lock()
         self.auth_queue: queue.Queue = queue.Queue()
-        self.send_events: dict[int, dict] = {}
+        self.send_events: dict[tuple[int, int], dict] = {}
         self.send_condition = threading.Condition()
         # Keep close idempotent because a stop request can arrive while a
         # sendMessage request is still waiting for its response.
@@ -908,9 +892,11 @@ class TDJsonClient:
                     self.connection_state = (obj.get("state") or {}).get("@type")
                 elif kind in {"updateMessageSendSucceeded", "updateMessageSendFailed"}:
                     old_id = obj.get("old_message_id")
-                    with self.send_condition:
-                        self.send_events[old_id] = obj
-                        self.send_condition.notify_all()
+                    chat_id = (obj.get("message") or {}).get("chat_id")
+                    if chat_id and old_id:
+                        with self.send_condition:
+                            self.send_events[chat_id, old_id] = obj
+                            self.send_condition.notify_all()
                 for callback in list(self.update_callbacks):
                     try:
                         callback(obj)
@@ -1173,11 +1159,12 @@ class TDJsonClient:
         resend_rejections = {}
         while True:
             with self.send_condition:
-                ids = [message.get("id") for message in messages]
-                for old_id in ids:
-                    update = self.send_events.pop(old_id, None)
+                receipt_keys = [(chat_id if chat_id is not None else message.get("chat_id"), message.get("id"))
+                                for message in messages]
+                for key in receipt_keys:
+                    update = self.send_events.pop(key, None)
                     if update is not None:
-                        updates[old_id] = update
+                        updates[key[1]] = update
             result = map_send_result(messages, updates.values())
             payload = result.as_dict()
             for row in payload.get("item_results", []):
@@ -1269,7 +1256,7 @@ class TDJsonClient:
             with self.send_condition:
                 # A confirmation can arrive while the result callback writes
                 # the journal. Consume queued updates before waiting again.
-                if any(old_id in self.send_events for old_id in ids):
+                if any(key in self.send_events for key in receipt_keys):
                     continue
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
