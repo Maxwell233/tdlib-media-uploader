@@ -9,6 +9,7 @@ module rasterises it through ``QSvgRenderer`` so every icon stays crisp at 1x,
 from __future__ import annotations
 
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt
@@ -20,7 +21,7 @@ from .glyphs import build_svg_markup, has_glyph
 from .theme import THEME
 
 #: Logical scales the icon cache is pre-rendered for.
-_SCALES = (1.0, 2.0, 3.0)
+_SCALES = (1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
 
 _APP_ICON_NAME = "tdlib_media_uploader_icon.png" if sys.platform == "darwin" else "tdlib_media_uploader_icon.ico"
 
@@ -47,8 +48,16 @@ def _parse_icon_args(args, kwargs):
     return color, size, stroke_width
 
 
-def _render(xml: str, pixel_size: int, dpr: float) -> QPixmap:
-    renderer = QSvgRenderer(QByteArray(xml.encode("utf-8")))
+@lru_cache(maxsize=128)
+def _svg_renderer(name: str, color: str, stroke_width: float) -> QSvgRenderer:
+    xml = build_svg_markup(name, color=color, stroke_width=stroke_width)
+    return QSvgRenderer(QByteArray(xml.encode("utf-8")))
+
+
+@lru_cache(maxsize=384)
+def _glyph_pixmap(name: str, color: str, size: int, stroke_width: float, dpr: float) -> QPixmap:
+    renderer = _svg_renderer(name, color, stroke_width)
+    pixel_size = round(size * dpr)
     pixmap = QPixmap(max(1, pixel_size), max(1, pixel_size))
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -70,9 +79,8 @@ def get_svg_pixmap(
 ) -> QPixmap:
     """Render the named glyph to a transparent, High-DPI aware ``QPixmap``."""
     c, s, sw = _parse_icon_args(args, {"color": color, "size": size, "stroke_width": stroke_width})
-    xml = build_svg_markup(name, color=c or THEME.text_secondary, stroke_width=sw)
     target_dpr = dpr if dpr is not None else _active_dpr()
-    return _render(xml, int(round(s * target_dpr)), target_dpr)
+    return QPixmap(_glyph_pixmap(name, c or THEME.text_secondary, s, sw, target_dpr))
 
 
 def get_svg_icon(
@@ -85,13 +93,18 @@ def get_svg_icon(
 ) -> QIcon:
     """Return a multi-scale ``QIcon`` covering Normal and Selected states."""
     c, s, sw = _parse_icon_args(args, {"color": color, "size": size, "stroke_width": stroke_width})
+    return QIcon(_glyph_icon(name, c or THEME.text_secondary, s, sw, selected_color))
+
+
+@lru_cache(maxsize=128)
+def _glyph_icon(name, color, size, stroke_width, selected_color):
     icon = QIcon()
     for scale in _SCALES:
-        px = get_svg_pixmap(name, color=c, size=s, stroke_width=sw, dpr=scale)
+        px = get_svg_pixmap(name, color=color, size=size, stroke_width=stroke_width, dpr=scale)
         icon.addPixmap(px, QIcon.Mode.Normal, QIcon.State.Off)
         icon.addPixmap(px, QIcon.Mode.Normal, QIcon.State.On)
         if selected_color:
-            sel = get_svg_pixmap(name, color=selected_color, size=s, stroke_width=sw, dpr=scale)
+            sel = get_svg_pixmap(name, color=selected_color, size=size, stroke_width=stroke_width, dpr=scale)
             icon.addPixmap(sel, QIcon.Mode.Selected, QIcon.State.Off)
             icon.addPixmap(sel, QIcon.Mode.Selected, QIcon.State.On)
     return icon
@@ -114,6 +127,11 @@ def app_icon_path() -> Path:
 def get_app_icon_pixmap(size: int = 32, *, dpr: float | None = None) -> QPixmap:
     """Return the packaged application icon scaled to ``size`` logical pixels."""
     target_dpr = dpr if dpr is not None else _active_dpr()
+    return QPixmap(_app_pixmap(size, target_dpr))
+
+
+@lru_cache(maxsize=24)
+def _app_pixmap(size: int, target_dpr: float) -> QPixmap:
     source = QPixmap(str(app_icon_path()))
     if source.isNull():
         return QPixmap()
@@ -134,6 +152,12 @@ def get_app_icon(size: int = 32) -> QIcon:
         if not pixmap.isNull():
             icon.addPixmap(pixmap, QIcon.Mode.Normal, QIcon.State.Off)
     return icon
+
+
+def set_themed_icon(widget, name: str, size: int = 14, *, color: str | None = None):
+    """Bind settings controls whose icons can change independently of theme."""
+    widget._theme_icon = (name, size, color)
+    widget.setIcon(get_svg_icon(name, size, color=color))
 
 
 def tinted_icon(name: str, color: str, size: int = 16, stroke_width: float = 2.0) -> QIcon:

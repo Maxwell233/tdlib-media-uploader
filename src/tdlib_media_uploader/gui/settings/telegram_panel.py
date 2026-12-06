@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config_service import get_cfg as _cfg
-from ..icons import get_svg_icon
+from ..icons import set_themed_icon
 from .base import SettingsPanel
 
 
@@ -201,13 +201,13 @@ class TelegramPanel(SettingsPanel):
 
         btn = QPushButton("显示")
         btn.setObjectName("secondaryButton")
-        btn.setIcon(get_svg_icon("eye", 14, 14))
+        set_themed_icon(btn, "eye")
         btn.setCheckable(True)
 
         def toggle_echo(checked):
             line_edit.setEchoMode(QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password)
             btn.setText("隐藏" if checked else "显示")
-            btn.setIcon(get_svg_icon("eye-off" if checked else "eye", 14, 14))
+            set_themed_icon(btn, "eye-off" if checked else "eye")
 
         btn.toggled.connect(toggle_echo)
         row.addWidget(btn)
@@ -274,7 +274,7 @@ class TelegramPanel(SettingsPanel):
             btn.setChecked(False)
             edit.setEchoMode(QLineEdit.EchoMode.Password)
             btn.setText("显示")
-            btn.setIcon(get_svg_icon("eye", 14, 14))
+            set_themed_icon(btn, "eye")
 
         self.blockSignals(False)
         self._update_proxy_visibility()

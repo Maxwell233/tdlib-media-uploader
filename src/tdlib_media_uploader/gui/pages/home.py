@@ -28,7 +28,6 @@ from ..components.primitives import (
     ProgressRail,
     StatusDot,
 )
-from ..history_service import load_history
 from ..theme import SPACE
 from ..tools import format_size, kind_label
 
@@ -81,7 +80,7 @@ class HomePage(QWidget):
 
         self.set_connection("未连接", False)
         self.set_task_idle()
-        self.reload_recent()
+        self.set_recent(None)
 
     # -- construction --------------------------------------------------
     def _build_header(self) -> PageHeader:
@@ -219,23 +218,24 @@ class HomePage(QWidget):
         return panel
 
     # -- recent history ------------------------------------------------
-    def reload_recent(self):
-        """Rebuild the last few upload runs from the persisted history file."""
-        try:
-            records = list(load_history())
-        except Exception:
-            records = []
-        records = list(reversed(records))[:4]
+    def set_recent(self, records: list[dict] | None):
+        """Show the recent part of the same snapshot used by HistoryPage."""
+        if records is None:
+            self.recent_empty.set_text("上传记录不可用", "可在历史记录页刷新并查看读取状态。")
+        else:
+            self.recent_empty.set_text("还没有上传记录", "完成一次上传后，这里会显示最近几次任务的结果。")
+        recent = list(reversed(records or []))[:4]
 
         while self._recent_layout.count():
             item = self._recent_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
 
-        self.recent_empty.setVisible(not records)
-        self.recent_rows.setVisible(bool(records))
-        for record in records:
+        self.recent_empty.setVisible(not recent)
+        self.recent_rows.setVisible(bool(recent))
+        for record in recent:
             self._recent_layout.addWidget(self._recent_row(record))
 
     def _recent_row(self, record: dict) -> QWidget:

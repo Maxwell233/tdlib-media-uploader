@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QTreeWidget,
@@ -34,7 +33,7 @@ from PySide6.QtWidgets import (
 from ...core.filesystem import stable_path
 from ...core.models import AlbumSettledEvent, BatchStatus
 from ...upload.queue import ACTIVE, RECOVERABLE, AlbumStatus, TaskStatus, album_outcome_from_result
-from ..components.primitives import EmptyState, PageHeader, Panel, ProgressRail
+from ..components.primitives import ElidedLabel, EmptyState, PageHeader, Panel, ProgressRail
 from ..theme import SPACE, status_color
 from ..tools import format_eta, format_size, kind_label
 
@@ -105,27 +104,20 @@ class TaskPage(QWidget):
         layout.addWidget(header)
 
         transfer = Panel("当前传输", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
-        self.task_status = QLabel("无正在运行的任务")
+        self.task_status = ElidedLabel("无正在运行的任务")
         self.task_status.setObjectName("valueLabel")
-        self.active_task_label = QLabel()
+        self.active_task_label = ElidedLabel()
         self.active_task_label.setObjectName("valueLabel")
-        self.album_label = QLabel()
+        self.album_label = ElidedLabel()
         self.album_label.setObjectName("mutedLabel")
-        self.transfer_notice = QLabel()
+        self.transfer_notice = ElidedLabel()
         self.transfer_notice.setObjectName("valueLabel")
-        self.attempt_label = QLabel()
+        self.attempt_label = ElidedLabel()
         self.attempt_label.setObjectName("mutedLabel")
-        self.metrics = QLabel()
+        self.metrics = ElidedLabel()
         self.metrics.setObjectName("monoLabel")
-        self.preliminary_metrics = QLabel()
+        self.preliminary_metrics = ElidedLabel()
         self.preliminary_metrics.setObjectName("monoLabel")
-        for label in (
-            self.task_status, self.active_task_label, self.album_label, self.transfer_notice, self.attempt_label,
-            self.metrics, self.preliminary_metrics,
-        ):
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(SPACE["sm"])
@@ -210,6 +202,7 @@ class TaskPage(QWidget):
             "没有可显示的 Album",
             "在左侧选择一个任务，或等待队列开始执行。",
         )
+        self.album_empty.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.album_views.addWidget(self.album_empty)
         layout.addWidget(self.album_views)
 
@@ -223,10 +216,8 @@ class TaskPage(QWidget):
         back.setObjectName("ghostButton")
         back.clicked.connect(self._back_to_album_list)
         controls.addWidget(back)
-        self.album_details_title = QLabel()
+        self.album_details_title = ElidedLabel()
         self.album_details_title.setObjectName("valueLabel")
-        self.album_details_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.album_details_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         controls.addWidget(self.album_details_title, 1)
         details.addLayout(controls)
 
@@ -400,11 +391,8 @@ class TaskPage(QWidget):
         self.queue_views.addWidget(self.queue_list)
         layout.addWidget(self.queue_views, 1)
 
-        self.queue_notice = QLabel()
+        self.queue_notice = ElidedLabel()
         self.queue_notice.setObjectName("mutedLabel")
-        self.queue_notice.setTextFormat(Qt.TextFormat.PlainText)
-        self.queue_notice.setWordWrap(True)
-        self.queue_notice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.queue_notice)
         actions = QHBoxLayout()
         actions.setSpacing(6)
@@ -621,16 +609,18 @@ class TaskPage(QWidget):
             self.album_files.addItem(entry)
 
     def _back_to_album_list(self):
-        self._sync_album_view()
-        self.album_files.setFocus(Qt.FocusReason.OtherFocusReason)
+        view = self._show_album_list()
+        view.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _show_album_list(self):
+        view = self.albums if self.albums.topLevelItemCount() else self.album_empty
+        self.album_views.setCurrentWidget(view)
+        return view
 
     def _sync_album_view(self):
         """Show the guidance block while there is no Album row to inspect."""
-        if self.album_views.currentWidget() is self.album_details:
-            return
-        self.album_views.setCurrentWidget(
-            self.albums if self.albums.topLevelItemCount() else self.album_empty
-        )
+        if self.album_views.currentWidget() is not self.album_details or not self._selected_album():
+            self._show_album_list()
 
     def _render_albums(self, task):
         if task == self._displayed_task:

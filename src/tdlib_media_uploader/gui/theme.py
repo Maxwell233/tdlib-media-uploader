@@ -11,10 +11,7 @@ set, and builds the rest of the interface around them:
 * **Hairlines over boxes** -- depth comes from surface steps and 1px
   low-contrast borders rather than from nested cards.
 
-Every original token name and value is preserved; the additional ``*_text``,
-``*_fill``, ``bg_raised``, ``bg_inset`` and ``border_strong`` entries are
-derived from the original palette so contrast targets can be met without
-shifting the colour scheme.
+Foreground tokens are chosen for the surfaces and interactive states on which they appear.
 
 Public names (``THEME``, ``Palette``, ``DARK_PALETTE``, ``LIGHT_PALETTE``,
 ``DynamicTheme``, ``build_stylesheet``, ``status_color``, ``initialize_theme``,
@@ -83,7 +80,7 @@ class Palette(NamedTuple):
     # Text
     text_primary: str = "#f8fafc"
     text_secondary: str = "#cbd5e1"
-    text_muted: str = "#8192a6"
+    text_muted: str = "#a0b0c2"
     text_dim: str = "#475569"
 
     # Accent -- the project's original sky blue.
@@ -100,7 +97,7 @@ class Palette(NamedTuple):
     # Semantics -- ``*_text`` variants are tuned for >=4.5:1 on surfaces,
     # ``*_fill`` variants carry their label text on buttons.
     success: str = "#10b981"
-    success_hover: str = "#059669"
+    success_hover: str = "#06714f"
     success_bg: str = "#064e3b"
     success_text: str = "#34d399"
     success_fill: str = "#047857"
@@ -115,13 +112,13 @@ class Palette(NamedTuple):
     danger: str = "#ef4444"
     danger_hover: str = "#dc2626"
     danger_bg: str = "#7f1d1d"
-    danger_text: str = "#f87171"
+    danger_text: str = "#ffa1a1"
     danger_fill: str = "#dc2626"
 
     info: str = "#6366f1"
     info_hover: str = "#4f46e5"
     info_bg: str = "#312e81"
-    info_text: str = "#818cf8"
+    info_text: str = "#a5afff"
     info_fill: str = "#4f46e5"
 
     overlay: str = "#000000"
@@ -144,28 +141,28 @@ LIGHT_PALETTE = Palette(
     border_card="#cbd5e1",
     border_hover="#94a3b8",
     border_strong="#94a3b8",
-    border_focus="#0284c7",
+    border_focus="#075985",
     text_primary="#0f172a",
     text_secondary="#334155",
-    text_muted="#64748b",
+    text_muted="#526279",
     text_dim="#94a3b8",
     accent="#0284c7",
     accent_hover="#0ea5e9",
     accent_active="#0369a1",
     accent_soft="#bae6fd",
     accent_text="#ffffff",
-    accent_on_surface="#0369a1",
+    accent_on_surface="#075985",
     accent_fill="#0369a1",
-    text_selection="#0369a1",
+    text_selection="#075985",
     success="#10b981",
-    success_hover="#059669",
+    success_hover="#066c4d",
     success_bg="#dcfce7",
-    success_text="#047857",
+    success_text="#066246",
     success_fill="#047857",
     warning="#f59e0b",
     warning_hover="#d97706",
     warning_bg="#fef3c7",
-    warning_text="#b45309",
+    warning_text="#934209",
     warning_fill="#f59e0b",
     warning_on_fill="#0f172a",
     danger="#ef4444",
@@ -339,7 +336,7 @@ QLabel#mutedLabel {{
     font-size: {TYPE['caption']}px;
 }}
 QLabel#microLabel {{
-    color: {p.text_dim};
+    color: {p.text_muted};
     font-size: {TYPE['micro']}px;
 }}
 QLabel#monoLabel {{
@@ -369,6 +366,12 @@ QLabel#metricChipValue {{
     font-weight: 700;
     font-family: {FONT_MONO};
 }}
+QLabel#metricChipValue[tone="accent"] {{ color: {p.accent_on_surface}; }}
+QLabel#metricChipValue[tone="success"] {{ color: {p.success_text}; }}
+QLabel#metricChipValue[tone="warning"] {{ color: {p.warning_text}; }}
+QLabel#metricChipValue[tone="danger"] {{ color: {p.danger_text}; }}
+QLabel#metricChipValue[tone="info"] {{ color: {p.info_text}; }}
+QLabel#metricChipValue[tone="neutral"] {{ color: {p.text_muted}; }}
 QLabel#metricChipLabel {{
     color: {p.text_muted};
     font-size: {TYPE['micro']}px;
@@ -439,6 +442,7 @@ QFrame#bannerFrame[tone="success"] {{
     background-color: {p.success_bg};
     border-color: {rgba(p.success, 0.35)};
 }}
+QFrame#bannerFrame[tone] QLabel#mutedLabel {{ color: {p.text_primary}; }}
 QFrame#hairline {{
     background-color: {p.border_subtle};
     border: 0;
@@ -494,12 +498,12 @@ QLabel#sidebarBadge {{
 }}
 QLabel#sidebarSubtitle {{
     font-size: {TYPE['micro']}px;
-    color: {p.text_dim};
+    color: {p.text_muted};
 }}
 QLabel#sidebarGroupLabel {{
     font-size: {TYPE['micro']}px;
     font-weight: 600;
-    color: {p.text_dim};
+    color: {p.text_muted};
     letter-spacing: 1px;
     padding: 0 4px;
 }}
@@ -514,7 +518,7 @@ QLabel#sidebarStatusText {{
     font-weight: 500;
 }}
 QLabel#sidebarVersionLabel {{
-    color: {p.text_dim};
+    color: {p.text_muted};
     font-size: {TYPE['micro']}px;
     font-family: {FONT_MONO};
 }}
@@ -575,13 +579,13 @@ QPushButton#primaryButton {{
     padding: 0 18px;
 }}
 QPushButton#primaryButton:hover {{
-    background-color: {p.accent};
-    border-color: {p.accent};
+    background-color: {p.accent_fill};
+    border-color: {p.border_focus};
     color: {p.accent_text};
 }}
 QPushButton#primaryButton:pressed {{
     background-color: {p.accent_active};
-    border-color: {p.accent_active};
+    border-color: {p.accent_text};
 }}
 QPushButton#primaryButton:focus {{ border-color: {p.border_focus}; }}
 QPushButton#primaryButton:disabled {{
@@ -597,6 +601,10 @@ QPushButton#secondaryButton {{
 QPushButton#secondaryButton:hover {{
     background-color: {p.bg_card_hover};
     border-color: {p.border_hover};
+}}
+QPushButton#secondaryButton:focus, QPushButton#themeToggleBtn:focus,
+QPushButton#iconButton:focus, QPushButton#segmentedButton:focus {{
+    border-color: {p.border_focus};
 }}
 QPushButton#successButton {{
     background-color: {p.success_fill};
@@ -712,10 +720,68 @@ QPushButton#segmentedButton:checked {{
 """
 
 
+def _combo_indicator(assets: dict[str, str]) -> str:
+    if not assets:
+        return ""
+    return f"""
+QComboBox {{ padding-right: 30px; }}
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 26px;
+    border: 0;
+}}
+QComboBox::down-arrow {{
+    image: url("{assets['arrow-down']}");
+    width: 14px;
+    height: 14px;
+}}
+QComboBox::down-arrow:disabled {{ image: url("{assets['arrow-down-disabled']}"); }}
+"""
+
+
+def _checkbox_indicator(p: Palette, assets: dict[str, str]) -> str:
+    if not assets:
+        return ""
+    return f"""
+QCheckBox::indicator {{
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1px solid {p.border_hover};
+    background-color: {p.bg_input};
+}}
+QCheckBox::indicator:hover {{ border-color: {p.accent}; }}
+QCheckBox::indicator:checked {{
+    background-color: {p.accent_fill};
+    border-color: {p.accent_fill};
+    image: url("{assets['check']}");
+}}
+QCheckBox::indicator:checked:hover {{
+    background-color: {p.accent_fill};
+    border-color: {p.border_focus};
+}}
+QCheckBox::indicator:indeterminate {{
+    background-color: {p.accent};
+    border-color: {p.accent};
+}}
+QCheckBox::indicator:disabled {{
+    border-color: {p.border_subtle};
+    background-color: {p.bg_surface};
+}}
+QCheckBox::indicator:checked:disabled {{
+    background-color: {p.bg_card};
+    border-color: {p.border_subtle};
+    image: url("{assets['check-disabled']}");
+}}
+"""
+
+
 def _inputs(p: Palette, assets: dict[str, str]) -> str:
     return f"""
 /* ================= Inputs ================= */
 QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {{
+    placeholder-text-color: {p.text_muted};
     background-color: {p.bg_input};
     color: {p.text_primary};
     border: 1px solid {p.border_card};
@@ -743,19 +809,7 @@ QLineEdit#searchField {{
     padding-left: 32px;
     border-radius: {RADIUS['md']}px;
 }}
-QComboBox {{ padding-right: 30px; }}
-QComboBox::drop-down {{
-    subcontrol-origin: padding;
-    subcontrol-position: center right;
-    width: 26px;
-    border: 0;
-}}
-QComboBox::down-arrow {{
-    image: url("{assets['arrow-down']}");
-    width: 14px;
-    height: 14px;
-}}
-QComboBox::down-arrow:disabled {{ image: url("{assets['arrow-down-disabled']}"); }}
+{_combo_indicator(assets)}
 QComboBox QAbstractItemView {{
     background-color: {p.bg_raised};
     color: {p.text_secondary};
@@ -783,36 +837,7 @@ QCheckBox, QRadioButton {{
 }}
 QCheckBox:hover, QRadioButton:hover {{ color: {p.text_primary}; }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {p.text_dim}; }}
-QCheckBox::indicator {{
-    width: 16px;
-    height: 16px;
-    border-radius: 5px;
-    border: 1px solid {p.border_hover};
-    background-color: {p.bg_input};
-}}
-QCheckBox::indicator:hover {{ border-color: {p.accent}; }}
-QCheckBox::indicator:checked {{
-    background-color: {p.accent};
-    border-color: {p.accent};
-    image: url("{assets['check']}");
-}}
-QCheckBox::indicator:checked:hover {{
-    background-color: {p.accent_hover};
-    border-color: {p.accent_hover};
-}}
-QCheckBox::indicator:indeterminate {{
-    background-color: {p.accent};
-    border-color: {p.accent};
-}}
-QCheckBox::indicator:disabled {{
-    border-color: {p.border_subtle};
-    background-color: {p.bg_surface};
-}}
-QCheckBox::indicator:checked:disabled {{
-    background-color: {p.bg_card};
-    border-color: {p.border_subtle};
-    image: url("{assets['check-disabled']}");
-}}
+{_checkbox_indicator(p, assets)}
 QRadioButton::indicator {{
     width: 16px;
     height: 16px;
@@ -847,6 +872,22 @@ QSlider::handle:horizontal {{
 """
 
 
+def _tree_indicators(assets: dict[str, str]) -> str:
+    if not assets:
+        return ""
+    return f"""
+QTreeView::branch {{ background: transparent; }}
+QTreeView::branch:has-children:!has-siblings:closed,
+QTreeView::branch:has-children:has-siblings:closed {{
+    image: url("{assets['branch-closed']}");
+}}
+QTreeView::branch:has-children:!has-siblings:open,
+QTreeView::branch:has-children:has-siblings:open {{
+    image: url("{assets['branch-open']}");
+}}
+"""
+
+
 def _views(p: Palette, assets: dict[str, str]) -> str:
     return f"""
 /* ================= Data views ================= */
@@ -863,7 +904,7 @@ QTreeView, QTreeWidget, QTableWidget, QListWidget {{
     outline: 0;
 }}
 QTreeView:focus, QTreeWidget:focus, QTableWidget:focus, QListWidget:focus {{
-    border-color: {p.border_hover};
+    border-color: {p.border_focus};
 }}
 QTreeView::item, QTreeWidget::item, QTableWidget::item, QListWidget::item {{
     padding: 6px 8px;
@@ -879,15 +920,7 @@ QTableWidget::item:selected, QListWidget::item:selected {{
     background-color: {p.bg_selection};
     color: {p.text_selection};
 }}
-QTreeView::branch {{ background: transparent; }}
-QTreeView::branch:has-children:!has-siblings:closed,
-QTreeView::branch:has-children:has-siblings:closed {{
-    image: url("{assets['branch-closed']}");
-}}
-QTreeView::branch:has-children:!has-siblings:open,
-QTreeView::branch:has-children:has-siblings:open {{
-    image: url("{assets['branch-open']}");
-}}
+{_tree_indicators(assets)}
 QHeaderView {{ background-color: transparent; }}
 QHeaderView::section {{
     background-color: transparent;
@@ -1064,6 +1097,15 @@ QStatusBar {{
     font-size: {TYPE['caption']}px;
 }}
 QStatusBar::item {{ border: 0; }}
+QPushButton#statusDetailButton {{
+    min-height: 24px;
+    padding: 0 8px;
+    background-color: transparent;
+    border-color: transparent;
+    color: {p.text_muted};
+}}
+QPushButton#statusDetailButton:hover {{ color: {p.text_primary}; }}
+QPushButton#statusDetailButton:focus {{ border-color: {p.border_focus}; }}
 QSplitter::handle {{ background-color: {p.border_subtle}; }}
 QSplitter::handle:hover {{ background-color: {p.accent}; }}
 """
@@ -1216,8 +1258,34 @@ def status_color(status: str, palette: Palette | None = None) -> str:
 def initialize_theme(application, preferences):
     """Restore theme tokens before creating widgets or generating icons."""
     set_theme_mode(preferences.theme_mode)
-    application.setStyleSheet(build_stylesheet(THEME))
+    application.setStyle("Fusion")
+    apply_theme(application)
     _apply_base_font(application)
+
+
+def apply_theme(application):
+    from PySide6.QtGui import QColor, QPalette
+
+    palette = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: THEME.bg_base,
+        QPalette.ColorRole.WindowText: THEME.text_secondary,
+        QPalette.ColorRole.Base: THEME.bg_input,
+        QPalette.ColorRole.AlternateBase: THEME.bg_alt_row,
+        QPalette.ColorRole.Text: THEME.text_primary,
+        QPalette.ColorRole.Button: THEME.bg_card,
+        QPalette.ColorRole.ButtonText: THEME.text_primary,
+        QPalette.ColorRole.Highlight: THEME.bg_selection,
+        QPalette.ColorRole.HighlightedText: THEME.text_selection,
+        QPalette.ColorRole.PlaceholderText: THEME.text_muted,
+        QPalette.ColorRole.Link: THEME.accent_on_surface,
+    }
+    for role, color in roles.items():
+        palette.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(THEME.text_dim))
+    application.setPalette(palette)
+    application.setStyleSheet(build_stylesheet(THEME))
 
 
 def _apply_base_font(application) -> None:

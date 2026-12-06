@@ -137,6 +137,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "源码自检失败。" }
           Remove-Item -LiteralPath ".\data" -Recurse -Force -ErrorAction SilentlyContinue
 
+      - name: Render frontend with native Windows Qt
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = Join-Path (Get-Location).Path "src"
+          $env:QT_QPA_PLATFORM = "windows"
+          foreach ($scale in @("1", "1.5")) {
+            $env:QT_SCALE_FACTOR = $scale
+            $env:TDLIB_UI_CAPTURE_DIR = Join-Path $env:RUNNER_TEMP "ui-previews/$scale"
+            python -m pytest -q tests/test_ui_refresh_regressions.py -k rendered_theme_at_minimum_size
+            if ($LASTEXITCODE -ne 0) { throw "Windows 原生 Qt 界面回归测试失败。" }
+          }
+
+      - name: Upload Windows UI previews
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-ui-previews-${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/ui-previews/**/*.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Build one-folder EXE
         shell: pwsh
         run: |

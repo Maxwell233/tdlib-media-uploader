@@ -27,7 +27,7 @@ from ..core.filesystem import stable_path
 from ..core.identity import canonical_target, validate_send_target
 from ..core.logging import write_app_log
 from ..core.upload_state import UploadState
-from PySide6.QtCore import QTimer, Signal, Slot, Qt
+from PySide6.QtCore import QObject, QSize, QTimer, Signal, Slot, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -125,6 +125,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"TDLib Media Uploader · V{APP_VERSION} · Maximum 2026")
         self.setMinimumSize(880, 580)
         self.resize(1280, 820)
+        self._screen_geometry_connection = None
+        self._screen_tracking = False
         self._cache_clear_worker = None
         self._target_editor_open = False
         self._target_check_worker = None
@@ -201,7 +203,7 @@ class MainWindow(QMainWindow):
         self.mixed_page = MixedPage()
         self.upload_hub = UploadHubPage(self.video_page, self.image_page, self.mixed_page)
         self.task_page = TaskPage()
-        self.inflight_page = InflightPage()
+        self.inflight_page = InflightPage(load_on_init=False)
         self.history_page = HistoryPage()
         self.settings_page = SettingsPage(can_save=self._can_change_configuration)
         self.upload_pages = {
@@ -246,6 +248,7 @@ class MainWindow(QMainWindow):
         self.task_page.safe_stop_requested.connect(self._safe_stop_upload)
         self.task_page.immediate_stop_requested.connect(self._immediate_stop_upload)
         self.inflight_page.records_changed.connect(self._update_inflight_badge)
+        self.history_page.snapshot_changed.connect(self.home.set_recent)
         self.inflight_page.reconciliation_requested.connect(self._reconcile_inflight)
         self.settings_page.clear_all_requested.connect(self._clear_all_cache)
         self.settings_page.clear_thumb_requested.connect(self._clear_thumb_cache)
@@ -256,12 +259,49 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("就绪")
 
-    def _update_inflight_badge(self, count: int):
+    def _update_inflight_badge(self, count: int | None):
         self.nav_sidebar.set_badge("inflight", count, tone="danger")
 
-    def _sync_sidebar_density(self):
+    def _sync_sidebar_density(self, width=None):
         """Collapse the sidebar to an icon rail when the window gets narrow."""
-        self.nav_sidebar.set_collapsed(self.width() < 1020)
+        self.nav_sidebar.set_collapsed((self.width() if width is None else width) < 1020)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        handle = self.windowHandle()
+        if handle is not None and not self._screen_tracking:
+            self._screen_tracking = True
+            handle.screenChanged.connect(self._track_screen)
+            self._track_screen(handle.screen())
+
+    def _track_screen(self, screen):
+        if self._screen_geometry_connection is not None:
+            QObject.disconnect(self._screen_geometry_connection)
+            self._screen_geometry_connection = None
+        if screen is not None:
+            self._screen_geometry_connection = screen.availableGeometryChanged.connect(
+                self._fit_available_geometry
+            )
+            self._fit_available_geometry(screen.availableGeometry())
+
+    def _fit_available_geometry(self, geometry):
+        frame = self.frameGeometry().size() - self.size()
+        available = geometry.size() - frame
+        self._sync_sidebar_density(min(self.width(), available.width()))
+        # Recompute after changing sidebar density, before Qt processes its
+        # deferred layout request for the new screen.
+        central_layout = self.centralWidget().layout()
+        central_layout.invalidate()
+        central_min = central_layout.minimumSize()
+        status_min = self.statusBar().minimumSizeHint()
+        content_min = QSize(max(central_min.width(), status_min.width()),
+                            central_min.height() + status_min.height())
+        available = available.expandedTo(content_min)
+        self.setMinimumSize(QSize(880, 580).boundedTo(available))
+        if not (self.isMaximized() or self.isFullScreen()):
+            size = self.size().boundedTo(available)
+            if size != self.size():
+                self.resize(size)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -273,6 +313,7 @@ class MainWindow(QMainWindow):
 
     def refresh_theme(self):
         """Re-apply styling across composite widgets on theme switch."""
+        self.statusBar().update()
         for target in (
             self.nav_sidebar,
             self.home,
@@ -291,7 +332,6 @@ class MainWindow(QMainWindow):
         self.settings_page.refresh()
         self.inflight_page.reload_records()
         self.history_page.reload_records()
-        self.home.reload_recent()
         if _CONFIG_CREATED:
             self.statusBar().showMessage("已创建 config.toml，请先在设置中填写 Telegram 信息")
 
@@ -480,8 +520,7 @@ class MainWindow(QMainWindow):
         kind = _require_kind(kind)
         self.scanners.pop(kind, None)
         page = self._upload_page(kind)
-        page.set_scanning(False)
-        page.status_label.setText(message)
+        page.set_scan_failed(message)
         self.statusBar().showMessage(message)
 
     def _save_source_path(self, kind: str, path: str):
@@ -658,7 +697,6 @@ class MainWindow(QMainWindow):
         })
         _save_history(records)
         self.history_page.reload_records()
-        self.home.reload_recent()
 
     def _queue_error(self, message):
         write_app_log("ERROR", message, source="upload/queue")
@@ -918,14 +956,14 @@ class MainWindow(QMainWindow):
             self._record_task_history(task, message)
 
         write_app_log("INFO" if success else "ERROR", message, source=f"upload/{task.kind}")
-        self.task_page.finish_session(success, message.splitlines()[0][:180])
+        self.task_page.finish_session(success, message)
         for upload_page in self.upload_pages.values():
             upload_page.set_running(False)
         if not self.queue.write_blocked:
             self._upload_page(task.kind).sync_task_outcomes(task)
         self._sync_home_queue_state()
         self._update_disconnect_button()
-        self.statusBar().showMessage(message.splitlines()[0][:180])
+        self.statusBar().showMessage(message)
         self.inflight_page.reload_records()
         if self._close_after_upload:
             self._close_after_upload = False
@@ -1048,7 +1086,6 @@ class MainWindow(QMainWindow):
                 upload_page.clear_scan_result()
             self.home.clear_scan()
             self.history_page.reload_records()
-            self.home.reload_recent()
         if cancelled:
             self.statusBar().showMessage("清理已取消；已删除的缓存不会恢复")
             self.settings_page.storage_panel.cache_status.setText("清理已取消")

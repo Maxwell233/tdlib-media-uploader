@@ -10,13 +10,20 @@ which removes most of the manual theme-refresh plumbing.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from html import escape
+
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -45,11 +52,11 @@ _TONE_BG = {
     "neutral": "bg_surface",
 }
 _TONE_SOLID = {
-    "accent": "accent",
-    "success": "success",
-    "warning": "warning",
-    "danger": "danger",
-    "info": "info",
+    "accent": "accent_on_surface",
+    "success": "success_text",
+    "warning": "warning_text",
+    "danger": "danger_text",
+    "info": "info_text",
     "neutral": "text_muted",
 }
 
@@ -75,8 +82,6 @@ def _mono_font(pixel_size: int, bold: bool = False) -> QFont:
 
 
 def _text_width(font: QFont, text: str) -> int:
-    from PySide6.QtGui import QFontMetrics
-
     return QFontMetrics(font).horizontalAdvance(text)
 
 
@@ -97,7 +102,7 @@ class BrandMark(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         try:
-            pixmap = get_app_icon_pixmap(self._size)
+            pixmap = get_app_icon_pixmap(self._size, dpr=self.devicePixelRatioF())
             if pixmap.isNull():
                 return
             painter.drawPixmap(QRectF(self.rect()), pixmap, QRectF(pixmap.rect()))
@@ -150,8 +155,11 @@ class StatusPill(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def set_status(self, text: str, tone: str = "neutral"):
+        if (str(text), tone) == (self._text, self._tone):
+            return
         self._text = str(text)
         self._tone = tone
+        self.setAccessibleName(self._text)
         self.updateGeometry()
         self.update()
 
@@ -317,6 +325,7 @@ class PageHeader(QWidget):
         text_column.addWidget(self.title)
         self.subtitle = QLabel(subtitle)
         self.subtitle.setObjectName("pageSubtitle")
+        self.subtitle.setTextFormat(Qt.TextFormat.PlainText)
         self.subtitle.setWordWrap(True)
         self.subtitle.setVisible(bool(subtitle))
         text_column.addWidget(self.subtitle)
@@ -339,7 +348,6 @@ class MetricTile(QFrame):
     def __init__(self, label: str, value: str = "—", parent=None, *, tone: str = ""):
         super().__init__(parent)
         self.setObjectName("metricChip")
-        self._tone = tone
         layout = QVBoxLayout(self)
         layout.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
         layout.setSpacing(2)
@@ -347,16 +355,16 @@ class MetricTile(QFrame):
         self.label.setObjectName("metricChipLabel")
         self.value = QLabel(value)
         self.value.setObjectName("metricChipValue")
+        self.value.setProperty("tone", tone)
         layout.addWidget(self.label)
         layout.addWidget(self.value)
 
     def set_value(self, text: str, tone: str | None = None):
         self.value.setText(str(text))
-        if tone is not None:
-            self._tone = tone
-        self.value.setStyleSheet(
-            f"color: {tone_text(self._tone)};" if self._tone else ""
-        )
+        if tone is not None and tone != self.value.property("tone"):
+            self.value.setProperty("tone", tone)
+            self.value.style().unpolish(self.value)
+            self.value.style().polish(self.value)
 
 
 class EmptyState(QWidget):
@@ -371,22 +379,29 @@ class EmptyState(QWidget):
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.icon_name = icon
-        self.icon_label = QLabel()
-        self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon_size = 34
-        self._render_icon()
-        layout.addWidget(self.icon_label)
+        self.icon_label = GlyphLabel(icon, 34, stroke_width=1.6)
+        layout.addWidget(self.icon_label, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         self.title_label = QLabel(title)
         self.title_label.setObjectName("valueLabel")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.title_label)
 
-        self.hint_label = QLabel(hint)
+        self.hint_label = QLabel()
+        self.hint_label.setTextFormat(Qt.TextFormat.PlainText)
         self.hint_label.setObjectName("mutedLabel")
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
         self.hint_label.setMaximumWidth(360)
+        self.hint_label.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        view = QAction("查看全文", self.hint_label)
+        view.triggered.connect(lambda: show_text_details(self, "状态详情", self._hint))
+        copy = QAction("复制全文", self.hint_label)
+        copy.triggered.connect(lambda: QApplication.clipboard().setText(self._hint))
+        self.hint_label.addActions([view, copy])
+        self._hint = ""
+        self.setAccessibleName(title)
+        self.set_text(title, hint)
         layout.addWidget(self.hint_label)
 
         self.action_button = None
@@ -400,18 +415,35 @@ class EmptyState(QWidget):
             row.addStretch(1)
             layout.addLayout(row)
 
-    def _render_icon(self):
-        self.icon_label.setPixmap(
-            get_svg_pixmap(self.icon_name, color=THEME.text_dim, size=self._icon_size, stroke_width=1.6)
-        )
-
     def set_text(self, title: str, hint: str = ""):
-        self.title_label.setText(title)
-        self.hint_label.setText(hint)
+        if title != self.title_label.text():
+            self.title_label.setText(title)
+            self.setAccessibleName(title)
+        if self._hint != hint:
+            self._hint = hint
+            self.hint_label.setText(hint if len(hint) <= 144 else f"{hint[:140]}…")
+            self.hint_label.setAccessibleName(hint)
         self.hint_label.setVisible(bool(hint))
 
     def refresh_theme(self):
-        self._render_icon()
+        self.icon_label.refresh_theme()
+
+
+def show_text_details(parent: QWidget, title: str, text: str):
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.resize(540, 300)
+    layout = QVBoxLayout(dialog)
+    contents = QPlainTextEdit(text, dialog)
+    contents.setReadOnly(True)
+    contents.setAccessibleName(title)
+    layout.addWidget(contents)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    copy = buttons.addButton("复制全文", QDialogButtonBox.ButtonRole.ActionRole)
+    copy.clicked.connect(lambda: QApplication.clipboard().setText(text))
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    dialog.exec()
 
 
 class ElidedLabel(QLabel):
@@ -422,33 +454,50 @@ class ElidedLabel(QLabel):
     """
 
     def __init__(self, text: str = "", parent=None, *, mode=Qt.TextElideMode.ElideMiddle):
-        super().__init__(text, parent)
+        super().__init__(parent)
         self._mode = mode
-        self._full_text = text
+        self._full_text = ""
+        self._display_text = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
 
     def setText(self, text: str):
-        self._full_text = str(text)
-        super().setText(text)
-        self.setToolTip(self._full_text)
-        self.updateGeometry()
+        text = str(text)
+        if text == self._full_text:
+            return
+        self._full_text = text
+        self._display_text = " ".join(text.splitlines())
+        self.setAccessibleName(text)
+        preview = text if len(text) <= 480 else text[:480] + "…"
+        self.setToolTip(f"<p>{escape(preview)}</p>" if preview else "")
         self.update()
+
+    def contextMenuEvent(self, event):
+        if not self._full_text:
+            return
+        menu = QMenu(self)
+        menu.addAction("查看全文", lambda: show_text_details(self, "状态详情", self._full_text))
+        menu.addAction("复制全文", lambda: QApplication.clipboard().setText(self._full_text))
+        menu.exec(event.globalPos())
 
     def text(self) -> str:
         return self._full_text
 
+    def sizeHint(self) -> QSize:
+        return QSize(self.fontMetrics().horizontalAdvance(self._display_text), self.fontMetrics().height() + 4)
+
     def minimumSizeHint(self) -> QSize:
-        hint = super().minimumSizeHint()
-        return QSize(48, hint.height())
+        return QSize(48, self.sizeHint().height())
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         try:
-            metrics = self.fontMetrics()
-            available = max(24, self.width() - 2)
-            elided = metrics.elidedText(self._full_text, self._mode, available)
+            rect = self.contentsRect()
+            painter.setFont(self.font())
+            elided = self.fontMetrics().elidedText(self._display_text, self._mode, rect.width())
             painter.setPen(self.palette().color(self.foregroundRole()))
-            painter.drawText(self.rect(), int(self.alignment()) | Qt.AlignmentFlag.AlignVCenter, elided)
+            painter.drawText(rect, self.alignment() | Qt.AlignmentFlag.AlignVCenter, elided)
         finally:
             painter.end()
 
@@ -468,15 +517,21 @@ class GlyphLabel(QLabel):
         self.refresh_theme()
 
     def set_glyph(self, name: str, tone: str | None = None):
-        self.glyph = name
-        if tone is not None:
-            self.tone = tone
-        self.refresh_theme()
+        tone = self.tone if tone is None else tone
+        if (name, tone) != (self.glyph, self.tone):
+            self.glyph, self.tone = name, tone
+            self.refresh_theme()
 
     def refresh_theme(self):
         colour = tone_text(self.tone) if self.tone else THEME.text_muted
         self.setPixmap(get_svg_pixmap(self.glyph, color=colour, size=self.glyph_size,
-                                      stroke_width=self.stroke_width))
+                                      stroke_width=self.stroke_width, dpr=self.devicePixelRatioF()))
+
+    def event(self, event):
+        handled = super().event(event)
+        if event.type() in (QEvent.Type.Show, QEvent.Type.DevicePixelRatioChange):
+            self.refresh_theme()
+        return handled
 
 
 # --------------------------------------------------------------------------
@@ -489,7 +544,8 @@ class NavItem(QAbstractButton):
         super().__init__(parent)
         self.label_text = label
         self.icon_name = icon_name
-        self._count = 0
+        self._count: int | None = 0
+        self._badge_set = False
         self._tone = "accent"
         self._collapsed = False
         self._hover = False
@@ -497,17 +553,23 @@ class NavItem(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setText(label)
         self.setAccessibleName(label)
+        self.setToolTip(label)
         self.setMouseTracking(True)
         self._row_height = 36
 
     # -- state ---------------------------------------------------------
-    def set_badge(self, count: int, tone: str = "accent"):
-        count = max(0, int(count))
-        if count == self._count and tone == self._tone:
+    def set_badge(self, count: int | None, tone: str = "accent"):
+        count = None if count is None else max(0, int(count))
+        if self._badge_set and (count, tone) == (self._count, self._tone):
             return
+        self._badge_set = True
         self._count = count
         self._tone = tone
+        description = "数量未知，打开页面重试读取" if count is None else f"{count} 条记录"
+        self.setAccessibleDescription(description)
+        self.setToolTip(f"{self.label_text} · {description}")
         self.update()
 
     def set_collapsed(self, collapsed: bool):
@@ -550,7 +612,7 @@ class NavItem(QAbstractButton):
 
         if checked:
             rail = QRectF(rect.left() + 1, rect.center().y() - 9, 3, 18)
-            painter.setBrush(QColor(THEME.accent))
+            painter.setBrush(QColor(THEME.accent_on_surface))
             painter.drawRoundedRect(rail, 1.5, 1.5)
 
         if self.hasFocus():
@@ -558,18 +620,21 @@ class NavItem(QAbstractButton):
             # it dominate the row after a mouse click.
             painter.setBrush(Qt.BrushStyle.NoBrush)
             pen = QColor(THEME.border_focus)
-            pen.setAlpha(105)
             painter.setPen(QPen(pen, 1.25))
             painter.drawRoundedRect(rect.adjusted(1.5, 2.5, -1.5, -2.5), RADIUS["md"], RADIUS["md"])
 
         icon_colour = THEME.text_primary if checked else (THEME.text_secondary if hovered else THEME.text_muted)
         icon_size = 18
+        has_badge = self._badge_set and self._count != 0
         if self._collapsed:
             icon_x = rect.center().x() - icon_size / 2.0
         else:
             icon_x = rect.left() + 13
-        icon_rect = QRectF(icon_x, rect.center().y() - icon_size / 2.0, icon_size, icon_size)
-        icon_pixmap = get_svg_pixmap(self.icon_name, color=icon_colour, size=icon_size)
+        icon_y = rect.center().y() - icon_size / 2.0
+        if self._collapsed and has_badge:
+            icon_y -= 4
+        icon_rect = QRectF(icon_x, icon_y, icon_size, icon_size)
+        icon_pixmap = get_svg_pixmap(self.icon_name, color=icon_colour, size=icon_size, dpr=self.devicePixelRatioF())
         painter.drawPixmap(icon_rect, icon_pixmap, QRectF(icon_pixmap.rect()))
 
         font = QFont()
@@ -581,32 +646,24 @@ class NavItem(QAbstractButton):
             text_rect = QRectF(icon_rect.right() + 10, rect.top(), rect.width() - icon_rect.width() - 46, rect.height())
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.label_text)
 
-        if self._count > 0:
-            self._paint_badge(painter, rect, checked)
+        if has_badge:
+            self._paint_badge(painter, rect)
         painter.end()
 
-    def _paint_badge(self, painter: QPainter, rect: QRectF, checked: bool):
-        text = "99+" if self._count > 99 else str(self._count)
-        font = QFont()
-        font.setPixelSize(TYPE["micro"])
-        font.setBold(True)
+    def _paint_badge(self, painter: QPainter, rect: QRectF):
+        count = self._count
+        text = "?" if count is None else "99+" if count > 99 else str(count)
+        tone = "warning" if count is None else self._tone
+        font = _mono_font(TYPE["micro"], bold=True)
         painter.setFont(font)
-        if self._collapsed:
-            dot = QRectF(rect.center().x() + 7, rect.top() + 7, 7, 7)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(tone_solid(self._tone)))
-            painter.drawEllipse(dot)
-            return
-        width = max(20, _text_width(font, text) + 12)
-        pill = QRectF(rect.right() - width - 8, rect.center().y() - 9, width, 18)
+        width = max(20, _text_width(font, text) + 10)
+        height = 14 if self._collapsed else 18
+        y = rect.bottom() - height - 2 if self._collapsed else rect.center().y() - height / 2
+        pill = QRectF(rect.right() - width - 5, y, width, height)
         painter.setPen(Qt.PenStyle.NoPen)
-        if self._tone in {"danger", "warning"}:
-            painter.setBrush(QColor(tone_solid(self._tone)))
-            painter.setPen(QColor(THEME.accent_text if self._tone == "warning" else "#ffffff"))
-        else:
-            painter.setBrush(QColor(THEME.accent_soft if not checked else THEME.bg_card))
-            painter.setPen(QColor(THEME.accent_on_surface))
-        painter.drawRoundedRect(pill, 9, 9)
+        painter.setBrush(QColor(tone_bg(tone)))
+        painter.drawRoundedRect(pill, height / 2, height / 2)
+        painter.setPen(QColor(tone_text(tone)))
         painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
 
 
@@ -646,6 +703,7 @@ class NavList(QWidget):
         self._items.append(item)
         self._rows[key] = row
         item.clicked.connect(lambda _checked=False, r=row: self.setCurrentRow(r))
+        item.installEventFilter(self)
         self._layout.addWidget(item)
         return item
 
@@ -677,7 +735,7 @@ class NavList(QWidget):
     def item_at(self, row: int) -> NavItem | None:
         return self._items[row] if 0 <= row < len(self._items) else None
 
-    def set_badge(self, key: str, count: int, tone: str = "accent"):
+    def set_badge(self, key: str, count: int | None, tone: str = "accent"):
         row = self._rows.get(key)
         if row is None:
             return
@@ -692,15 +750,25 @@ class NavList(QWidget):
         for label in self._group_labels:
             label.setVisible(not collapsed)
 
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-            step = 1 if event.key() == Qt.Key.Key_Down else -1
-            if self._items:
-                target = max(0, min(len(self._items) - 1, self._current + step))
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.KeyPress and watched in self._items:
+            key = event.key()
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                watched.click()
+                return True
+            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Home, Qt.Key.Key_End):
+                row = self._items.index(watched)
+                last = len(self._items) - 1
+                target = {
+                    Qt.Key.Key_Up: max(0, row - 1),
+                    Qt.Key.Key_Down: min(last, row + 1),
+                    Qt.Key.Key_Home: 0,
+                    Qt.Key.Key_End: last,
+                }[key]
+                self._items[target].setFocus(Qt.FocusReason.OtherFocusReason)
                 self.setCurrentRow(target)
-            event.accept()
-            return
-        super().keyPressEvent(event)
+                return True
+        return super().eventFilter(watched, event)
 
     def refresh_theme(self):
         for item in self._items:

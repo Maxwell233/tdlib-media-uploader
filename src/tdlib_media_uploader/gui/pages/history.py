@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -51,6 +51,8 @@ _fmt_size = format_size
 class HistoryPage(QWidget):
     """Modern upload session history viewer with aggregated metrics and filter controls."""
 
+    snapshot_changed = Signal(object)  # chronological records, or None after a failed read
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
@@ -58,11 +60,11 @@ class HistoryPage(QWidget):
         layout.setSpacing(SPACE["md"])
 
         header = PageHeader("核对与记录", "历史记录", "每次上传任务的结果、文件数与数据量。")
-        refresh_btn = QPushButton("刷新")
+        self.refresh_btn = refresh_btn = QPushButton("刷新")
         refresh_btn.setObjectName("secondaryButton")
         refresh_btn.setIcon(get_svg_icon("refresh", 14, 14))
         refresh_btn.clicked.connect(self.reload_records)
-        clear_btn = QPushButton("清空历史")
+        self.clear_btn = clear_btn = QPushButton("清空历史")
         clear_btn.setObjectName("dangerGhostButton")
         clear_btn.setIcon(get_svg_icon("delete", 14, 14))
         clear_btn.clicked.connect(self._clear_history)
@@ -137,14 +139,29 @@ class HistoryPage(QWidget):
         layout.addWidget(panel, 1)
 
         self._all_records: list[dict] = []
+        self._read_error: str | None = None
         self.reload_records()
 
     def reload_records(self):
-        self._all_records = list(reversed(_load_history()))
-        self._update_metrics(self._all_records)
+        try:
+            records = _load_history(strict=True)
+            self._update_metrics(records)
+        except (OSError, ValueError, TypeError, OverflowError) as exc:
+            self._read_error = str(exc) or type(exc).__name__
+            records = None
+            self._update_metrics(None)
+        else:
+            self._read_error = None
+        self._all_records = list(reversed(records or []))
+        self.clear_btn.setEnabled(bool(records))
         self._apply_filter()
+        self.snapshot_changed.emit(records)
 
-    def _update_metrics(self, records: list[dict]):
+    def _update_metrics(self, records: list[dict] | None):
+        if records is None:
+            for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
+                card.set_value("—")
+            return
         total_runs = len(records)
         total_files = sum(int(r.get("total_files", 0) or 0) for r in records)
         total_bytes = sum(int(r.get("total_bytes", 0) or 0) for r in records)
@@ -196,8 +213,7 @@ class HistoryPage(QWidget):
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, record)
                 if column == 5:
-                    color_key = "SKIPPED" if raw_status == "SKIPPED" else ("SUCCESS" if is_success else "WARNING")
-                    item.setForeground(QColor(status_color(color_key)))
+                    item.setForeground(QColor(self._record_color(record)))
                 self.table.setItem(row, column, item)
 
         apply_capped_column_widths(
@@ -205,7 +221,19 @@ class HistoryPage(QWidget):
             max_widths={0: 175, 2: 280, 6: 320},
             min_widths={1: 68, 3: 64, 4: 86, 5: 84},
         )
+        if self._read_error is not None:
+            self.empty_state.set_text("读取历史记录失败", self._read_error)
+        elif self._all_records:
+            self.empty_state.set_text("没有符合筛选条件的记录", "清除搜索内容或调整类型、结果筛选。")
+        else:
+            self.empty_state.set_text("还没有上传记录", "完成一次上传后，这里会列出每次任务的结果与说明。")
         self.table_stack.setCurrentWidget(self.table if filtered else self.empty_state)
+
+    @staticmethod
+    def _record_color(record):
+        if record.get("status") == "SKIPPED":
+            return status_color("SKIPPED")
+        return status_color("SUCCESS" if record.get("success") else "WARNING")
 
     def _selected_record(self) -> dict | None:
         row = self.table.currentRow()
@@ -278,11 +306,15 @@ class HistoryPage(QWidget):
 
     def refresh_theme(self):
         """Update table foreground colors on theme change."""
-        self._search_action.setIcon(get_svg_icon("search", 15, 15))
+        self._search_action.setIcon(get_svg_icon("search", size=15))
+        self.refresh_btn.setIcon(get_svg_icon("refresh", size=14))
+        self.clear_btn.setIcon(get_svg_icon("delete", size=14))
         self.empty_state.refresh_theme()
         for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
             card.refresh_theme()
-        self._apply_filter()
+        for row in range(self.table.rowCount()):
+            record = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            self.table.item(row, 5).setForeground(QColor(self._record_color(record)))
 
     def _clear_history(self):
         if not self._all_records:

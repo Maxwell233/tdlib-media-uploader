@@ -12,14 +12,20 @@ from typing import Any
 from ..config.paths import HISTORY_PATH
 
 
-def load_history() -> list[dict[str, Any]]:
+def load_history(*, strict: bool = False) -> list[dict[str, Any]]:
     """Load upload history records from disk safely."""
-    if not HISTORY_PATH.exists():
-        return []
     try:
         value = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
-        return value if isinstance(value, list) else []
-    except Exception:
+        if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
+            if strict:
+                raise ValueError("历史记录格式无效")
+            return value if isinstance(value, list) else []
+        return value
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        if strict:
+            raise
         return []
 
 

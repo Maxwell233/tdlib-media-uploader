@@ -18,8 +18,8 @@ from PySide6.QtWidgets import (
 from ...config.paths import read_version
 from ..icons import get_svg_icon
 from ..preferences import UiPreferences
-from ..theme import THEME, build_stylesheet, get_current_theme_mode, toggle_theme
-from .primitives import BrandMark, NavList, StatusDot
+from ..theme import apply_theme, get_current_theme_mode, toggle_theme
+from .primitives import BrandMark, ElidedLabel, NavList, StatusDot
 
 #: Flat route table kept for compatibility with existing callers.
 NAV_ITEMS = (
@@ -70,6 +70,7 @@ class NavigationSidebar(QFrame):
         self.version = str(version or read_version()).strip()
         self.preferences = preferences if preferences is not None else UiPreferences()
         self._collapsed = False
+        self.setAccessibleName("主导航")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -80,6 +81,7 @@ class NavigationSidebar(QFrame):
         layout.addWidget(self._build_footer())
 
         self.list.currentRowChanged.connect(self._on_row_changed)
+        self.set_connection_status(False)
 
     # -- construction --------------------------------------------------
     def _build_brand(self) -> QWidget:
@@ -135,7 +137,7 @@ class NavigationSidebar(QFrame):
         self._status_layout.setContentsMargins(10, 7, 10, 7)
         self._status_layout.setSpacing(8)
         self.status_dot = StatusDot("neutral", 8)
-        self.status_text = QLabel("TG 未连接")
+        self.status_text = ElidedLabel("TG 未连接")
         self.status_text.setObjectName("sidebarStatusText")
         self.status_text.setWordWrap(False)
         self._status_layout.addWidget(self.status_dot)
@@ -173,23 +175,28 @@ class NavigationSidebar(QFrame):
             self.preferences.save_theme(mode)
         except (OSError, ValueError) as exc:
             error = f"主题已切换，保存失败：{exc}"
-        self._refresh_theme_button()
         app = QApplication.instance()
         if app is not None:
-            app.setStyleSheet(build_stylesheet(THEME))
+            apply_theme(app)
             for widget in app.topLevelWidgets():
                 if hasattr(widget, "refresh_theme"):
                     widget.refresh_theme()
+        self._refresh_theme_button()
         if error:
             self.theme_save_failed.emit(error)
 
     def _refresh_theme_button(self):
         mode = get_current_theme_mode()
+        if self.theme_btn.property("themeMode") == mode:
+            return
         self.theme_btn.setIcon(get_svg_icon("sun" if mode == "dark" else "moon", 16, 16))
         self.theme_btn.setProperty("themeMode", mode)
-        self.theme_btn.setToolTip(f"当前{'浅色' if mode == 'light' else '深色'}模式，点击切换主题")
+        mode_text = "浅色" if mode == "light" else "深色"
+        self.theme_btn.setAccessibleName("切换主题")
+        self.theme_btn.setAccessibleDescription(f"当前为{mode_text}模式")
+        self.theme_btn.setToolTip(f"当前{mode_text}模式，点击切换主题")
 
-    def set_badge(self, key: str, count: int, tone: str = "accent"):
+    def set_badge(self, key: str, count: int | None, tone: str = "accent"):
         self.list.set_badge(key, count, tone)
 
     def set_collapsed(self, collapsed: bool):
@@ -225,7 +232,8 @@ class NavigationSidebar(QFrame):
         label = text or ("TG 已连接" if connected else "TG 未连接")
         self.status_dot.set_tone(_connection_tone(label, connected))
         self.status_text.setText(label)
-        self.status_text.setToolTip(label)
+        self.status_box.setAccessibleName(label)
+        self.status_box.setToolTip(self.status_text.toolTip())
 
     def setCurrentRow(self, row: int):
         self.list.setCurrentRow(row)

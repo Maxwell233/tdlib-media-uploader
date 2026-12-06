@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from ...config.paths import STAGING_CACHE_DIR
 from ..config_service import get_cfg as _cfg
-from ..icons import get_svg_icon
+from ..icons import set_themed_icon
 from .base import SettingsPanel
 
 
@@ -58,7 +58,7 @@ class GeneralPanel(SettingsPanel):
             row.addWidget(line_edit, 1)
             btn = QPushButton("选择")
             btn.setObjectName("secondaryButton")
-            btn.setIcon(get_svg_icon("folder", 14, 14))
+            set_themed_icon(btn, "folder")
             btn.clicked.connect(lambda: self._browse_dir(line_edit, f"选择{label}"))
             row.addWidget(btn)
             dir_form.addRow(label, row)
@@ -91,7 +91,7 @@ class GeneralPanel(SettingsPanel):
         stage_dir_row.addWidget(self.staging_dir, 1)
         browse_stage_btn = QPushButton("选择")
         browse_stage_btn.setObjectName("secondaryButton")
-        browse_stage_btn.setIcon(get_svg_icon("folder", 14, 14))
+        set_themed_icon(browse_stage_btn, "folder")
         browse_stage_btn.clicked.connect(lambda: self._browse_dir(self.staging_dir, "选择暂存目录"))
         stage_dir_row.addWidget(browse_stage_btn)
         stage_form.addRow("暂存目录", stage_dir_row)

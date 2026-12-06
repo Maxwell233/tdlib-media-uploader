@@ -1,88 +1,84 @@
 # -*- coding: utf-8 -*-
-"""Status bar that elides long messages instead of stretching the window."""
+"""Compact status bar with a keyboard-accessible view of the full message."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QStatusBar
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QPushButton, QStatusBar
 
-from ..theme import THEME, TYPE
+from ..theme import THEME
+from .primitives import show_text_details
 
 _DANGER_WORDS = ("失败", "错误", "无法", "不可用", "拒绝", "损坏")
 _WARNING_WORDS = ("请", "等待", "正在", "暂停", "尚未")
 
 
 def _tone_for(message: str) -> str:
-    text = str(message or "")
-    if any(word in text for word in _DANGER_WORDS):
+    if any(word in message for word in _DANGER_WORDS):
         return "danger"
-    if any(word in text for word in _WARNING_WORDS):
+    if any(word in message for word in _WARNING_WORDS):
         return "warning"
     return "neutral"
 
 
 class AppStatusBar(QStatusBar):
-    """Paints the current message itself so it can be elided and toned.
-
-    ``currentMessage()`` keeps returning the full text, so existing callers and
-    assertions are unaffected -- only the rendering is clipped.
-    """
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setSizeGripEnabled(False)
-        self.setContentsMargins(0, 0, 0, 0)
         self._tone = ""
+        self._detail = QPushButton("状态详情")
+        self._detail.setObjectName("statusDetailButton")
+        self._detail.setEnabled(False)
+        self._detail.clicked.connect(self._show_details)
+        self.addPermanentWidget(self._detail)
+        self.messageChanged.connect(self._message_changed)
 
     def showMessage(self, text: str, timeout: int = 0):
-        self._tone = ""
-        super().showMessage(text, timeout)
-        self.update()
+        self.show_message(text, timeout=timeout)
 
     def show_message(self, text: str, tone: str = "", timeout: int = 0):
-        """Show a message with an explicit tone (``danger`` / ``warning`` / ``success``)."""
+        changed_tone = tone != self._tone
         self._tone = tone
         super().showMessage(text, timeout)
-        self.update()
+        if changed_tone:
+            self.update()
+
+    def _message_changed(self, message):
+        self.setAccessibleName(message or "状态栏")
+        self._detail.setEnabled(bool(message))
+
+    def _show_details(self):
+        message = self.currentMessage()
+        if message:
+            show_text_details(self, "状态详情", message)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect()
         painter.fillRect(rect, QColor(THEME.bg_sidebar))
-        painter.setPen(QPen(QColor(THEME.border_subtle), 1.0))
-        painter.drawLine(rect.left(), rect.top(), rect.right(), rect.top())
+        painter.setPen(QColor(THEME.border_subtle))
+        painter.drawLine(rect.topLeft(), rect.topRight())
 
         message = self.currentMessage()
-        if not message:
-            painter.end()
-            return
-
-        tone = self._tone or _tone_for(message)
-        dot_colour = QColor({
-            "danger": THEME.danger,
-            "warning": THEME.warning,
-            "success": THEME.success,
-        }.get(tone, THEME.text_dim))
-        font = QFont()
-        font.setPixelSize(TYPE["caption"])
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
-
-        left = 16
-        available = max(40, rect.width() - left - 16)
-        elided = metrics.elidedText(message, Qt.TextElideMode.ElideMiddle, available)
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(dot_colour)
-        painter.drawEllipse(QRectF(left, rect.center().y() - 3, 6, 6))
-        painter.setPen(QColor(THEME.text_muted if tone == "neutral" else THEME.text_secondary))
-        painter.drawText(
-            QRectF(left + 14, rect.top(), available - 14, rect.height()),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            elided,
-        )
+        if message:
+            tone = self._tone or _tone_for(message)
+            color = {
+                "danger": THEME.danger_text,
+                "warning": THEME.warning_text,
+                "success": THEME.success_text,
+            }.get(tone, THEME.text_muted)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(color))
+            painter.drawEllipse(QRectF(16, rect.center().y() - 3, 6, 6))
+            painter.setPen(QColor(color))
+            painter.setFont(self.font())
+            text_rect = rect.adjusted(30, 0, self._detail.x() - rect.width() - 8, 0)
+            text = self.fontMetrics().elidedText(
+                " ".join(message.splitlines()), Qt.TextElideMode.ElideMiddle, text_rect.width()
+            )
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
         painter.end()
 
 

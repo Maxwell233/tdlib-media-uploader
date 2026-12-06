@@ -24,7 +24,7 @@ from ...config.paths import (
 )
 from ...core.logging import APP_LOG_PATH, TDLIB_LOG_PATH
 from ..config_service import get_cfg as _cfg
-from ..icons import get_svg_icon
+from ..icons import set_themed_icon
 from .base import SettingsPanel
 
 
@@ -123,22 +123,22 @@ class StoragePanel(SettingsPanel):
         cache_buttons = QHBoxLayout()
         calc_cache = QPushButton("重新统计")
         calc_cache.setObjectName("secondaryButton")
-        calc_cache.setIcon(get_svg_icon("refresh", 14, 14))
+        set_themed_icon(calc_cache, "refresh")
         calc_cache.clicked.connect(self.refresh_cache_stats)
 
         clear_thumb = QPushButton("仅清理视频封面缓存")
         clear_thumb.setObjectName("secondaryButton")
-        clear_thumb.setIcon(get_svg_icon("delete", 14, 14))
+        set_themed_icon(clear_thumb, "delete")
         clear_thumb.clicked.connect(lambda: self.clear_thumb_requested.emit())
 
         clear_video_processed = QPushButton("仅清理已处理视频")
         clear_video_processed.setObjectName("secondaryButton")
-        clear_video_processed.setIcon(get_svg_icon("delete", 14, 14))
+        set_themed_icon(clear_video_processed, "delete")
         clear_video_processed.clicked.connect(lambda: self.clear_video_processed_requested.emit())
 
         clear_all = QPushButton("清理所有缓存与断点")
         clear_all.setObjectName("dangerButton")
-        clear_all.setIcon(get_svg_icon("delete", 14, 14, color="#ffffff"))
+        set_themed_icon(clear_all, "delete", color="#ffffff")
         clear_all.clicked.connect(lambda: self.clear_all_requested.emit())
 
         self._maintenance_buttons = (calc_cache, clear_thumb, clear_video_processed, clear_all)
