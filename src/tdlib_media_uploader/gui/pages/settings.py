@@ -23,7 +23,9 @@ from ..config_service import (
     get_cfg as _cfg,
     write_config_values as _write_config_values,
 )
+from ..components.primitives import PageHeader
 from ..icons import get_svg_icon
+from ..theme import SPACE
 from ..settings import (
     AdvancedPanel,
     EnvironmentLicensePanel,
@@ -55,31 +57,26 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self.can_save = can_save or (lambda: True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(14)
+        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
+        layout.setSpacing(SPACE["md"])
 
-        # Header with Title and Config Status
-        header = QHBoxLayout()
-        header.setSpacing(16)
-        title = QLabel("设置与系统选项")
-        title.setObjectName("pageTitle")
-        header.addWidget(title)
+        header = PageHeader("系统", "设置与诊断", "所有更改在点击“保存更改”后写入 config.toml。")
+        layout.addWidget(header)
 
         self.config_status = QLabel()
         self.config_status.setObjectName("configStatus")
         self.config_status.setWordWrap(True)
-        header.addWidget(self.config_status, 1, Qt.AlignmentFlag.AlignVCenter)
-        layout.addLayout(header)
+        layout.addWidget(self.config_status)
 
         # Main 2-level content container
         body_layout = QHBoxLayout()
         body_layout.setContentsMargins(0, 0, 0, 0)
-        body_layout.setSpacing(20)
+        body_layout.setSpacing(SPACE["md"])
 
         # Left sub-navigation
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("settingsNav")
-        self.nav_list.setFixedWidth(160)
+        self.nav_list.setFixedWidth(168)
         self.nav_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.nav_list.setIconSize(QSize(16, 16))
 
@@ -94,7 +91,7 @@ class SettingsPage(QWidget):
         right_container = QWidget()
         right_layout = QVBoxLayout(right_container)
         right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(12)
+        right_layout.setSpacing(SPACE["sm"])
 
         self.stack = QStackedWidget()
         self.general_panel = GeneralPanel(self)
@@ -128,8 +125,8 @@ class SettingsPage(QWidget):
 
         # Bottom right action bar
         actions_bar = QHBoxLayout()
-        actions_bar.setContentsMargins(0, 4, 0, 0)
-        actions_bar.setSpacing(10)
+        actions_bar.setContentsMargins(0, SPACE["2xs"], 0, 0)
+        actions_bar.setSpacing(SPACE["xs"])
 
         self.save_status_label = QLabel()
         self.save_status_label.setObjectName("saveStatusLabel")

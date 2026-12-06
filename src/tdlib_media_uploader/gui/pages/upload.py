@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -40,8 +41,9 @@ from ...core.identity import canonical_target
 from ...config.paths import RESOURCE_DIR
 from ...upload.queue import AlbumStatus, TaskStatus
 from ...upload.reconciliation import ReconciledAlbum
+from ..components.primitives import EmptyState, Hairline, MetricTile, PageHeader, Panel
 from ..icons import get_svg_icon
-from ..theme import THEME
+from ..theme import SPACE, THEME
 from ..config_service import get_cfg as _config_getter, target_for as _target_getter
 from ..models import item_size as _item_size
 from ..preview_tree import PreviewRow, PreviewTreeFilter, PreviewTreeModel
@@ -124,64 +126,57 @@ class UploadPage(QWidget):
         accent = self.services.kind_label(self.kind)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 16, 24, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(SPACE["xl"], 0, SPACE["xl"], SPACE["md"])
+        layout.setSpacing(SPACE["md"])
 
-        # Title & Subtitle Header
-        header_layout = QVBoxLayout()
-        header_layout.setSpacing(4)
-        title = QLabel(f"{accent}上传工作台")
-        title.setObjectName("pageTitle")
-        header_layout.addWidget(title)
-
+        # Page header
         desc_map = {
             "video": "自动按拍摄月份或固定数量智能分组分发到多个 Album 媒体组；支持 EXIF 与封面提取。",
             "image": "按自然顺序或修改时间分批分组；支持超限自动高质量压缩，确保原生画质发送。",
             "mixed": "以一级子文件夹为分组单元，同组内照片与视频严格保序混合发送为 Album。",
         }
-        subtitle = QLabel(desc_map.get(self.kind, "配置媒体来源与目标，一键执行扫描与分批上传。"))
-        subtitle.setObjectName("mutedLabel")
-        header_layout.addWidget(subtitle)
-        layout.addLayout(header_layout)
+        layout.addWidget(
+            PageHeader(
+                "工作区",
+                f"{accent}上传工作台",
+                desc_map.get(self.kind, "配置媒体来源与目标，一键执行扫描与分批上传。"),
+            )
+        )
 
-        # 1. Source & Target Workbench Card (No QGroupBox)
-        st_card = QFrame()
-        st_card.setObjectName("surfaceCard")
-        st_layout = QVBoxLayout(st_card)
-        st_layout.setContentsMargins(16, 14, 16, 14)
-        st_layout.setSpacing(10)
-
-        # Source directory row
+        # 1. Source & target
+        st_card = Panel("来源与目标")
         source_row = QHBoxLayout()
-        source_row.setSpacing(10)
-        source_lbl = QLabel("本地媒体来源：")
+        source_row.setContentsMargins(0, 0, 0, 0)
+        source_row.setSpacing(SPACE["xs"])
+        source_lbl = QLabel("媒体来源")
         source_lbl.setObjectName("mutedLabel")
-        source_lbl.setFixedWidth(96)
+        source_lbl.setFixedWidth(72)
         self.source_edit = QLineEdit()
         self.source_edit.setPlaceholderText("输入或粘贴媒体目录路径，按 Enter 保存；也可点击右侧浏览选择…")
         self.source_edit.editingFinished.connect(self._commit_source)
 
         browse = QPushButton("选择目录")
         browse.setObjectName("secondaryButton")
+        browse.setIcon(get_svg_icon("folder", 14, 14))
         browse.clicked.connect(self._browse)
 
         source_row.addWidget(source_lbl)
         source_row.addWidget(self.source_edit, 1)
         source_row.addWidget(browse)
-        st_layout.addLayout(source_row)
+        st_card.body.addLayout(source_row)
 
-        # Telegram Target row
         target_row = QHBoxLayout()
-        target_row.setSpacing(8)
-        target_lbl = QLabel("Telegram 目标：")
+        target_row.setContentsMargins(0, 0, 0, 0)
+        target_row.setSpacing(SPACE["xs"])
+        target_lbl = QLabel("上传目标")
         target_lbl.setObjectName("mutedLabel")
-        target_lbl.setFixedWidth(96)
+        target_lbl.setFixedWidth(72)
 
         self.chat_label = QLabel("未配置")
         self.chat_label.setObjectName("valueLabel")
         self.chat_label.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.topic_tag = QLabel("Topic:")
+        self.topic_tag = QLabel("Topic")
         self.topic_tag.setObjectName("mutedLabel")
         self.topic_label = QLabel("未配置")
         self.topic_label.setObjectName("valueLabel")
@@ -199,67 +194,50 @@ class UploadPage(QWidget):
 
         target_row.addWidget(target_lbl)
         target_row.addWidget(self.chat_label)
-        target_row.addSpacing(10)
+        target_row.addSpacing(SPACE["xs"])
         target_row.addWidget(self.topic_tag)
         target_row.addWidget(self.topic_label)
         target_row.addStretch(1)
         target_row.addWidget(edit_target)
         target_row.addWidget(self.edit_params_button)
-        st_layout.addLayout(target_row)
-        self.target_ids_label = QLabel()
-        self.target_ids_label.setObjectName("mutedLabel")
-        st_layout.addWidget(self.target_ids_label)
+        st_card.body.addLayout(target_row)
 
+        self.target_ids_label = QLabel()
+        self.target_ids_label.setObjectName("monoLabel")
+        st_card.body.addWidget(self.target_ids_label)
         layout.addWidget(st_card)
 
-        # 2. Scan Summary Metric Chips
-        chips_frame = QFrame()
-        chips_frame.setObjectName("surfaceCard")
-        chips_layout = QHBoxLayout(chips_frame)
-        chips_layout.setContentsMargins(12, 10, 12, 10)
-        chips_layout.setSpacing(10)
+        # 2. Scan metrics -- a plain row of readouts, no wrapper card.
+        chips_row = QHBoxLayout()
+        chips_row.setContentsMargins(0, 0, 0, 0)
+        chips_row.setSpacing(SPACE["xs"])
+        self.chip_files = self._make_metric(chips_row, "文件总数")
+        self.chip_bytes = self._make_metric(chips_row, "数据总量")
+        self.chip_done = self._make_metric(chips_row, "已完成")
+        self.chip_pending = self._make_metric(chips_row, "待上传")
+        self.chip_albums = self._make_metric(chips_row, "Album 媒体组")
+        layout.addLayout(chips_row)
 
-        def make_chip(title_text: str, default_val: str = "—"):
-            chip = QFrame()
-            chip.setObjectName("metricChip")
-            cl = QVBoxLayout(chip)
-            cl.setContentsMargins(8, 6, 8, 6)
-            cl.setSpacing(2)
-            lbl = QLabel(title_text)
-            lbl.setObjectName("metricChipLabel")
-            val = QLabel(default_val)
-            val.setObjectName("metricChipValue")
-            cl.addWidget(lbl)
-            cl.addWidget(val)
-            return chip, val
+        # 3. Preview
+        preview_container = Panel("预览")
+        expand_btn = QPushButton("展开全部")
+        expand_btn.setObjectName("ghostButton")
+        expand_btn.setObjectName("compactButton")
+        collapse_btn = QPushButton("收起全部")
+        collapse_btn.setObjectName("compactButton")
+        preview_container.add_header_widget(expand_btn)
+        preview_container.add_header_widget(collapse_btn)
 
-        c1, self.chip_files = make_chip("文件总数")
-        c2, self.chip_bytes = make_chip("数据总量")
-        c3, self.chip_done = make_chip("已完成")
-        c4, self.chip_pending = make_chip("待上传")
-        c5, self.chip_albums = make_chip("Album 媒体组")
-
-        chips_layout.addWidget(c1, 1)
-        chips_layout.addWidget(c2, 1)
-        chips_layout.addWidget(c3, 1)
-        chips_layout.addWidget(c4, 1)
-        chips_layout.addWidget(c5, 1)
-        layout.addWidget(chips_frame)
-
-        # 3. Preview Section (Visual Hero)
-        preview_container = QFrame()
-        preview_container.setObjectName("surfaceCard")
-        preview_layout = QVBoxLayout(preview_container)
-        preview_layout.setContentsMargins(14, 12, 14, 12)
-        preview_layout.setSpacing(10)
-
-        # Filter toolbar
         filters = QHBoxLayout()
-        filters.setSpacing(8)
+        filters.setContentsMargins(0, 0, 0, 0)
+        filters.setSpacing(SPACE["xs"])
 
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("搜索文件名、路径或标题…")
         self.search_edit.setClearButtonEnabled(True)
+        self._search_action = self.search_edit.addAction(
+            get_svg_icon("search", 15, 15), QLineEdit.ActionPosition.LeadingPosition
+        )
 
         self.pending_only = QCheckBox("只看待上传")
 
@@ -277,19 +255,11 @@ class UploadPage(QWidget):
         self.toggle_skip_button.setEnabled(False)
         self.toggle_skip_button.clicked.connect(lambda: self._toggle_album_skip(self.tree.currentIndex()))
 
-        expand_btn = QPushButton("展开全部")
-        expand_btn.setObjectName("ghostButton")
-
-        collapse_btn = QPushButton("收起全部")
-        collapse_btn.setObjectName("ghostButton")
-
         filters.addWidget(self.search_edit, 1)
         filters.addWidget(self.pending_only)
         filters.addWidget(self.edit_caption_button)
         filters.addWidget(self.toggle_skip_button)
-        filters.addWidget(expand_btn)
-        filters.addWidget(collapse_btn)
-        preview_layout.addLayout(filters)
+        preview_container.body.addLayout(filters)
 
         self.tree = QTreeView()
         self._preview_model = PreviewTreeModel(self._load_file_rows, self.tree)
@@ -306,6 +276,17 @@ class UploadPage(QWidget):
         self.tree.expanded.connect(self._expand_album)
         self.tree.selectionModel().currentChanged.connect(self._update_edit_button)
 
+        self.preview_empty = EmptyState(
+            "search",
+            "尚未扫描目录",
+            "选择来源目录后点击“扫描目录”，这里会列出分组、文件与待上传状态。",
+        )
+
+        self.preview_stack = QStackedWidget()
+        self.preview_stack.addWidget(self.preview_empty)
+        self.preview_stack.addWidget(self.tree)
+        preview_container.body.addWidget(self.preview_stack, 1)
+
         expand_btn.clicked.connect(self._expand_preview)
         collapse_btn.clicked.connect(self.tree.collapseAll)
 
@@ -315,16 +296,16 @@ class UploadPage(QWidget):
         self.search_timer.timeout.connect(self._filter_preview)
         self.search_edit.textChanged.connect(lambda: self.search_timer.start())
         self.pending_only.toggled.connect(self._filter_preview)
-        preview_layout.addWidget(self.tree, 1)
 
         self.summary_label = QLabel("尚未扫描目录")
         self.summary_label.setObjectName("mutedLabel")
-        preview_layout.addWidget(self.summary_label)
+        preview_container.body.addWidget(self.summary_label)
         layout.addWidget(preview_container, 1)
 
-        # 4. Action & Status Bar
+        # 4. Action & status bar
         bottom = QHBoxLayout()
-        bottom.setSpacing(10)
+        bottom.setContentsMargins(0, 0, 0, 0)
+        bottom.setSpacing(SPACE["xs"])
 
         self.reset_state_button = QPushButton("重置断点")
         self.reset_state_button.setObjectName("dangerGhostButton")
@@ -336,10 +317,12 @@ class UploadPage(QWidget):
 
         self.scan_button = QPushButton("扫描目录")
         self.scan_button.setObjectName("secondaryButton")
+        self.scan_button.setIcon(get_svg_icon("search", 14, 14))
         self.scan_button.clicked.connect(self._scan_button_clicked)
 
         self.start_button = QPushButton("加入上传队列")
         self.start_button.setObjectName("primaryButton")
+        self.start_button.setIcon(get_svg_icon("upload", 14, 14))
         self.start_button.setEnabled(False)
         self.start_button.clicked.connect(lambda: self.start_requested.emit(self.kind))
 
@@ -350,6 +333,19 @@ class UploadPage(QWidget):
         layout.addLayout(bottom)
 
         self.refresh_config()
+        self._sync_preview_empty_state()
+
+    @staticmethod
+    def _make_metric(row: QHBoxLayout, label: str) -> QLabel:
+        tile = MetricTile(label)
+        row.addWidget(tile, 1)
+        return tile.value
+
+    def _sync_preview_empty_state(self):
+        """Show the guidance block only while the preview has no rows."""
+        has_rows = self._preview_model.rowCount() > 0
+        self.preview_stack.setCurrentWidget(self.tree if has_rows else self.preview_empty)
+
 
     def set_target_label_provider(
         self,
@@ -769,6 +765,7 @@ class UploadPage(QWidget):
 
         self._update_scan_summary_chips_and_labels(result)
         self._update_edit_button()
+        self._sync_preview_empty_state()
 
     def _matches_preview(self, source_root, target):
         result = self.result
@@ -1157,6 +1154,7 @@ class UploadPage(QWidget):
         self.status_label.setText("扫描已取消")
         self.start_button.setEnabled(False)
         self._update_edit_button()
+        self._sync_preview_empty_state()
 
     def _selected_leaf_path(self, index) -> str:
         if not index.isValid():
@@ -1322,6 +1320,7 @@ class UploadPage(QWidget):
         self.status_label.setText("准备扫描")
         self.start_button.setEnabled(False)
         self._update_edit_button()
+        self._sync_preview_empty_state()
 
     def set_running(self, active: bool):
         self._running = active
@@ -1334,6 +1333,10 @@ class UploadPage(QWidget):
         """Re-apply dynamic status styles when theme is toggled."""
         self.edit_caption_button.setIcon(get_svg_icon("edit", 14, 14))
         self.edit_params_button.setIcon(get_svg_icon("sliders", 14, 14))
+        self.scan_button.setIcon(get_svg_icon("search", 14, 14))
+        self.start_button.setIcon(get_svg_icon("upload", 14, 14))
+        self._search_action.setIcon(get_svg_icon("search", 15, 15))
+        self.preview_empty.refresh_theme()
         self._preview_model.layoutChanged.emit()
 
 
@@ -1376,17 +1379,17 @@ class UploadHubPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Top segmented selector
+        # Mode bar: the three media routes, aligned to the page padding.
         top_bar = QWidget()
         top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(28, 16, 28, 0)
-        top_layout.setSpacing(12)
+        top_layout.setContentsMargins(SPACE["xl"], SPACE["md"], SPACE["xl"], SPACE["sm"])
+        top_layout.setSpacing(SPACE["sm"])
 
         seg_frame = QFrame()
         seg_frame.setObjectName("segmentedFrame")
         seg_layout = QHBoxLayout(seg_frame)
-        seg_layout.setContentsMargins(4, 4, 4, 4)
-        seg_layout.setSpacing(4)
+        seg_layout.setContentsMargins(3, 3, 3, 3)
+        seg_layout.setSpacing(2)
 
         from ..icons import get_svg_icon
 
@@ -1400,6 +1403,7 @@ class UploadHubPage(QWidget):
             btn.setObjectName("segmentedButton")
             btn.setIcon(get_svg_icon(icon_name, size=16))
             btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _, k=kind: self.set_current_kind(k))
             seg_layout.addWidget(btn)
             self.buttons[kind] = btn
@@ -1407,6 +1411,7 @@ class UploadHubPage(QWidget):
         top_layout.addWidget(seg_frame)
         top_layout.addStretch(1)
         layout.addWidget(top_bar)
+        layout.addWidget(Hairline())
 
         from PySide6.QtWidgets import QScrollArea, QStackedWidget
 

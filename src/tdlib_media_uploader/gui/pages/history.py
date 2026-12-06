@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -28,8 +29,10 @@ from PySide6.QtWidgets import (
 )
 
 from ..components.cards import StatCard
+from ..components.primitives import EmptyState, PageHeader, Panel
 from ..history_service import load_history, save_history
-from ..theme import status_color
+from ..icons import get_svg_icon
+from ..theme import SPACE, status_color
 from ..tools import (
     apply_capped_column_widths,
     existing_directory_for,
@@ -51,44 +54,45 @@ class HistoryPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(14)
+        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
+        layout.setSpacing(SPACE["md"])
 
-        # Header
-        header = QHBoxLayout()
-        title = QLabel("历史上传记录")
-        title.setObjectName("pageTitle")
-        header.addWidget(title)
-        header.addStretch(1)
-
+        header = PageHeader("核对与记录", "历史记录", "每次上传任务的结果、文件数与数据量。")
         refresh_btn = QPushButton("刷新")
+        refresh_btn.setObjectName("secondaryButton")
+        refresh_btn.setIcon(get_svg_icon("refresh", 14, 14))
         refresh_btn.clicked.connect(self.reload_records)
         clear_btn = QPushButton("清空历史")
-        clear_btn.setObjectName("dangerButton")
+        clear_btn.setObjectName("dangerGhostButton")
+        clear_btn.setIcon(get_svg_icon("delete", 14, 14))
         clear_btn.clicked.connect(self._clear_history)
-        header.addWidget(refresh_btn)
-        header.addWidget(clear_btn)
-        layout.addLayout(header)
+        header.actions.addWidget(refresh_btn)
+        header.actions.addWidget(clear_btn)
+        layout.addWidget(header)
 
-        # Summary Metric Cards: 历史任务数, 已上传文件数, 累计数据量
-        metrics_layout = QGridLayout()
-        metrics_layout.setSpacing(12)
-        self.total_runs_card = StatCard("历史任务数", "0 次", "累计执行批次")
-        self.total_files_card = StatCard("已上传文件数", "0 个", "累计处理文件")
-        self.total_bytes_card = StatCard("累计数据量", "0 B", "总传输体积")
-
-        metrics_layout.addWidget(self.total_runs_card, 0, 0)
-        metrics_layout.addWidget(self.total_files_card, 0, 1)
-        metrics_layout.addWidget(self.total_bytes_card, 0, 2)
+        # Summary metrics
+        metrics_layout = QHBoxLayout()
+        metrics_layout.setContentsMargins(0, 0, 0, 0)
+        metrics_layout.setSpacing(SPACE["sm"])
+        self.total_runs_card = StatCard("历史任务数", "0 次", "累计执行批次", icon_name="task")
+        self.total_files_card = StatCard("已上传文件数", "0 个", "累计处理文件", icon_name="image")
+        self.total_bytes_card = StatCard("累计数据量", "0 B", "总传输体积", icon_name="database")
+        for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
+            metrics_layout.addWidget(card, 1)
         layout.addLayout(metrics_layout)
 
+        panel = Panel("记录")
         # Filter bar
         filter_bar = QHBoxLayout()
-        filter_bar.setSpacing(10)
+        filter_bar.setContentsMargins(0, 0, 0, 0)
+        filter_bar.setSpacing(SPACE["xs"])
 
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("按来源目录或说明搜索…")
         self.search_edit.setClearButtonEnabled(True)
+        self._search_action = self.search_edit.addAction(
+            get_svg_icon("search", 15, 15), QLineEdit.ActionPosition.LeadingPosition
+        )
         self.search_edit.textChanged.connect(self._apply_filter)
         filter_bar.addWidget(self.search_edit, 1)
 
@@ -106,8 +110,7 @@ class HistoryPage(QWidget):
         self.status_filter.addItem("未完成", "failed")
         self.status_filter.currentIndexChanged.connect(self._apply_filter)
         filter_bar.addWidget(self.status_filter)
-
-        layout.addLayout(filter_bar)
+        panel.body.addLayout(filter_bar)
 
         # Main Table
         self.table = QTableWidget(0, 7)
@@ -123,7 +126,15 @@ class HistoryPage(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self._show_selected_details())
-        layout.addWidget(self.table, 1)
+
+        self.empty_state = EmptyState(
+            "history", "还没有上传记录", "完成一次上传后，这里会列出每次任务的结果与说明。"
+        )
+        self.table_stack = QStackedWidget()
+        self.table_stack.addWidget(self.empty_state)
+        self.table_stack.addWidget(self.table)
+        panel.body.addWidget(self.table_stack, 1)
+        layout.addWidget(panel, 1)
 
         self._all_records: list[dict] = []
         self.reload_records()
@@ -194,6 +205,7 @@ class HistoryPage(QWidget):
             max_widths={0: 175, 2: 280, 6: 320},
             min_widths={1: 68, 3: 64, 4: 86, 5: 84},
         )
+        self.table_stack.setCurrentWidget(self.table if filtered else self.empty_state)
 
     def _selected_record(self) -> dict | None:
         row = self.table.currentRow()
@@ -266,6 +278,10 @@ class HistoryPage(QWidget):
 
     def refresh_theme(self):
         """Update table foreground colors on theme change."""
+        self._search_action.setIcon(get_svg_icon("search", 15, 15))
+        self.empty_state.refresh_theme()
+        for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
+            card.refresh_theme()
         self._apply_filter()
 
     def _clear_history(self):

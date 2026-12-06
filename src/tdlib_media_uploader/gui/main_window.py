@@ -79,6 +79,7 @@ from .tools import (
     format_eta as _fmt_eta,
     prepare_windows_app_identity as _prepare_windows_app_identity,
     prepare_qt_plugins as _prepare_qt_plugins,
+    configure_high_dpi as _configure_high_dpi,
     application_icon as _application_icon,
 )
 from .config_service import (
@@ -106,7 +107,7 @@ from .pages import (
     InflightPage,
     SettingsPage,
 )
-from .components import NavigationSidebar
+from .components import AppStatusBar, NavigationSidebar
 from .theme import initialize_theme
 from .preferences import UiPreferences
 
@@ -122,8 +123,8 @@ class MainWindow(QMainWindow):
         if application is not None:
             self.setWindowIcon(application.windowIcon())
         self.setWindowTitle(f"TDLib Media Uploader · V{APP_VERSION} · Maximum 2026")
-        self.setMinimumSize(860, 560)
-        self.resize(1240, 800)
+        self.setMinimumSize(880, 580)
+        self.resize(1280, 820)
         self._cache_clear_worker = None
         self._target_editor_open = False
         self._target_check_worker = None
@@ -225,9 +226,12 @@ class MainWindow(QMainWindow):
 
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
+        self.setStatusBar(AppStatusBar(self))
+        self._sync_sidebar_density()
         self.home.start_upload.connect(self._open_upload)
         self.home.open_settings.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["settings"]))
         self.home.open_task_center.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["task"]))
+        self.home.open_history.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["history"]))
         prefs = self.nav_sidebar.preferences
         self.task_page.set_target_label_provider(prefs.get_target_label)
         for page in self.upload_pages.values():
@@ -255,6 +259,14 @@ class MainWindow(QMainWindow):
     def _update_inflight_badge(self, count: int):
         self.nav_sidebar.set_badge("inflight", count, tone="danger")
 
+    def _sync_sidebar_density(self):
+        """Collapse the sidebar to an icon rail when the window gets narrow."""
+        self.nav_sidebar.set_collapsed(self.width() < 1020)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_sidebar_density()
+
     def _theme_warning(self, message):
         write_app_log("WARNING", message, source="ui/preferences")
         self.statusBar().showMessage(message)
@@ -279,6 +291,7 @@ class MainWindow(QMainWindow):
         self.settings_page.refresh()
         self.inflight_page.reload_records()
         self.history_page.reload_records()
+        self.home.reload_recent()
         if _CONFIG_CREATED:
             self.statusBar().showMessage("已创建 config.toml，请先在设置中填写 Telegram 信息")
 
@@ -645,6 +658,7 @@ class MainWindow(QMainWindow):
         })
         _save_history(records)
         self.history_page.reload_records()
+        self.home.reload_recent()
 
     def _queue_error(self, message):
         write_app_log("ERROR", message, source="upload/queue")
@@ -1034,6 +1048,7 @@ class MainWindow(QMainWindow):
                 upload_page.clear_scan_result()
             self.home.clear_scan()
             self.history_page.reload_records()
+            self.home.reload_recent()
         if cancelled:
             self.statusBar().showMessage("清理已取消；已删除的缓存不会恢复")
             self.settings_page.storage_panel.cache_status.setText("清理已取消")
@@ -1247,6 +1262,7 @@ def main() -> int:
         return run_self_test()
     _prepare_windows_app_identity()
     _prepare_qt_plugins()
+    _configure_high_dpi()
     app = QApplication.instance() or QApplication(sys.argv)
     try:
         ensure_data_dirs()
