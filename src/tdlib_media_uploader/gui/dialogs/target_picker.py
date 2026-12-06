@@ -29,16 +29,20 @@ class TargetPicker(QDialog):
         self._creating_topic = False
         self._chat = None
         self._chat_query = ""
+        self._chat_results = ()
         self._next_offset = None
         self._paged_query = ""
         self._topic_ids = set()
 
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
-        self.back = QPushButton("返回群组")
+        self.back = QPushButton("返回聊天列表")
+        self.all_chats = QPushButton("全部聊天")
+        self.all_chats.setToolTip("清除搜索条件，重新获取群组和频道")
         self.recent = QPushButton("最近目标")
         self.login = QPushButton("登录 Telegram")
-        for button in (self.back, self.recent, self.login):
+        for button in (self.back, self.all_chats, self.recent, self.login):
+            button.setAutoDefault(False)
             controls.addWidget(button)
         controls.addStretch()
         layout.addLayout(controls)
@@ -62,6 +66,7 @@ class TargetPicker(QDialog):
 
         actions = QHBoxLayout()
         self.more = QPushButton("加载更多话题")
+        self.more.setAutoDefault(False)
         self.create_topic = QPushButton("创建话题…")
         self.create_topic.setAutoDefault(False)
         self.choose = QPushButton("选择")
@@ -76,6 +81,7 @@ class TargetPicker(QDialog):
         layout.addLayout(actions)
 
         self.back.clicked.connect(self._back_to_chats)
+        self.all_chats.clicked.connect(self._show_all_chats)
         self.recent.clicked.connect(self._show_recent)
         self.login.clicked.connect(self._login)
         self.search.clicked.connect(self._search)
@@ -98,9 +104,10 @@ class TargetPicker(QDialog):
         busy = self._worker is not None
         connected = self._client() is not None
         self.back.setVisible(self._chat is not None)
-        self.back.setEnabled(not busy)
+        self.back.setEnabled(self._can_leave_topics())
+        self.all_chats.setEnabled(not busy)
         self.more.setVisible(self._next_offset is not None)
-        self.more.setEnabled(not busy and self.query.text().strip() == self._paged_query)
+        self.more.setEnabled(not busy and connected and self.query.text().strip() == self._paged_query)
         self.create_topic.setVisible(self._chat is not None)
         self.create_topic.setEnabled(not busy and connected)
         self.cancel.setEnabled(not self._creating_topic)
@@ -116,10 +123,14 @@ class TargetPicker(QDialog):
         item.setData(Qt.ItemDataRole.UserRole, data)
         self.results.addItem(item)
 
-    def _show_recent(self):
+    def _leave_topics(self):
         self._chat = self._next_offset = None
-        self.query.clear()
+        self._topic_ids.clear()
         self.results.clear()
+
+    def _show_recent(self):
+        self._leave_topics()
+        self.query.clear()
         for target in self.preferences.recent_targets:
             names = self.preferences.get_target_label(target)
             summary = self.preferences.format_target_summary(target)
@@ -147,18 +158,21 @@ class TargetPicker(QDialog):
     @Slot()
     def _finished(self):
         worker, self._worker = self._worker, None
+        success, self._success = self._success, None
         self._creating_topic = False
         worker.deleteLater()
         if self._closing:
             super().reject()
             return
         self._update_controls()
+        if success is None:  # Navigation already replaced the view.
+            return
         if worker.cancelled.is_set():
             self.status.setText("已取消 Telegram 查询或登录")
         elif worker.error is not None:
             self.status.setText(str(worker.error))
         else:
-            self._success(worker.result)
+            success(worker.result)
 
     def _login(self):
         if self._client() is not None:
@@ -222,19 +236,40 @@ class TargetPicker(QDialog):
             self._topic_ids.clear()
             self._request_topics(client, query, (0, 0, 0))
 
-    def _show_chats(self, chats):
-        for chat_id, title, channel in chats:
+    def _show_chats(self, chats, *, selected_chat=None):
+        self._chat_results = chats
+        for row, (chat_id, title, channel) in enumerate(chats):
             if channel:
                 target = canonical_target({"target_mode": "channel", "channel_chat_id": chat_id})
                 data = target, {"chat_title": title, "topic_name": ""}
             else:
                 data = chat_id, title
             self._add_result(f"{title}  ·  {'频道' if channel else '群组'}  ·  Chat ID {chat_id}", data)
+            if chat_id == selected_chat:
+                self.results.setCurrentRow(row)
         self.status.setText("选择频道，或进入群组选择话题。" if chats else "未找到匹配的群组或频道。")
+        self._update_controls()
+
+    def _can_leave_topics(self):
+        return (self._chat is not None and not self._creating_topic
+                and (self._worker is None or self._worker.login_ui is None))
 
     def _back_to_chats(self):
-        self._chat = None
+        if not self._can_leave_topics():
+            return
+        chat_id, _ = self._chat
+        if self._worker is not None:
+            self._success = None
+            self._worker.request_stop()
+        self._leave_topics()
         self.query.setText(self._chat_query)
+        self._show_chats(self._chat_results, selected_chat=chat_id)
+
+    def _show_all_chats(self):
+        if self._worker is not None:
+            return
+        self._leave_topics()
+        self.query.clear()
         self._search()
 
     def _request_topics(self, client, query, offset):
@@ -298,6 +333,10 @@ class TargetPicker(QDialog):
             return
         first, second = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(first, int):
+            if self._client() is None:
+                self.status.setText("请先登录并连接 Telegram。")
+                self._update_controls()
+                return
             self._chat = first, second
             self.query.clear()
             self._search()

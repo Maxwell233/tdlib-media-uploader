@@ -1,6 +1,7 @@
 """Offline regression tests for Telegram discovery and target verification."""
 
 from dataclasses import replace
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -142,6 +143,108 @@ def test_qt_picker_finds_closed_topic_on_next_page_and_reuses_it_offline(qt_app,
     assert offline.selection == (target, names)
 
 
+def test_qt_picker_back_restores_chat_search_without_another_request(qt_app, pump, tmp_path):
+    client = TelegramDirectory()
+    queries = client.queries
+    session = SimpleNamespace(target_client=lambda _: client)
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker._worker is None)
+    picker.query.setText("摄影")
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    pump(lambda: picker._worker is None)
+    picker.query.setText("柏林")
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    request_count = len(client.queries)
+    client = None
+
+    picker.back.click()
+
+    assert picker._worker is None
+    assert picker.query.text() == "摄影"
+    assert picker.results.count() == 2
+    assert "摄影交流群" in picker.results.currentItem().text()
+    assert picker.back.isHidden() and picker.more.isHidden()
+    assert len(queries) == request_count
+
+
+def test_qt_picker_can_go_back_during_topic_search(qt_app, pump, tmp_path):
+    class DelayedTopics(TelegramDirectory):
+        def request_target_info(self, query, *, cancelled=None):
+            if query["@type"] == "getForumTopics" and query["query"] == "柏林":
+                searching.set()
+                assert release.wait(5)
+                cancellation_observed.append(cancelled())
+            return super().request_target_info(query, cancelled=cancelled)
+
+    searching = Event()
+    release = Event()
+    cancellation_observed = []
+    client = DelayedTopics()
+    session = SimpleNamespace(target_client=lambda _: client)
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker._worker is None)
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    pump(lambda: picker._worker is None)
+    picker.query.setText("柏林")
+    picker.search.click()
+    try:
+        pump(searching.is_set)
+        assert picker.back.isEnabled()
+        picker.back.click()
+        assert picker.results.count() == 2
+    finally:
+        release.set()
+        pump(lambda: picker._worker is None)
+
+    assert cancellation_observed == [True]
+    assert picker.results.count() == 2
+    assert picker.query.text() == ""
+    assert picker.more.isHidden()
+    assert "选择频道" in picker.status.text()
+
+
+@pytest.mark.parametrize("from_topics", [False, True])
+def test_qt_picker_all_chats_clears_search_and_reloads_both_lists(qt_app, pump, tmp_path, from_topics):
+    class FilteredChats(TelegramDirectory):
+        def request_target_info(self, query, *, cancelled=None):
+            reply = super().request_target_info(query, cancelled=cancelled)
+            if query["@type"] == "searchChatsOnServer":
+                return {"chat_ids": [GROUP]}
+            return reply
+
+    client = FilteredChats()
+    session = SimpleNamespace(target_client=lambda _: client)
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker._worker is None)
+    picker.query.setText("摄影")
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    assert picker.results.count() == 1
+    if from_topics:
+        picker.results.setCurrentRow(0)
+        picker.choose.click()
+        pump(lambda: picker._worker is None)
+        picker.query.setText("柏林")
+        picker.search.click()
+        pump(lambda: picker._worker is None)
+    request_count = len(client.queries)
+
+    picker.all_chats.click()
+    pump(lambda: picker._worker is None)
+
+    assert picker.query.text() == ""
+    assert picker.results.count() == 2
+    assert "照片频道" in picker.results.item(1).text()
+    assert picker.back.isHidden() and picker.more.isHidden()
+    assert [query["chat_list"]["@type"] for query in client.queries[request_count:]
+            if query["@type"] == "getChats"] == ["chatListMain", "chatListArchive"]
+
+
 def test_create_topic_uses_one_request_and_checks_identity():
     replies = iter([
         {"@type": "forumTopicInfo", "chat_id": GROUP, "forum_topic_id": 45, "name": "新相册"},
@@ -215,6 +318,7 @@ def test_qt_picker_creates_and_selects_topic(qt_app, pump, tmp_path, monkeypatch
     monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("新相册", True))
     picker.create_topic.click()
     assert not picker.create_topic.isEnabled()
+    assert not picker.back.isEnabled() and not picker.all_chats.isEnabled()
     picker.reject()
     pump(lambda: picker._worker is None)
     assert picker.result() == QDialog.DialogCode.Accepted
