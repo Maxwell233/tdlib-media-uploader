@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QMessageBox, Q
 from conftest import TARGET, task_for
 from tdlib_media_uploader.config import loader
 from tdlib_media_uploader.config.snapshot import snapshot_config
+from tdlib_media_uploader.core.filesystem import stable_path
 from tdlib_media_uploader.core.models import UploadRunResult
 from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.gui import assets, history_service, icons, scanner, theme
@@ -497,7 +498,7 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
             details_opened = True
             assert dialog.findChild(QPlainTextEdit).toPlainText() == message
             paths = dialog.findChild(QListWidget)
-            assert str(files[0]) in paths.item(0).text()
+            assert paths.item(0).text() == f"1. {stable_path(files[0])}"
             dialog.show()
             verify_render(dialog, f"{mode}-inflight-details")
             dialog.close()
