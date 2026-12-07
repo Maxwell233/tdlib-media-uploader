@@ -323,7 +323,7 @@ class PageHeader(QWidget):
         self.title = QLabel(title)
         self.title.setObjectName("pageTitle")
         text_column.addWidget(self.title)
-        self.subtitle = QLabel(subtitle)
+        self.subtitle = QLabel(subtitle, self)
         self.subtitle.setObjectName("pageSubtitle")
         self.subtitle.setTextFormat(Qt.TextFormat.PlainText)
         self.subtitle.setWordWrap(True)
@@ -387,7 +387,7 @@ class EmptyState(QWidget):
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.title_label)
 
-        self.hint_label = QLabel()
+        self.hint_label = QLabel(self)
         self.hint_label.setTextFormat(Qt.TextFormat.PlainText)
         self.hint_label.setObjectName("mutedLabel")
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)

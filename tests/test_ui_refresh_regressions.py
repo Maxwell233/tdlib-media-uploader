@@ -6,10 +6,10 @@ from unittest.mock import Mock
 from PIL import Image
 
 import pytest
-from PySide6.QtCore import QDir, QPoint, QRect, Qt
+from PySide6.QtCore import QDir, QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QAccessible, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QWidget
 
 from conftest import TARGET, task_for
 from tdlib_media_uploader.config import loader
@@ -40,6 +40,31 @@ def window(qt_app, tmp_path, runtime_paths):
     win.show()
     qt_app.processEvents()
     return win
+
+
+def test_startup_shows_only_the_main_window(qt_app, tmp_path, runtime_paths):
+    class WindowShows(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.Show and isinstance(watched, QWidget) and watched.isWindow():
+                text = watched.text() if hasattr(watched, "text") else watched.windowTitle()
+                shown.append((type(watched).__name__, text))
+            return False
+
+    preferences = UiPreferences(tmp_path / "theme.json")
+    theme.initialize_theme(qt_app, preferences)
+    store = UploadQueue(tmp_path / "queue.json", runtime_paths=runtime_paths)
+    shown = []
+    monitor = WindowShows()
+    qt_app.installEventFilter(monitor)
+    try:
+        win = MainWindow(queue_store=store, preferences=preferences)
+        qt_app.processEvents()
+        assert shown == []
+        win.show()
+        qt_app.processEvents()
+        assert shown == [("MainWindow", win.windowTitle())]
+    finally:
+        qt_app.removeEventFilter(monitor)
 
 
 def test_album_back_reaches_list_after_live_refresh(qt_app, tmp_path):
