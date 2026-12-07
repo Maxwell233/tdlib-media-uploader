@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from .. import tools
 from ..config_service import get_cfg as _cfg
-from ..icons import get_svg_icon
+from ..icons import set_themed_icon
 from .base import SettingsPanel
 
 
@@ -75,7 +75,7 @@ class AdvancedPanel(SettingsPanel):
         tool_row.addWidget(self.exiftool_path, 1)
         browse_tool_btn = QPushButton("选择")
         browse_tool_btn.setObjectName("secondaryButton")
-        browse_tool_btn.setIcon(get_svg_icon("folder", 14, 14))
+        set_themed_icon(browse_tool_btn, "folder")
         browse_tool_btn.clicked.connect(self._browse_exiftool)
         tool_row.addWidget(browse_tool_btn)
         tool_form.addRow("ExifTool", tool_row)

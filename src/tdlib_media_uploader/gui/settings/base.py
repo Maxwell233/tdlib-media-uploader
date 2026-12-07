@@ -5,18 +5,18 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QFrame,
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFrame,
     QLineEdit,
     QSpinBox,
-    QAbstractSpinBox,
-    QHBoxLayout,
-    QLabel,
     QVBoxLayout,
     QWidget,
 )
+
+from ..components.primitives import Panel
 
 
 class SettingsPanel(QWidget):
@@ -78,16 +78,9 @@ class SettingsPanel(QWidget):
 
     @staticmethod
     def create_card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
-        card = QFrame()
-        card.setObjectName("surfaceCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(12)
-        if title:
-            header = QLabel(title)
-            header.setObjectName("cardTitle")
-            layout.addWidget(header)
-        return card, layout
+        """Build a titled settings surface and return it with its body layout."""
+        panel = Panel(title or "")
+        return panel, panel.body
 
 
 __all__ = ["SettingsPanel"]

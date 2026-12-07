@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from ...config import paths
 from ...config.paths import read_version
 from ..config_service import get_cfg as _cfg, get_config
-from ..icons import get_svg_icon
+from ..icons import set_themed_icon
 from .base import SettingsPanel
 
 REPO_URL = "https://github.com/Maxwell233/tdlib-media-uploader"
@@ -114,7 +114,7 @@ class EnvironmentLicensePanel(SettingsPanel):
 
         self.open_github_btn = QPushButton("在 GitHub 中打开")
         self.open_github_btn.setObjectName("secondaryButton")
-        self.open_github_btn.setIcon(get_svg_icon("github", 14, 14))
+        set_themed_icon(self.open_github_btn, "github")
         self.open_github_btn.clicked.connect(self._open_github)
         repo_row.addWidget(self.open_github_btn)
 

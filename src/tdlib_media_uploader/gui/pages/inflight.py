@@ -22,13 +22,16 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from ..theme import status_color
+from ..components.primitives import EmptyState, PageHeader, Panel
+from ..icons import get_svg_icon
+from ..theme import SPACE, THEME, status_color
 from ..tools import (
     apply_capped_column_widths,
     existing_directory_for,
@@ -41,31 +44,25 @@ class InflightPage(QWidget):
     """Review send attempts whose Telegram result was not confirmed."""
 
     reconciliation_requested = Signal(object, bool)
-    records_changed = Signal(int)
+    records_changed = Signal(object)  # int after a successful read, None when unknown
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, load_on_init=True):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(14)
+        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
+        layout.setSpacing(SPACE["md"])
 
-        # Header
-        title_row = QHBoxLayout()
-        title = QLabel("未确认上传对账中心")
-        title.setObjectName("pageTitle")
-        title_row.addWidget(title)
-        title_row.addStretch(1)
-
-        self.hint = QLabel("这些记录可能已经发送到 Telegram，请先核对目标中的 Album。")
-        self.hint.setObjectName("mutedLabel")
-        title_row.addWidget(self.hint)
-        layout.addLayout(title_row)
+        self.header = PageHeader("核对与记录", "未确认上传", "尚未读取待核对记录。")
+        self.hint = self.header.subtitle
+        self.record_count: int | None = None
+        layout.addWidget(self.header)
 
         # Explanation banner
         banner = QFrame()
         banner.setObjectName("bannerFrame")
+        banner.setProperty("tone", "warning")
         banner_layout = QVBoxLayout(banner)
-        banner_layout.setContentsMargins(14, 10, 14, 10)
+        banner_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         banner_text = QLabel(
             "当网络波动、超时或强制中断时，TDLib 可能已成功向 Telegram 提交了媒体组，但尚未收到服务端的确认回复。"
             "为了防止重复发送，系统会将批次转入“未确认状态”（UNKNOWN）。\n"
@@ -76,6 +73,7 @@ class InflightPage(QWidget):
         banner_layout.addWidget(banner_text)
         layout.addWidget(banner)
 
+        panel = Panel("待核对记录")
         self.table = QTableWidget(0, 9)
         self.table.setHorizontalHeaderLabels(
             [
@@ -101,12 +99,33 @@ class InflightPage(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self._show_record_details())
-        layout.addWidget(self.table, 1)
+
+        self.empty_state = EmptyState(
+            "check",
+            "没有未确认的上传记录",
+            "当前读取到的记录中没有需要核对的 Album。",
+        )
+        self.read_error = EmptyState(
+            "info", "读取未确认记录失败", "当前无法确认是否有待核对记录。", "重试读取",
+        )
+        self.read_error.action_button.clicked.connect(self.reload_records)
+        self.pending_read = EmptyState("inflight", "待核对数量未知", "读取记录后会显示需要核对的 Album。")
+        self.table_stack = QStackedWidget()
+        self.table_stack.addWidget(self.pending_read)
+        self.table_stack.addWidget(self.empty_state)
+        self.table_stack.addWidget(self.read_error)
+        self.table_stack.addWidget(self.table)
+        panel.body.addWidget(self.table_stack, 1)
+        layout.addWidget(panel, 1)
 
         # Action buttons
         buttons = QHBoxLayout()
-        refresh = QPushButton("刷新列表")
-        refresh.clicked.connect(self.reload_records)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(SPACE["xs"])
+        self.refresh_button = QPushButton("刷新列表")
+        self.refresh_button.setObjectName("secondaryButton")
+        self.refresh_button.setIcon(get_svg_icon("refresh", size=14))
+        self.refresh_button.clicked.connect(self.reload_records)
 
         self.detail_button = QPushButton("查看详情")
         self.detail_button.setObjectName("secondaryButton")
@@ -115,13 +134,14 @@ class InflightPage(QWidget):
 
         self.sent_button = QPushButton("标记为已发送")
         self.sent_button.setObjectName("primaryButton")
+        self.sent_button.setIcon(get_svg_icon("check", size=14, color=THEME.accent_text))
         self.sent_button.clicked.connect(lambda: self._emit_choice(True))
 
         self.not_sent_button = QPushButton("允许重新上传")
         self.not_sent_button.setObjectName("dangerButton")
         self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
 
-        buttons.addWidget(refresh)
+        buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.detail_button)
         buttons.addStretch(1)
         buttons.addWidget(self.sent_button)
@@ -129,7 +149,18 @@ class InflightPage(QWidget):
         layout.addLayout(buttons)
 
         self.table.itemSelectionChanged.connect(self._update_actions)
-        self.reload_records()
+        self._update_actions()
+        if load_on_init:
+            self.reload_records()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Timestamps and the error column stay reachable through "查看详情";
+        # dropping them keeps the primary columns readable without scrolling.
+        width = event.size().width()
+        self.table.setColumnHidden(3, width < 1180)
+        self.table.setColumnHidden(4, width < 1180)
+        self.table.setColumnHidden(8, width < 1240)
 
     @staticmethod
     def _item_paths(record: Mapping) -> list[str]:
@@ -364,11 +395,15 @@ class InflightPage(QWidget):
             ]
         except Exception as exc:
             self.table.setRowCount(0)
-            self.hint.setText(f"读取未确认记录失败：{exc}")
+            self.record_count = None
+            self.header.set_subtitle("当前无法确认是否有待核对记录。")
+            self.read_error.set_text("读取未确认记录失败", str(exc) or type(exc).__name__)
+            self.table_stack.setCurrentWidget(self.read_error)
             self._update_actions()
-            self.records_changed.emit(0)
+            self.records_changed.emit(None)
             return
         self.table.setRowCount(len(records))
+        self.table_stack.setCurrentWidget(self.table if records else self.empty_state)
         for row, record in enumerate(records):
             paths = self._item_paths(record)
             raw_status = str(record.get("status", "")).upper()
@@ -393,19 +428,27 @@ class InflightPage(QWidget):
                 self.table.setItem(row, column, cell)
         apply_capped_column_widths(
             self.table,
-            max_widths={1: 220, 3: 155, 4: 155, 5: 220, 6: 260, 8: 280},
+            max_widths={1: 190, 3: 150, 4: 150, 5: 190, 6: 230, 8: 260},
             min_widths={0: 76, 2: 145, 7: 64},
         )
         self._update_actions()
-        self.hint.setText(
+        self.record_count = len(records)
+        self.header.set_subtitle(
             f"当前有 {len(records)} 条未确认记录。处理“已发送”前必须先核对 Telegram。"
             if records else "没有未确认上传记录。"
         )
-        self.records_changed.emit(len(records))
+        self.records_changed.emit(self.record_count)
 
     def refresh_theme(self):
         """Re-render inflight view on theme switch."""
-        self.reload_records()
+        self.pending_read.refresh_theme()
+        self.empty_state.refresh_theme()
+        self.read_error.refresh_theme()
+        self.refresh_button.setIcon(get_svg_icon("refresh", size=14))
+        self.sent_button.setIcon(get_svg_icon("check", size=14, color=THEME.accent_text))
+        for row in range(self.table.rowCount()):
+            record = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            self.table.item(row, 2).setForeground(QColor(status_color(record.get("status", ""))))
 
 
 __all__ = ["InflightPage"]

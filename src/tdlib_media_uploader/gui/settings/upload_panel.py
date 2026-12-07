@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..components.telegram_target_editor import TelegramTargetEditor
 from ..config_service import get_cfg as _cfg
-from ..icons import get_svg_icon
+from ..icons import set_themed_icon
 from .base import SettingsPanel
 
 
@@ -55,7 +55,7 @@ class UploadPanel(SettingsPanel):
         ):
             btn.setCheckable(True)
             btn.setObjectName("segmentedButton")
-            btn.setIcon(get_svg_icon(icon_name, 14, 14))
+            set_themed_icon(btn, icon_name)
             self.btn_group.addButton(btn, idx)
             segment_layout.addWidget(btn)
 

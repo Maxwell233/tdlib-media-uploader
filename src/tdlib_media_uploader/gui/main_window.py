@@ -27,7 +27,7 @@ from ..core.filesystem import stable_path
 from ..core.identity import canonical_target, validate_send_target
 from ..core.logging import write_app_log
 from ..core.upload_state import UploadState
-from PySide6.QtCore import QTimer, Signal, Slot, Qt
+from PySide6.QtCore import QObject, QSize, QTimer, Signal, Slot, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
     QStackedWidget,
     QWidget,
 )
@@ -79,6 +80,7 @@ from .tools import (
     format_eta as _fmt_eta,
     prepare_windows_app_identity as _prepare_windows_app_identity,
     prepare_qt_plugins as _prepare_qt_plugins,
+    configure_high_dpi as _configure_high_dpi,
     application_icon as _application_icon,
 )
 from .config_service import (
@@ -106,7 +108,7 @@ from .pages import (
     InflightPage,
     SettingsPage,
 )
-from .components import NavigationSidebar
+from .components import AppStatusBar, NavigationSidebar
 from .theme import initialize_theme
 from .preferences import UiPreferences
 
@@ -122,8 +124,10 @@ class MainWindow(QMainWindow):
         if application is not None:
             self.setWindowIcon(application.windowIcon())
         self.setWindowTitle(f"TDLib Media Uploader · V{APP_VERSION} · Maximum 2026")
-        self.setMinimumSize(860, 560)
-        self.resize(1240, 800)
+        self.setMinimumSize(880, 580)
+        self.resize(1280, 820)
+        self._screen_geometry_connection = None
+        self._screen_tracking = False
         self._cache_clear_worker = None
         self._target_editor_open = False
         self._target_check_worker = None
@@ -186,7 +190,10 @@ class MainWindow(QMainWindow):
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        self.setCentralWidget(central)
+        self.workspace_scroll = QScrollArea()
+        self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setWidget(central)
+        self.setCentralWidget(self.workspace_scroll)
 
         self.nav_sidebar = NavigationSidebar(version=APP_VERSION, preferences=preferences)
         self.nav_sidebar.theme_save_failed.connect(self._theme_warning)
@@ -200,7 +207,7 @@ class MainWindow(QMainWindow):
         self.mixed_page = MixedPage()
         self.upload_hub = UploadHubPage(self.video_page, self.image_page, self.mixed_page)
         self.task_page = TaskPage()
-        self.inflight_page = InflightPage()
+        self.inflight_page = InflightPage(load_on_init=False)
         self.history_page = HistoryPage()
         self.settings_page = SettingsPage(can_save=self._can_change_configuration)
         self.upload_pages = {
@@ -225,9 +232,12 @@ class MainWindow(QMainWindow):
 
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
+        self.setStatusBar(AppStatusBar(self))
+        self._sync_sidebar_density()
         self.home.start_upload.connect(self._open_upload)
         self.home.open_settings.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["settings"]))
         self.home.open_task_center.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["task"]))
+        self.home.open_history.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["history"]))
         prefs = self.nav_sidebar.preferences
         self.task_page.set_target_label_provider(prefs.get_target_label)
         for page in self.upload_pages.values():
@@ -242,6 +252,7 @@ class MainWindow(QMainWindow):
         self.task_page.safe_stop_requested.connect(self._safe_stop_upload)
         self.task_page.immediate_stop_requested.connect(self._immediate_stop_upload)
         self.inflight_page.records_changed.connect(self._update_inflight_badge)
+        self.history_page.snapshot_changed.connect(self.home.set_recent)
         self.inflight_page.reconciliation_requested.connect(self._reconcile_inflight)
         self.settings_page.clear_all_requested.connect(self._clear_all_cache)
         self.settings_page.clear_thumb_requested.connect(self._clear_thumb_cache)
@@ -252,8 +263,51 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("就绪")
 
-    def _update_inflight_badge(self, count: int):
+    def _update_inflight_badge(self, count: int | None):
         self.nav_sidebar.set_badge("inflight", count, tone="danger")
+
+    def _sync_sidebar_density(self, width=None):
+        """Collapse the sidebar to an icon rail when the window gets narrow."""
+        self.nav_sidebar.set_collapsed((self.width() if width is None else width) < 1020)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        handle = self.windowHandle()
+        if handle is not None and not self._screen_tracking:
+            self._screen_tracking = True
+            handle.screenChanged.connect(self._track_screen)
+            self._track_screen(handle.screen())
+
+    def _track_screen(self, screen):
+        if self._screen_geometry_connection is not None:
+            QObject.disconnect(self._screen_geometry_connection)
+            self._screen_geometry_connection = None
+        if screen is not None:
+            self._screen_geometry_connection = screen.availableGeometryChanged.connect(
+                self._fit_available_geometry
+            )
+            self._fit_available_geometry(screen.availableGeometry())
+
+    def _fit_available_geometry(self, geometry):
+        frame = self.frameGeometry().size() - self.size()
+        available = (geometry.size() - frame).expandedTo(QSize(1, 1))
+        # The workspace scrolls when the desktop is smaller than the contents.
+        self.setMinimumSize(QSize(880, 580).boundedTo(available))
+        if self.isMaximized() or self.isFullScreen():
+            return
+        size = self.size().boundedTo(available)
+        if size != self.size():
+            self.resize(size)
+        position = self.frameGeometry().topLeft()
+        frame_size = size + frame
+        position.setX(max(geometry.left(), min(position.x(), geometry.right() - frame_size.width() + 1)))
+        position.setY(max(geometry.top(), min(position.y(), geometry.bottom() - frame_size.height() + 1)))
+        if position != self.frameGeometry().topLeft():
+            self.windowHandle().setFramePosition(position)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_sidebar_density()
 
     def _theme_warning(self, message):
         write_app_log("WARNING", message, source="ui/preferences")
@@ -261,6 +315,7 @@ class MainWindow(QMainWindow):
 
     def refresh_theme(self):
         """Re-apply styling across composite widgets on theme switch."""
+        self.statusBar().update()
         for target in (
             self.nav_sidebar,
             self.home,
@@ -467,8 +522,7 @@ class MainWindow(QMainWindow):
         kind = _require_kind(kind)
         self.scanners.pop(kind, None)
         page = self._upload_page(kind)
-        page.set_scanning(False)
-        page.status_label.setText(message)
+        page.set_scan_failed(message)
         self.statusBar().showMessage(message)
 
     def _save_source_path(self, kind: str, path: str):
@@ -635,16 +689,31 @@ class MainWindow(QMainWindow):
         message = "已跳过未完成的上传任务。"
         self._record_task_history(task, message)
 
-    def _record_task_history(self, task, message):
-        records = _load_history()
-        records.append({
+    def _record_task_history(self, task, message) -> str:
+        record = {
             "task_id": task.task_id, "started_at": task.started_at, "finished_at": task.finished_at,
             "kind": task.kind, "source_dir": str(task.source_root), "total_files": len(task.items),
             "total_bytes": task.total_bytes, "success": task.status is TaskStatus.COMPLETED,
             "status": task.status.value, "message": message,
-        })
-        _save_history(records)
-        self.history_page.reload_records()
+        }
+        try:
+            records = _load_history()
+        except (OSError, ValueError) as exc:
+            self.history_page.reload_records()
+            error = f"本次结果未写入历史：读取失败。{exc}"
+        else:
+            records.append(record)
+            try:
+                _save_history(records)
+            except (OSError, ValueError, TypeError) as exc:
+                error = f"本次结果未写入历史：写入失败。{exc}"
+            else:
+                self.history_page.set_write_notice("")
+                self.history_page.reload_records()
+                return ""
+        self.history_page.set_write_notice(error)
+        write_app_log("ERROR", error, source="ui/history")
+        return error
 
     def _queue_error(self, message):
         write_app_log("ERROR", message, source="upload/queue")
@@ -890,6 +959,7 @@ class MainWindow(QMainWindow):
 
     def _upload_finished(self, task):
         success = task.status is TaskStatus.COMPLETED
+        history_error = ""
         if self.queue.write_blocked:
             message = "任务结果未写入队列，已停止调度。请检查数据目录后重启。"
         else:
@@ -901,17 +971,17 @@ class MainWindow(QMainWindow):
             }[task.status]
             if task.error:
                 message += f" {task.error}"
-            self._record_task_history(task, message)
+            history_error = self._record_task_history(task, message)
 
         write_app_log("INFO" if success else "ERROR", message, source=f"upload/{task.kind}")
-        self.task_page.finish_session(success, message.splitlines()[0][:180])
+        self.task_page.finish_session(success, message)
         for upload_page in self.upload_pages.values():
             upload_page.set_running(False)
         if not self.queue.write_blocked:
             self._upload_page(task.kind).sync_task_outcomes(task)
         self._sync_home_queue_state()
         self._update_disconnect_button()
-        self.statusBar().showMessage(message.splitlines()[0][:180])
+        self.statusBar().showMessage(f"{message}\n{history_error}" if history_error else message)
         self.inflight_page.reload_records()
         if self._close_after_upload:
             self._close_after_upload = False
@@ -1247,6 +1317,7 @@ def main() -> int:
         return run_self_test()
     _prepare_windows_app_identity()
     _prepare_qt_plugins()
+    _configure_high_dpi()
     app = QApplication.instance() or QApplication(sys.argv)
     try:
         ensure_data_dirs()

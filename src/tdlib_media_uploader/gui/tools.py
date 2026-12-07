@@ -109,8 +109,20 @@ def validate_exiftool_path(value: str, runner=None) -> str:
     return ""
 
 
+def configure_high_dpi() -> None:
+    """Opt into fractional scaling so 125%/150% Windows and Retina macOS stay sharp.
+
+    Must run before the ``QApplication`` instance is created.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+
+
 def prepare_windows_app_identity() -> None:
-    """Give Windows a stable taskbar identity before any UI is created."""
     if os.name != "nt":
         return
     try:
@@ -214,6 +226,7 @@ __all__ = [
     "WINDOWS_APP_USER_MODEL_ID",
     "application_icon",
     "apply_capped_column_widths",
+    "configure_high_dpi",
     "detect_ffmpeg",
     "existing_directory_for",
     "format_eta",

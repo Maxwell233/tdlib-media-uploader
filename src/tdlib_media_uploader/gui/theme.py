@@ -1,14 +1,64 @@
 # -*- coding: utf-8 -*-
-"""Modern design system, color tokens, and stylesheet for TDLib Media Uploader Beta 4."""
+"""Design tokens and stylesheet for TDLib Media Uploader.
+
+The system keeps the project's established sky-blue identity and original icon
+set, and builds the rest of the interface around them:
+
+* **Blue-tinted slate surfaces** -- the original dark and light steps, extended
+  with two derived insets so depth reads without stacking cards.
+* **One accent** -- the original ``#0284c7`` sky blue marks everything the
+  application itself does: actions, progress, selection, focus.
+* **Hairlines over boxes** -- depth comes from surface steps and 1px
+  low-contrast borders rather than from nested cards.
+
+Foreground tokens are chosen for the surfaces and interactive states on which they appear.
+
+Public names (``THEME``, ``Palette``, ``DARK_PALETTE``, ``LIGHT_PALETTE``,
+``DynamicTheme``, ``build_stylesheet``, ``status_color``, ``initialize_theme``,
+``get_current_theme_mode``, ``set_theme_mode``, ``toggle_theme``,
+``FONT_FAMILY``) keep their historic signatures.
+"""
 
 from __future__ import annotations
 
 import sys
 from typing import NamedTuple
 
+from .assets import stylesheet_assets
 
+
+# --------------------------------------------------------------------------
+# Colour helpers
+# --------------------------------------------------------------------------
+def hex_to_rgb(value: str) -> tuple[int, int, int]:
+    """Parse ``#RGB`` / ``#RRGGBB`` into a tuple of 0-255 channel values."""
+    text = str(value).strip().lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    if len(text) != 6:
+        return (0, 0, 0)
+    return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+
+
+def rgba(value: str, alpha: float) -> str:
+    """Return a Qt stylesheet ``rgba()`` colour with ``alpha`` in 0..1."""
+    r, g, b = hex_to_rgb(value)
+    return f"rgba({r}, {g}, {b}, {max(0, min(255, int(round(alpha * 255))))})"
+
+
+def mix(first: str, second: str, amount: float) -> str:
+    """Blend ``first`` toward ``second`` by ``amount`` (0..1) and return hex."""
+    a = hex_to_rgb(first)
+    b = hex_to_rgb(second)
+    t = max(0.0, min(1.0, float(amount)))
+    return "#" + "".join(f"{int(round(a[i] + (b[i] - a[i]) * t)):02x}" for i in range(3))
+
+
+# --------------------------------------------------------------------------
+# Palette
+# --------------------------------------------------------------------------
 class Palette(NamedTuple):
-    # Backgrounds
+    # Surfaces -- the original blue-tinted slate steps, plus two derived insets.
     bg_base: str = "#0b0f17"
     bg_sidebar: str = "#080c12"
     bg_surface: str = "#111722"
@@ -17,47 +67,66 @@ class Palette(NamedTuple):
     bg_input: str = "#0d131d"
     bg_selection: str = "#1a365d"
     bg_alt_row: str = "#121926"
+    bg_raised: str = "#1c283c"
+    bg_inset: str = "#080c12"
 
-    # Borders
+    # Borders -- hairline steps, never heavier than 1px.
     border_subtle: str = "#1e293b"
     border_card: str = "#243247"
     border_hover: str = "#33455e"
+    border_strong: str = "#475569"
     border_focus: str = "#38bdf8"
 
     # Text
     text_primary: str = "#f8fafc"
     text_secondary: str = "#cbd5e1"
-    text_muted: str = "#8192a6"
+    text_muted: str = "#a0b0c2"
     text_dim: str = "#475569"
 
-    # Accents & Semantics
+    # Accent -- the project's original sky blue.
     accent: str = "#0284c7"
     accent_hover: str = "#0ea5e9"
     accent_active: str = "#0369a1"
+    accent_soft: str = "#1a365d"
+    accent_text: str = "#ffffff"
+    accent_on_surface: str = "#38bdf8"
+    accent_fill: str = "#0369a1"
 
     text_selection: str = "#f8fafc"
 
+    # Semantics -- ``*_text`` variants are tuned for >=4.5:1 on surfaces,
+    # ``*_fill`` variants carry their label text on buttons.
     success: str = "#10b981"
-    success_hover: str = "#059669"
+    success_hover: str = "#06714f"
     success_bg: str = "#064e3b"
+    success_text: str = "#34d399"
+    success_fill: str = "#047857"
 
     warning: str = "#f59e0b"
     warning_hover: str = "#d97706"
     warning_bg: str = "#78350f"
+    warning_text: str = "#fbbf24"
+    warning_fill: str = "#f59e0b"
+    warning_on_fill: str = "#0b0f17"
 
     danger: str = "#ef4444"
     danger_hover: str = "#dc2626"
     danger_bg: str = "#7f1d1d"
+    danger_text: str = "#ffa1a1"
+    danger_fill: str = "#dc2626"
 
     info: str = "#6366f1"
     info_hover: str = "#4f46e5"
     info_bg: str = "#312e81"
+    info_text: str = "#a5afff"
+    info_fill: str = "#4f46e5"
+
+    overlay: str = "#000000"
 
 
 DARK_PALETTE = Palette()
 
 LIGHT_PALETTE = Palette(
-    # Backgrounds
     bg_base="#f8fafc",
     bg_sidebar="#f1f5f9",
     bg_surface="#ffffff",
@@ -66,45 +135,52 @@ LIGHT_PALETTE = Palette(
     bg_input="#ffffff",
     bg_selection="#bae6fd",
     bg_alt_row="#f8fafc",
-
-    # Borders
+    bg_raised="#ffffff",
+    bg_inset="#f1f5f9",
     border_subtle="#e2e8f0",
     border_card="#cbd5e1",
     border_hover="#94a3b8",
-    border_focus="#0284c7",
-
-    # Text
+    border_strong="#94a3b8",
+    border_focus="#075985",
     text_primary="#0f172a",
     text_secondary="#334155",
-    text_muted="#64748b",
+    text_muted="#526279",
     text_dim="#94a3b8",
-
-    # Accents & Semantics
     accent="#0284c7",
     accent_hover="#0ea5e9",
     accent_active="#0369a1",
-    text_selection="#0369a1",
-
+    accent_soft="#bae6fd",
+    accent_text="#ffffff",
+    accent_on_surface="#075985",
+    accent_fill="#0369a1",
+    text_selection="#075985",
     success="#10b981",
-    success_hover="#059669",
+    success_hover="#066c4d",
     success_bg="#dcfce7",
-
+    success_text="#066246",
+    success_fill="#047857",
     warning="#f59e0b",
     warning_hover="#d97706",
     warning_bg="#fef3c7",
-
+    warning_text="#934209",
+    warning_fill="#f59e0b",
+    warning_on_fill="#0f172a",
     danger="#ef4444",
     danger_hover="#dc2626",
     danger_bg="#fee2e2",
-
+    danger_text="#b91c1c",
+    danger_fill="#dc2626",
     info="#6366f1",
     info_hover="#4f46e5",
     info_bg="#e0e7ff",
+    info_text="#4338ca",
+    info_fill="#4f46e5",
+    overlay="#0f172a",
 )
 
 
 class DynamicTheme(Palette):
-    """Dynamic theme proxy that allows runtime light/dark switching while remaining a Palette instance."""
+    """Palette proxy that switches between light and dark at runtime."""
 
     def __init__(self, default_mode: str = "dark"):
         super().__init__()
@@ -128,20 +204,12 @@ class DynamicTheme(Palette):
         return norm
 
     def toggle(self) -> str:
-        new_mode = "light" if self.mode == "dark" else "dark"
-        return self.set_mode(new_mode)
+        return self.set_mode("light" if self.mode == "dark" else "dark")
 
     def __getattribute__(self, name: str):
         if name in (
-            "_mode",
-            "_palette",
-            "mode",
-            "current",
-            "set_mode",
-            "toggle",
-            "__class__",
-            "__dict__",
-            "__repr__",
+            "_mode", "_palette", "mode", "current", "set_mode", "toggle",
+            "__class__", "__dict__", "__repr__",
         ):
             return object.__getattribute__(self, name)
         curr = object.__getattribute__(self, "_palette")
@@ -162,7 +230,7 @@ def get_current_theme_mode() -> str:
 
 
 def set_theme_mode(mode: str) -> str:
-    """Set the theme mode ('dark' or 'light') and return normalized mode."""
+    """Set the theme mode ('dark' or 'light') and return the normalized mode."""
     return THEME.set_mode(mode)
 
 
@@ -171,713 +239,453 @@ def toggle_theme() -> str:
     return THEME.toggle()
 
 
+# --------------------------------------------------------------------------
+# Non-colour tokens
+# --------------------------------------------------------------------------
+#: 8px rhythm.  Every margin, padding and gap in the interface comes from here.
+SPACE = {"2xs": 4, "xs": 8, "sm": 12, "md": 16, "lg": 20, "xl": 24, "2xl": 32, "3xl": 40}
+
+#: Corner radii.  Small controls stay tight, panels open up.
+RADIUS = {"xs": 5, "sm": 7, "md": 9, "lg": 12, "xl": 16}
+
+#: Type scale in logical pixels.
+TYPE = {
+    "micro": 11,
+    "caption": 12,
+    "body": 13,
+    "body-lg": 14,
+    "subhead": 15,
+    "title": 18,
+    "display": 22,
+    "hero": 26,
+}
+
+#: Control heights, so buttons and inputs line up on the same baseline.
+CONTROL_HEIGHT = {"sm": 26, "md": 32, "lg": 36}
+
 FONT_FAMILY = (
-    '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif'
+    '"SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", '
+    '"Microsoft YaHei UI", sans-serif'
     if sys.platform == "darwin"
-    else '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif'
+    else '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif'
+)
+
+#: Tabular figures for metrics, identifiers and paths.  Used functionally --
+#: it keeps columns of numbers aligned -- never as decoration.
+FONT_MONO = (
+    '"SF Mono", "Menlo", "Consolas", "DejaVu Sans Mono", monospace'
+    if sys.platform == "darwin"
+    else '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace'
 )
 
 
-def build_stylesheet(palette: Palette | str = THEME) -> str:
-    """Generate the complete Qt Stylesheet for Beta 4."""
-    if isinstance(palette, str):
-        palette = LIGHT_PALETTE if palette.lower() == "light" else DARK_PALETTE
+# --------------------------------------------------------------------------
+# Stylesheet
+# --------------------------------------------------------------------------
+def _base(p: Palette) -> str:
     return f"""
+/* ================= Base ================= */
 QMainWindow, QWidget {{
-    background-color: {palette.bg_base};
-    color: {palette.text_secondary};
-    font-family: {FONT_FAMILY};
-    font-size: 13px;
+    background-color: {p.bg_base};
+    color: {p.text_secondary};
+    font-size: {TYPE['body']}px;
 }}
+QWidget:disabled {{ color: {p.text_dim}; }}
+QLabel {{ background: transparent; }}
+QStackedWidget {{ background: transparent; }}
+QFrame {{ border: 0; }}
+QAbstractScrollArea::corner {{ background: transparent; border: 0; }}
+QScrollArea {{ border: 0; background: transparent; }}
+"""
 
-QToolTip {{
-    background-color: {palette.bg_card};
-    color: {palette.text_primary};
-    border: 1px solid {palette.border_card};
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
+
+def _typography(p: Palette) -> str:
+    return f"""
+/* ================= Typography ================= */
+QLabel#pageEyebrow {{
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
+    font-weight: 600;
+    letter-spacing: 1px;
 }}
-
-/* Sidebar navigation */
-QFrame#sidebarFrame {{
-    background-color: {palette.bg_sidebar};
-    border: 0;
-    border-right: 1px solid {palette.border_subtle};
+QLabel#pageTitle {{
+    color: {p.text_primary};
+    font-size: {TYPE['display']}px;
+    font-weight: 700;
 }}
-
-QListWidget#sidebar {{
-    background-color: transparent;
-    border: 0;
-    padding: 10px 8px;
-    outline: 0;
+QLabel#pageSubtitle {{
+    color: {p.text_muted};
+    font-size: {TYPE['body']}px;
 }}
-
-QListWidget#sidebar::item {{
-    padding: 10px 14px;
-    margin: 2px 0;
-    border-radius: 8px;
-    color: {palette.text_muted};
-    font-weight: 500;
-}}
-
-QListWidget#sidebar::item:hover {{
-    background-color: {palette.bg_card};
-    color: {palette.text_primary};
-}}
-
-QListWidget#sidebar::item:selected {{
-    background-color: {palette.accent};
-    color: #ffffff;
+QLabel#sectionTitle {{
+    color: {p.text_primary};
+    font-size: {TYPE['body-lg']}px;
     font-weight: 600;
 }}
-
-QLabel#sidebarAppTitle {{
-    font-size: 16px;
+QLabel#cardTitle {{
+    color: {p.text_primary};
+    font-size: {TYPE['body-lg']}px;
+    font-weight: 600;
+}}
+QLabel#valueLabel {{
+    color: {p.text_primary};
+    font-weight: 600;
+}}
+QLabel#mutedLabel {{
+    color: {p.text_muted};
+    font-size: {TYPE['caption']}px;
+}}
+QLabel#microLabel {{
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
+}}
+QLabel#monoLabel {{
+    color: {p.text_secondary};
+    font-family: {FONT_MONO};
+    font-size: {TYPE['caption']}px;
+}}
+QLabel#statValue {{
+    color: {p.text_primary};
+    font-size: {TYPE['hero']}px;
     font-weight: 700;
-    color: {palette.text_primary};
+    font-family: {FONT_MONO};
 }}
-
-QLabel#sidebarBadge {{
-    background-color: {palette.bg_selection};
-    color: {palette.text_selection};
-    font-size: 10px;
+QLabel#statValue[good="true"] {{ color: {p.success_text}; }}
+QLabel#statValue[good="false"] {{ color: {p.warning_text}; }}
+QLabel#statusValue {{
+    color: {p.text_primary};
+    font-size: {TYPE['title']}px;
     font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 6px;
 }}
-
-QLabel#sidebarSubtitle {{
-    font-size: 11px;
-    color: {palette.text_dim};
+QLabel#statusValue[good="true"] {{ color: {p.success_text}; }}
+QLabel#statusValue[good="false"] {{ color: {p.warning_text}; }}
+QLabel#statusValue[state="neutral"] {{ color: {p.text_secondary}; }}
+QLabel#metricChipValue {{
+    color: {p.text_primary};
+    font-size: {TYPE['subhead']}px;
+    font-weight: 700;
+    font-family: {FONT_MONO};
 }}
-
-QFrame#sidebarStatusBox {{
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    padding: 6px 10px;
-}}
-
-QLabel#sidebarStatusDot {{
-    font-size: 10px;
-    color: {palette.text_dim};
-}}
-
-QLabel#sidebarStatusDot[connected="true"] {{
-    color: {palette.success};
-}}
-
-QLabel#sidebarStatusDot[connected="warn"] {{
-    color: {palette.warning};
-}}
-
-QLabel#sidebarStatusDot[connected="false"] {{
-    color: {palette.text_dim};
-}}
-
-QLabel#sidebarStatusText {{
-    color: {palette.text_muted};
-    font-size: 11px;
+QLabel#metricChipValue[tone="accent"] {{ color: {p.accent_on_surface}; }}
+QLabel#metricChipValue[tone="success"] {{ color: {p.success_text}; }}
+QLabel#metricChipValue[tone="warning"] {{ color: {p.warning_text}; }}
+QLabel#metricChipValue[tone="danger"] {{ color: {p.danger_text}; }}
+QLabel#metricChipValue[tone="info"] {{ color: {p.info_text}; }}
+QLabel#metricChipValue[tone="neutral"] {{ color: {p.text_muted}; }}
+QLabel#metricChipLabel {{
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
     font-weight: 500;
 }}
-
-QLabel#sidebarVersionLabel {{
-    color: {palette.text_dim};
-    font-size: 10px;
+QLabel#badgeLabel {{
+    font-size: {TYPE['micro']}px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 9px;
 }}
+"""
 
-/* Group Boxes & Cards */
+
+def _surfaces(p: Palette) -> str:
+    return f"""
+/* ================= Surfaces ================= */
+QFrame#surfaceCard, QFrame#panelCard {{
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['lg']}px;
+}}
+QFrame#statCard {{
+    background-color: {p.bg_card};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['lg']}px;
+}}
+QFrame#statCard:hover {{ border-color: {p.border_card}; }}
+QFrame#surfaceCard[clickable="true"]:hover,
+QFrame#statCard[clickable="true"]:hover {{
+    border-color: {rgba(p.accent, 0.55)};
+    background-color: {p.bg_card_hover};
+}}
+QWidget#cardContent {{ background: transparent; }}
+QPushButton#cardAction {{
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: {RADIUS['lg']}px;
+    min-height: 0;
+    padding: 0;
+}}
+QPushButton#cardAction:focus {{ border-color: {p.border_focus}; }}
+QFrame#insetFrame {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QFrame#metricChip {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QFrame#envCard {{
+    background-color: {p.bg_card};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QFrame#envCard:hover {{ border-color: {p.border_card}; }}
+QFrame#bannerFrame {{
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QFrame#bannerFrame[tone="info"] {{
+    background-color: {p.info_bg};
+    border-color: {rgba(p.info, 0.35)};
+}}
+QFrame#bannerFrame[tone="warning"] {{
+    background-color: {p.warning_bg};
+    border-color: {rgba(p.warning, 0.35)};
+}}
+QFrame#bannerFrame[tone="danger"] {{
+    background-color: {p.danger_bg};
+    border-color: {rgba(p.danger, 0.35)};
+}}
+QFrame#bannerFrame[tone="success"] {{
+    background-color: {p.success_bg};
+    border-color: {rgba(p.success, 0.35)};
+}}
+QFrame#bannerFrame[tone] QLabel#mutedLabel {{ color: {p.text_primary}; }}
+QFrame#hairline {{
+    background-color: {p.border_subtle};
+    border: 0;
+    max-height: 1px;
+    min-height: 1px;
+}}
+QFrame#vHairline {{
+    background-color: {p.border_subtle};
+    border: 0;
+    max-width: 1px;
+    min-width: 1px;
+}}
 QGroupBox {{
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 10px;
-    margin-top: 14px;
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['lg']}px;
+    margin-top: 16px;
     padding: 16px;
     font-weight: 600;
 }}
-
 QGroupBox::title {{
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    left: 14px;
+    left: 16px;
     padding: 0 8px;
-    color: {palette.text_primary};
-    background-color: {palette.bg_surface};
-    border-radius: 4px;
+    color: {p.text_primary};
+    background-color: {p.bg_surface};
 }}
+"""
 
-QFrame#statCard {{
-    background-color: {palette.bg_card};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 10px;
+
+def _sidebar(p: Palette) -> str:
+    return f"""
+/* ================= Sidebar ================= */
+QFrame#sidebarFrame {{
+    background-color: {p.bg_sidebar};
+    border: 0;
+    border-right: 1px solid {p.border_subtle};
 }}
-
-QFrame#statCard:hover {{
-    border-color: {palette.border_card};
-}}
-
-QFrame#bannerFrame {{
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 10px;
-    padding: 12px 16px;
-}}
-
-/* Typography */
-QLabel {{
-    background: transparent;
-}}
-
-QLabel#pageTitle {{
-    font-size: 22px;
+QLabel#sidebarAppTitle {{
+    font-size: {TYPE['subhead']}px;
     font-weight: 700;
-    color: {palette.text_primary};
+    color: {p.text_primary};
 }}
-
-QLabel#sectionTitle {{
-    font-size: 15px;
+QLabel#sidebarBadge {{
+    background-color: {p.bg_card};
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
     font-weight: 600;
-    color: {palette.text_primary};
-}}
-
-QLabel#statValue {{
-    font-size: 22px;
-    font-weight: 700;
-    color: {palette.text_primary};
-}}
-
-QLabel#statValue[good="true"] {{
-    color: {palette.success};
-}}
-
-QLabel#statValue[good="false"] {{
-    color: {palette.warning};
-}}
-
-QLabel#valueLabel {{
-    color: {palette.text_primary};
-    font-weight: 600;
-}}
-
-QLabel#mutedLabel {{
-    color: {palette.text_muted};
-    font-size: 12px;
-}}
-
-QLabel#badgeLabel {{
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 10px;
-}}
-
-/* ActionCard components */
-QLabel#actionCardIcon {{
-    font-size: 18px;
-    color: {palette.accent};
-}}
-
-QLabel#actionCardBadge {{
-    background-color: {palette.bg_selection};
-    color: {palette.text_selection};
-    font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
+    padding: 1px 7px;
     border-radius: 8px;
+    border: 1px solid {p.border_subtle};
 }}
-
-/* Environment & Settings cards */
-QFrame#envCard {{
-    background-color: {palette.bg_card};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    padding: 10px 12px;
+QLabel#sidebarSubtitle {{
+    font-size: {TYPE['micro']}px;
+    color: {p.text_muted};
 }}
-
-QFrame#envCard:hover {{
-    border-color: {palette.border_card};
-}}
-
-QLabel#configStatus[status="danger"] {{
-    color: {palette.danger};
+QLabel#sidebarGroupLabel {{
+    font-size: {TYPE['micro']}px;
     font-weight: 600;
+    color: {p.text_muted};
+    letter-spacing: 1px;
+    padding: 0 4px;
 }}
-
-QLabel#configStatus[status="warning"] {{
-    color: {palette.warning};
-    font-weight: 600;
+QFrame#sidebarStatusBox {{
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
 }}
-
-QLabel#configStatus[status="success"] {{
-    color: {palette.success};
-    font-weight: 600;
+QLabel#sidebarStatusText {{
+    color: {p.text_secondary};
+    font-size: {TYPE['caption']}px;
+    font-weight: 500;
 }}
-
-QLabel#envStatus[status="ok"] {{
-    color: {palette.success};
-    font-weight: 600;
+QLabel#sidebarVersionLabel {{
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
+    font-family: {FONT_MONO};
 }}
-
-QLabel#envStatus[status="warn"] {{
-    color: {palette.warning};
-    font-weight: 600;
-}}
-
-QLabel#envStatus[status="muted"] {{
-    color: {palette.text_muted};
-}}
-
-QLabel#captionCount[over_limit="true"] {{
-    color: {palette.danger};
-    font-weight: 600;
-}}
-
-QLabel#captionCount[over_limit="false"] {{
-    color: {palette.text_muted};
-}}
-
-/* Status Pill semantic states */
-QLabel#statusPill {{
-    border-radius: 10px;
-    padding: 2px 10px;
-    font-size: 11px;
-    font-weight: 600;
-}}
-
-QLabel#statusPill[status="success"] {{
-    color: {palette.success};
-    background-color: {palette.success_bg};
-    border: 1px solid {palette.success}40;
-}}
-
-QLabel#statusPill[status="warning"] {{
-    color: {palette.warning};
-    background-color: {palette.warning_bg};
-    border: 1px solid {palette.warning}40;
-}}
-
-QLabel#statusPill[status="danger"] {{
-    color: {palette.danger};
-    background-color: {palette.danger_bg};
-    border: 1px solid {palette.danger}40;
-}}
-
-QLabel#statusPill[status="info"] {{
-    color: {palette.info};
-    background-color: {palette.info_bg};
-    border: 1px solid {palette.info}40;
-}}
-
-QLabel#statusPill[status="neutral"] {{
-    color: {palette.text_muted};
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-}}
-
-QLabel#statusPill[status="accent"] {{
-    color: {palette.accent_hover};
-    background-color: {palette.bg_selection};
-    border: 1px solid {palette.accent}40;
-}}
-
-/* Segmented Control */
-QFrame#segmentedFrame {{
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    padding: 3px;
-}}
-
-QPushButton#segmentedButton {{
+QListWidget#sidebar {{
     background-color: transparent;
-    border: none;
-    border-radius: 6px;
-    color: {palette.text_secondary};
+    border: 0;
+    padding: 8px;
+    outline: 0;
+}}
+QListWidget#sidebar::item {{
+    padding: 9px 12px;
+    margin: 2px 0;
+    border-radius: {RADIUS['sm']}px;
+    color: {p.text_muted};
     font-weight: 500;
-    padding: 6px 14px;
-    min-height: 28px;
 }}
-
-QPushButton#segmentedButton:hover {{
-    background-color: {palette.bg_card_hover};
-    color: {palette.text_primary};
+QListWidget#sidebar::item:hover {{
+    background-color: {p.bg_card};
+    color: {p.text_primary};
 }}
-
-QPushButton#segmentedButton[active="true"], QPushButton#segmentedButton:checked {{
-    background-color: {palette.accent};
-    color: #ffffff;
+QListWidget#sidebar::item:selected {{
+    background-color: {p.accent_soft};
+    color: {p.text_primary};
     font-weight: 600;
 }}
+"""
 
-/* Modern Surfaces and Metric Chips */
-QFrame#surfaceCard {{
-    background-color: {palette.bg_card};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 10px;
-    padding: 14px 18px;
-}}
 
-QFrame#surfaceCard:hover {{
-    border-color: {palette.border_card};
-}}
-
-QFrame#metricChip {{
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    padding: 8px 12px;
-}}
-
-QLabel#metricChipValue {{
-    font-size: 15px;
-    font-weight: 700;
-    color: {palette.text_primary};
-}}
-
-QLabel#metricChipLabel {{
-    font-size: 11px;
-    color: {palette.text_muted};
-}}
-
-/* Settings Navigation List */
-QListWidget#settingsNav {{
-    background-color: {palette.bg_surface};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    padding: 4px;
-    outline: none;
-}}
-
-QListWidget#settingsNav::item {{
-    border-radius: 6px;
-    padding: 8px 12px;
-    color: {palette.text_secondary};
-    font-weight: 500;
-    min-height: 24px;
-}}
-
-QListWidget#settingsNav::item:hover {{
-    background-color: {palette.bg_card_hover};
-    color: {palette.text_primary};
-}}
-
-QListWidget#settingsNav::item:selected {{
-    background-color: {palette.bg_selection};
-    color: {palette.text_selection};
-    font-weight: 600;
-}}
-
-/* Buttons */
+def _buttons(p: Palette) -> str:
+    return f"""
+/* ================= Buttons ================= */
 QPushButton {{
-    min-height: 32px;
-    padding: 0 16px;
-    border-radius: 7px;
-    border: 1px solid {palette.border_subtle};
-    background-color: {palette.bg_card};
-    color: {palette.text_secondary};
+    min-height: {CONTROL_HEIGHT['md']}px;
+    padding: 0 14px;
+    border-radius: {RADIUS['md']}px;
+    border: 1px solid {p.border_card};
+    background-color: {p.bg_card};
+    color: {p.text_secondary};
     font-weight: 500;
 }}
-
 QPushButton:hover {{
-    background-color: {palette.bg_card_hover};
-    border-color: {palette.border_hover};
-    color: {palette.text_primary};
+    background-color: {p.bg_card_hover};
+    border-color: {p.border_hover};
+    color: {p.text_primary};
 }}
-
-QPushButton:pressed {{
-    background-color: {palette.bg_input};
-}}
-
+QPushButton:pressed {{ background-color: {p.bg_input}; }}
+QPushButton:focus {{ border-color: {p.border_focus}; }}
 QPushButton:disabled {{
-    color: {palette.text_dim};
-    background-color: {palette.bg_surface};
-    border-color: {palette.border_subtle};
+    color: {p.text_dim};
+    background-color: {p.bg_surface};
+    border-color: {p.border_subtle};
 }}
-
 QPushButton#primaryButton {{
-    background-color: {palette.accent};
-    border-color: {palette.accent_hover};
-    color: #ffffff;
+    background-color: {p.accent_fill};
+    border-color: {p.accent_fill};
+    color: {p.accent_text};
     font-weight: 600;
+    padding: 0 18px;
 }}
-
 QPushButton#primaryButton:hover {{
-    background-color: {palette.accent_hover};
-    border-color: #7dd3fc;
+    background-color: {p.accent_fill};
+    border-color: {p.border_focus};
+    color: {p.accent_text};
 }}
-
 QPushButton#primaryButton:pressed {{
-    background-color: {palette.accent_active};
+    background-color: {p.accent_active};
+    border-color: {p.accent_text};
 }}
-
+QPushButton#primaryButton:focus {{ border-color: {p.border_focus}; }}
+QPushButton#primaryButton:disabled {{
+    background-color: {p.bg_surface};
+    border-color: {p.border_subtle};
+    color: {p.text_dim};
+}}
 QPushButton#secondaryButton {{
-    background-color: {palette.bg_card};
-    border: 1px solid {palette.border_card};
-    color: {palette.text_primary};
+    background-color: {p.bg_card};
+    border: 1px solid {p.border_card};
+    color: {p.text_primary};
 }}
-
 QPushButton#secondaryButton:hover {{
-    background-color: {palette.bg_card_hover};
-    border-color: {palette.border_hover};
+    background-color: {p.bg_card_hover};
+    border-color: {p.border_hover};
 }}
-
+QPushButton#secondaryButton:focus, QPushButton#themeToggleBtn:focus,
+QPushButton#iconButton:focus, QPushButton#segmentedButton:focus {{
+    border-color: {p.border_focus};
+}}
 QPushButton#successButton {{
-    background-color: {palette.success};
-    border-color: {palette.success_hover};
+    background-color: {p.success_fill};
+    border-color: {p.success_fill};
     color: #ffffff;
     font-weight: 600;
 }}
-
-QPushButton#successButton:hover {{
-    background-color: {palette.success_hover};
-}}
-
+QPushButton#successButton:hover {{ background-color: {p.success_hover}; border-color: {p.success_hover}; }}
 QPushButton#dangerButton {{
-    background-color: {palette.danger};
-    border-color: {palette.danger_hover};
+    background-color: {p.danger_fill};
+    border-color: {p.danger_fill};
     color: #ffffff;
     font-weight: 600;
 }}
-
-QPushButton#dangerButton:hover {{
-    background-color: {palette.danger_hover};
+QPushButton#dangerButton:hover {{ background-color: {p.danger_hover}; border-color: {p.danger_hover}; }}
+QPushButton#dangerButton:disabled {{
+    background-color: {p.bg_surface};
+    border-color: {p.border_subtle};
+    color: {p.text_dim};
 }}
-
+QPushButton#warningButton {{
+    background-color: {p.warning_fill};
+    border-color: {p.warning_fill};
+    color: {p.warning_on_fill};
+    font-weight: 600;
+}}
+QPushButton#warningButton:hover {{ background-color: {p.warning_hover}; border-color: {p.warning_hover}; }}
 QPushButton#ghostButton {{
     background-color: transparent;
     border: 1px solid transparent;
-    color: {palette.text_muted};
+    color: {p.text_muted};
 }}
-
 QPushButton#ghostButton:hover {{
-    background-color: {palette.bg_card};
-    color: {palette.text_primary};
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
 }}
-
-/* Form Inputs. Qt 6.12 collapses the editor if a buttonless spin box has a styled frame. */
-QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {{
-    background-color: {palette.bg_input};
-    color: {palette.text_primary};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 7px;
-    padding: 6px 10px;
-    selection-background-color: {palette.bg_selection};
-    selection-color: {palette.text_selection};
-}}
-
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
-    border-color: {palette.border_focus};
-}}
-
-QComboBox::drop-down {{
-    subcontrol-origin: padding;
-    subcontrol-position: top right;
-    width: 24px;
-    border-left: 0;
-}}
-
-QComboBox QAbstractItemView {{
-    background-color: {palette.bg_surface};
-    color: {palette.text_secondary};
-    border: 1px solid {palette.border_card};
-    border-radius: 6px;
-    padding: 4px;
-    selection-background-color: {palette.bg_selection};
-    selection-color: {palette.text_selection};
-    outline: 0;
-}}
-
-/* Checkboxes */
-QCheckBox {{
-    spacing: 8px;
-    color: {palette.text_secondary};
-}}
-
-QCheckBox::indicator {{
-    width: 18px;
-    height: 18px;
-    border-radius: 4px;
-    border: 1px solid {palette.border_subtle};
-    background-color: {palette.bg_input};
-}}
-
-QCheckBox::indicator:hover {{
-    border-color: {palette.border_hover};
-}}
-
-QCheckBox::indicator:checked {{
-    background-color: {palette.accent};
-    border-color: {palette.accent_hover};
-}}
-
-/* Tree, Table & List */
-QTreeView, QTreeWidget, QTableWidget, QListWidget {{
-    background-color: {palette.bg_input};
-    color: {palette.text_secondary};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    padding: 4px;
-    alternate-background-color: {palette.bg_alt_row};
-    gridline-color: {palette.border_subtle};
-    selection-background-color: {palette.bg_selection};
-    selection-color: {palette.text_selection};
-    outline: 0;
-}}
-
-QTreeView:focus, QTreeWidget:focus, QTableWidget:focus, QListWidget:focus {{
-    border-color: {palette.border_hover};
-}}
-
-QTreeView::item, QTreeWidget::item, QTableWidget::item, QListWidget::item {{
-    padding: 6px 8px;
-    border-radius: 4px;
-}}
-
-QTreeView::item:hover, QTreeWidget::item:hover, QTableWidget::item:hover, QListWidget::item:hover {{
-    background-color: {palette.bg_card_hover};
-    color: {palette.text_primary};
-}}
-
-QTreeView::item:selected, QTreeWidget::item:selected, QTableWidget::item:selected, QListWidget::item:selected {{
-    background-color: {palette.bg_selection};
-    color: {palette.text_selection};
+QPushButton#dangerGhostButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: {p.danger_text};
     font-weight: 500;
 }}
-
-QHeaderView::section {{
-    background-color: {palette.bg_card};
-    color: {palette.text_muted};
-    border: 0;
-    border-bottom: 1px solid {palette.border_subtle};
-    padding: 8px 10px;
-    font-weight: 600;
-    font-size: 12px;
+QPushButton#dangerGhostButton:hover {{
+    background-color: {p.danger_bg};
+    border-color: {rgba(p.danger, 0.4)};
+    color: {p.danger_text};
 }}
-
-QTableCornerButton::section {{
-    background-color: {palette.bg_card};
-    border: 0;
-}}
-
-/* Progress Bar */
-QProgressBar {{
-    background-color: {palette.bg_input};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 7px;
-    height: 16px;
-    text-align: center;
-    color: {palette.text_primary};
-    font-size: 11px;
-    font-weight: 600;
-}}
-
-QProgressBar::chunk {{
-    background-color: {palette.accent};
-    border-radius: 6px;
-}}
-
-/* Scroll Bars */
-QScrollBar:vertical {{
+QPushButton#dangerGhostButton:disabled {{
+    color: {p.text_dim};
     background-color: transparent;
-    width: 10px;
-    margin: 0;
+    border-color: transparent;
 }}
-
-QScrollBar::handle:vertical {{
-    background-color: {palette.border_card};
-    border-radius: 5px;
-    min-height: 28px;
-    margin: 2px;
+QPushButton#compactButton {{
+    min-height: {CONTROL_HEIGHT['sm']}px;
+    padding: 0 10px;
+    font-size: {TYPE['caption']}px;
+    border-radius: {RADIUS['sm']}px;
 }}
-
-QScrollBar::handle:vertical:hover {{
-    background-color: {palette.border_hover};
-}}
-
-QScrollBar:horizontal {{
+QPushButton#iconButton {{
+    min-width: {CONTROL_HEIGHT['md']}px;
+    max-width: {CONTROL_HEIGHT['md']}px;
+    min-height: {CONTROL_HEIGHT['md']}px;
+    max-height: {CONTROL_HEIGHT['md']}px;
+    padding: 0;
+    border-radius: {RADIUS['md']}px;
     background-color: transparent;
-    height: 10px;
-    margin: 0;
+    border: 1px solid transparent;
 }}
-
-QScrollBar::handle:horizontal {{
-    background-color: {palette.border_card};
-    border-radius: 5px;
-    min-width: 28px;
-    margin: 2px;
+QPushButton#iconButton:hover {{
+    background-color: {p.bg_card_hover};
+    border-color: {p.border_card};
 }}
-
-QScrollBar::handle:horizontal:hover {{
-    background-color: {palette.border_hover};
-}}
-
-QScrollBar::add-line, QScrollBar::sub-line {{
-    background: transparent;
-    border: 0;
-}}
-
-/* Status Bar */
-QStatusBar {{
-    background-color: {palette.bg_sidebar};
-    color: {palette.text_muted};
-    border-top: 1px solid {palette.border_subtle};
-    padding: 4px 10px;
-    font-size: 12px;
-}}
-
-/* Menus */
-QMenu {{
-    background-color: {palette.bg_surface};
-    color: {palette.text_secondary};
-    border: 1px solid {palette.border_card};
-    border-radius: 8px;
-    padding: 6px;
-}}
-
-QMenu::item {{
-    padding: 6px 14px;
-    border-radius: 4px;
-}}
-
-QMenu::item:selected {{
-    background-color: {palette.bg_selection};
-    color: {palette.text_selection};
-}}
-
-/* Tab Widget */
-QTabWidget::pane {{
-    border: 1px solid {palette.border_subtle};
-    border-radius: 8px;
-    background-color: {palette.bg_surface};
-    padding: 12px;
-}}
-
-QTabBar::tab {{
-    background-color: {palette.bg_card};
-    color: {palette.text_muted};
-    border: 1px solid {palette.border_subtle};
-    border-bottom: 0;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    padding: 8px 18px;
-    margin-right: 4px;
-    font-weight: 500;
-}}
-
-QTabBar::tab:selected {{
-    background-color: {palette.bg_surface};
-    color: {palette.text_primary};
-    border-color: {palette.border_card};
-    font-weight: 600;
-}}
-
-QTabBar::tab:hover:!selected {{
-    background-color: {palette.bg_card_hover};
-    color: {palette.text_secondary};
-}}
-
-/* Theme toggle button (Sun / Moon) */
 QPushButton#themeToggleBtn {{
     min-height: 28px;
     max-height: 28px;
@@ -885,140 +693,651 @@ QPushButton#themeToggleBtn {{
     max-width: 28px;
     padding: 0;
     border-radius: 14px;
-    background-color: {palette.bg_card};
-    border: 1px solid {palette.border_card};
-    font-size: 14px;
+    background-color: {p.bg_card};
+    border: 1px solid {p.border_card};
 }}
-
 QPushButton#themeToggleBtn:hover {{
-    background-color: {palette.bg_card_hover};
-    border-color: {palette.border_hover};
+    background-color: {p.bg_card_hover};
+    border-color: {p.border_hover};
 }}
-
-QPushButton#compactButton {{
-    min-height: 26px;
-    padding: 0 10px;
-    font-size: 12px;
-    border-radius: 6px;
+/* Segmented control */
+QFrame#segmentedFrame {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
 }}
-
-QPushButton#dangerGhostButton {{
+QPushButton#segmentedButton {{
     background-color: transparent;
     border: 1px solid transparent;
-    color: {palette.danger};
+    border-radius: {RADIUS['sm']}px;
+    color: {p.text_muted};
     font-weight: 500;
+    padding: 0 14px;
+    min-height: 28px;
 }}
-
-QPushButton#dangerGhostButton:hover {{
-    background-color: {palette.danger_bg};
-    border-color: {palette.danger};
-    color: {palette.danger};
+QPushButton#segmentedButton:hover {{
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
 }}
-
-QPushButton#dangerGhostButton:disabled {{
-    color: {palette.text_dim};
-    background-color: transparent;
-    border-color: transparent;
-}}
-
-QLabel#cardTitle {{
-    font-size: 15px;
+QPushButton#segmentedButton[active="true"],
+QPushButton#segmentedButton:checked {{
+    background-color: {p.bg_card};
+    border-color: {p.border_card};
+    color: {p.text_primary};
     font-weight: 600;
-    color: {palette.text_primary};
-}}
-
-QLabel#saveStatusLabel {{
-    color: {palette.text_secondary};
-    font-size: 12px;
-}}
-
-QLabel#saveStatusLabel[status="muted"] {{
-    color: {palette.text_muted};
-}}
-
-QLabel#saveStatusLabel[status="success"] {{
-    color: {palette.success};
-    font-weight: 600;
-}}
-
-QLabel#saveStatusLabel[status="warning"] {{
-    color: {palette.warning};
-    font-weight: 600;
-}}
-
-QLabel#saveStatusLabel[status="danger"] {{
-    color: {palette.danger};
-    font-weight: 600;
-}}
-
-QFrame#surfaceCard[clickable="true"]:hover, QFrame#statCard[clickable="true"]:hover {{
-    border-color: {palette.accent};
-    background-color: {palette.bg_card_hover};
-}}
-
-QSplitter::handle {{
-    background-color: {palette.border_subtle};
-    border-radius: 2px;
-}}
-
-QSplitter::handle:hover {{
-    background-color: {palette.accent};
 }}
 """
 
 
-def status_color(status: str, palette: Palette | None = None) -> str:
-    """Return a semantic hex color token for a status key or localized label."""
-    tokens = palette or THEME
+def _combo_indicator(assets: dict[str, str]) -> str:
+    if not assets:
+        return ""
+    return f"""
+QComboBox {{ padding-right: 30px; }}
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 26px;
+    border: 0;
+}}
+QComboBox::down-arrow {{
+    image: url("{assets['arrow-down']}");
+    width: 14px;
+    height: 14px;
+}}
+QComboBox::down-arrow:disabled {{ image: url("{assets['arrow-down-disabled']}"); }}
+"""
+
+
+def _checkbox_indicator(p: Palette, assets: dict[str, str]) -> str:
+    if not assets:
+        return ""
+    return f"""
+QCheckBox::indicator {{
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1px solid {p.border_hover};
+    background-color: {p.bg_input};
+}}
+QCheckBox::indicator:hover {{ border-color: {p.accent}; }}
+QCheckBox::indicator:checked {{
+    background-color: {p.accent_fill};
+    border-color: {p.accent_fill};
+    image: url("{assets['check']}");
+}}
+QCheckBox::indicator:checked:hover {{
+    background-color: {p.accent_fill};
+    border-color: {p.border_focus};
+}}
+QCheckBox::indicator:indeterminate {{
+    background-color: {p.accent};
+    border-color: {p.accent};
+}}
+QCheckBox::indicator:disabled {{
+    border-color: {p.border_subtle};
+    background-color: {p.bg_surface};
+}}
+QCheckBox::indicator:checked:disabled {{
+    background-color: {p.bg_card};
+    border-color: {p.border_subtle};
+    image: url("{assets['check-disabled']}");
+}}
+"""
+
+
+def _inputs(p: Palette, assets: dict[str, str]) -> str:
+    return f"""
+/* ================= Inputs ================= */
+QLineEdit, QComboBox, QPlainTextEdit, QTextEdit {{
+    placeholder-text-color: {p.text_muted};
+    background-color: {p.bg_input};
+    color: {p.text_primary};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['md']}px;
+    padding: 6px 10px;
+    selection-background-color: {p.bg_selection};
+    selection-color: {p.text_selection};
+}}
+QLineEdit:hover, QComboBox:hover, QPlainTextEdit:hover, QTextEdit:hover {{
+    border-color: {p.border_hover};
+}}
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
+    border-color: {p.border_focus};
+}}
+QLineEdit:disabled, QComboBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled {{
+    color: {p.text_dim};
+    background-color: {p.bg_surface};
+    border-color: {p.border_subtle};
+}}
+QLineEdit[readOnly="true"], QPlainTextEdit[readOnly="true"] {{
+    background-color: {p.bg_inset};
+    color: {p.text_secondary};
+}}
+QLineEdit#searchField {{
+    padding-left: 32px;
+    border-radius: {RADIUS['md']}px;
+}}
+{_combo_indicator(assets)}
+QComboBox QAbstractItemView {{
+    background-color: {p.bg_raised};
+    color: {p.text_secondary};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['md']}px;
+    padding: 6px;
+    selection-background-color: {p.bg_selection};
+    selection-color: {p.text_selection};
+    outline: 0;
+}}
+QComboBox QAbstractItemView::item {{
+    padding: 7px 10px;
+    border-radius: {RADIUS['sm']}px;
+    min-height: 22px;
+}}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+    width: 0;
+    border: 0;
+    background: transparent;
+}}
+/* Checkboxes and radios */
+QCheckBox, QRadioButton {{
+    spacing: 8px;
+    color: {p.text_secondary};
+}}
+QCheckBox:hover, QRadioButton:hover {{ color: {p.text_primary}; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {p.text_dim}; }}
+{_checkbox_indicator(p, assets)}
+QRadioButton::indicator {{
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    border: 1px solid {p.border_hover};
+    background-color: {p.bg_input};
+}}
+QRadioButton::indicator:hover {{ border-color: {p.accent}; }}
+QRadioButton::indicator:checked {{
+    background-color: {p.accent};
+    border-color: {p.accent};
+}}
+/* Sliders */
+QSlider::groove:horizontal {{
+    height: 4px;
+    border-radius: 2px;
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+}}
+QSlider::sub-page:horizontal {{
+    background-color: {p.accent};
+    border-radius: 2px;
+}}
+QSlider::handle:horizontal {{
+    width: 14px;
+    height: 14px;
+    margin: -6px 0;
+    border-radius: 7px;
+    background-color: {p.text_primary};
+    border: 2px solid {p.accent};
+}}
+"""
+
+
+def _tree_indicators(assets: dict[str, str]) -> str:
+    if not assets:
+        return ""
+    return f"""
+QTreeView::branch {{ background: transparent; }}
+QTreeView::branch:has-children:!has-siblings:closed,
+QTreeView::branch:has-children:has-siblings:closed {{
+    image: url("{assets['branch-closed']}");
+}}
+QTreeView::branch:has-children:!has-siblings:open,
+QTreeView::branch:has-children:has-siblings:open {{
+    image: url("{assets['branch-open']}");
+}}
+"""
+
+
+def _views(p: Palette, assets: dict[str, str]) -> str:
+    return f"""
+/* ================= Data views ================= */
+QTreeView, QTreeWidget, QTableWidget, QListWidget {{
+    background-color: {p.bg_inset};
+    color: {p.text_secondary};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['lg']}px;
+    padding: 4px;
+    alternate-background-color: {p.bg_alt_row};
+    gridline-color: transparent;
+    selection-background-color: {p.bg_selection};
+    selection-color: {p.text_selection};
+    outline: 0;
+}}
+QTreeView:focus, QTreeWidget:focus, QTableWidget:focus, QListWidget:focus {{
+    border-color: {p.border_focus};
+}}
+QTreeView::item, QTreeWidget::item, QTableWidget::item, QListWidget::item {{
+    padding: 6px 8px;
+    border-radius: {RADIUS['sm']}px;
+}}
+QTreeView::item:hover, QTreeWidget::item:hover,
+QTableWidget::item:hover, QListWidget::item:hover {{
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
+}}
+QTreeView::item:selected, QTreeWidget::item:selected,
+QTableWidget::item:selected, QListWidget::item:selected {{
+    background-color: {p.bg_selection};
+    color: {p.text_selection};
+}}
+{_tree_indicators(assets)}
+QHeaderView {{ background-color: transparent; }}
+QHeaderView::section {{
+    background-color: transparent;
+    color: {p.text_muted};
+    border: 0;
+    border-bottom: 1px solid {p.border_subtle};
+    padding: 8px 10px;
+    font-weight: 600;
+    font-size: {TYPE['micro']}px;
+    letter-spacing: 0.5px;
+}}
+QHeaderView::section:hover {{ color: {p.text_primary}; }}
+QHeaderView::section:first {{ border-top-left-radius: {RADIUS['md']}px; }}
+QHeaderView::section:last {{ border-top-right-radius: {RADIUS['md']}px; }}
+QTableCornerButton::section {{ background: transparent; border: 0; }}
+QTreeWidget#taskQueueList, QTreeWidget#taskAlbumList {{
+    background-color: {p.bg_inset};
+}}
+QListWidget#albumFilesList {{
+    background-color: {p.bg_inset};
+    font-family: {FONT_MONO};
+    font-size: {TYPE['caption']}px;
+}}
+QPlainTextEdit#taskLog {{
+    background-color: {p.bg_inset};
+    font-family: {FONT_MONO};
+    font-size: {TYPE['caption']}px;
+    color: {p.text_secondary};
+}}
+QPlainTextEdit#taskAlbumReason {{
+    background-color: {p.warning_bg};
+    border-color: {rgba(p.warning, 0.35)};
+    color: {p.text_primary};
+}}
+QListWidget#settingsNav {{
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+    outline: 0;
+}}
+QListWidget#settingsNav::item {{
+    border-radius: {RADIUS['md']}px;
+    padding: 9px 12px;
+    margin: 2px 0;
+    color: {p.text_muted};
+    font-weight: 500;
+    min-height: 26px;
+}}
+QListWidget#settingsNav::item:hover {{
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
+}}
+QListWidget#settingsNav::item:selected {{
+    background-color: {p.accent_soft};
+    color: {p.text_primary};
+    font-weight: 600;
+}}
+"""
+
+
+def _feedback(p: Palette) -> str:
+    return f"""
+/* ================= Progress & tabs ================= */
+QProgressBar {{
+    background-color: {p.bg_inset};
+    border: 0;
+    border-radius: 3px;
+    min-height: 6px;
+    max-height: 6px;
+    text-align: center;
+    color: transparent;
+    font-size: 1px;
+}}
+QProgressBar::chunk {{
+    background-color: {p.accent};
+    border-radius: 3px;
+}}
+QTabWidget::pane {{
+    border: 0;
+    background: transparent;
+    padding: 0;
+    margin-top: 6px;
+}}
+QTabBar::tab {{
+    background-color: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: {p.text_muted};
+    padding: 7px 14px;
+    margin-right: 6px;
+    font-weight: 600;
+    font-size: {TYPE['body']}px;
+}}
+QTabBar::tab:hover {{ color: {p.text_primary}; }}
+QTabBar::tab:selected {{
+    color: {p.text_primary};
+    border-bottom: 2px solid {p.accent};
+}}
+"""
+
+
+def _chrome(p: Palette) -> str:
+    return f"""
+/* ================= Scrollbars ================= */
+QScrollBar:vertical {{
+    background-color: transparent;
+    width: 12px;
+    margin: 2px;
+}}
+QScrollBar::handle:vertical {{
+    background-color: {p.border_card};
+    border-radius: 4px;
+    min-height: 32px;
+}}
+QScrollBar::handle:vertical:hover {{ background-color: {p.border_hover}; }}
+QScrollBar:horizontal {{
+    background-color: transparent;
+    height: 12px;
+    margin: 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background-color: {p.border_card};
+    border-radius: 4px;
+    min-width: 32px;
+}}
+QScrollBar::handle:horizontal:hover {{ background-color: {p.border_hover}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{
+    width: 0;
+    height: 0;
+    border: 0;
+    background: transparent;
+}}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+
+/* ================= Overlays ================= */
+QMenu {{
+    background-color: {p.bg_raised};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['lg']}px;
+    padding: 6px;
+}}
+QMenu::item {{
+    padding: 7px 14px;
+    border-radius: {RADIUS['sm']}px;
+    color: {p.text_secondary};
+}}
+QMenu::item:selected {{
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
+}}
+QMenu::item:disabled {{ color: {p.text_dim}; }}
+QMenu::separator {{
+    height: 1px;
+    background-color: {p.border_subtle};
+    margin: 5px 8px;
+}}
+QToolTip {{
+    background-color: {p.bg_raised};
+    color: {p.text_primary};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['md']}px;
+    padding: 7px 10px;
+    font-size: {TYPE['caption']}px;
+}}
+QDialog, QMessageBox, QInputDialog {{ background-color: {p.bg_surface}; }}
+QMessageBox QLabel {{ color: {p.text_secondary}; }}
+QMessageBox QPushButton, QDialogButtonBox QPushButton {{ min-width: 88px; }}
+
+/* ================= Status bar & misc ================= */
+QStatusBar {{
+    background-color: {p.bg_sidebar};
+    color: {p.text_muted};
+    border-top: 1px solid {p.border_subtle};
+    font-size: {TYPE['caption']}px;
+}}
+QStatusBar::item {{ border: 0; }}
+QPushButton#statusDetailButton {{
+    min-height: 24px;
+    padding: 0 8px;
+    background-color: transparent;
+    border-color: transparent;
+    color: {p.text_muted};
+}}
+QPushButton#statusDetailButton:hover {{ color: {p.text_primary}; }}
+QPushButton#statusDetailButton:focus {{ border-color: {p.border_focus}; }}
+QSplitter::handle {{ background-color: {p.border_subtle}; }}
+QSplitter::handle:hover {{ background-color: {p.accent}; }}
+"""
+
+
+def _semantics(p: Palette) -> str:
+    return f"""
+/* ================= Semantic pills & inline status ================= */
+QLabel#statusPill {{
+    border-radius: 9px;
+    padding: 2px 10px;
+    font-size: {TYPE['micro']}px;
+    font-weight: 600;
+}}
+QLabel#statusPill[status="success"] {{
+    color: {p.success_text};
+    background-color: {p.success_bg};
+    border: 1px solid {rgba(p.success, 0.3)};
+}}
+QLabel#statusPill[status="warning"] {{
+    color: {p.warning_text};
+    background-color: {p.warning_bg};
+    border: 1px solid {rgba(p.warning, 0.3)};
+}}
+QLabel#statusPill[status="danger"] {{
+    color: {p.danger_text};
+    background-color: {p.danger_bg};
+    border: 1px solid {rgba(p.danger, 0.3)};
+}}
+QLabel#statusPill[status="info"] {{
+    color: {p.info_text};
+    background-color: {p.info_bg};
+    border: 1px solid {rgba(p.info, 0.3)};
+}}
+QLabel#statusPill[status="neutral"] {{
+    color: {p.text_muted};
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+}}
+QLabel#statusPill[status="accent"] {{
+    color: {p.accent_on_surface};
+    background-color: {p.accent_soft};
+    border: 1px solid {rgba(p.accent, 0.3)};
+}}
+QLabel#actionCardBadge {{
+    background-color: {p.bg_inset};
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 8px;
+    border: 1px solid {p.border_subtle};
+}}
+QLabel#actionCardIcon {{ font-size: 18px; }}
+QLabel#configStatus {{ font-size: {TYPE['caption']}px; }}
+QLabel#configStatus[status="danger"] {{ color: {p.danger_text}; font-weight: 600; }}
+QLabel#configStatus[status="warning"] {{ color: {p.warning_text}; font-weight: 600; }}
+QLabel#configStatus[status="success"] {{ color: {p.success_text}; }}
+QLabel#envStatus {{ font-size: {TYPE['caption']}px; font-weight: 600; }}
+QLabel#envStatus[status="ok"] {{ color: {p.success_text}; }}
+QLabel#envStatus[status="warn"] {{ color: {p.warning_text}; }}
+QLabel#envStatus[status="muted"] {{ color: {p.text_muted}; }}
+QLabel#captionCount {{ font-size: {TYPE['caption']}px; font-family: {FONT_MONO}; }}
+QLabel#captionCount[over_limit="true"] {{ color: {p.danger_text}; font-weight: 600; }}
+QLabel#captionCount[over_limit="false"] {{ color: {p.text_muted}; }}
+QLabel#saveStatusLabel {{ font-size: {TYPE['caption']}px; }}
+QLabel#saveStatusLabel[status="muted"] {{ color: {p.text_muted}; }}
+QLabel#saveStatusLabel[status="success"] {{ color: {p.success_text}; font-weight: 600; }}
+QLabel#saveStatusLabel[status="warning"] {{ color: {p.warning_text}; font-weight: 600; }}
+QLabel#saveStatusLabel[status="danger"] {{ color: {p.danger_text}; font-weight: 600; }}
+"""
+
+
+def build_stylesheet(palette: Palette | str = THEME) -> str:
+    """Generate the complete Qt stylesheet for the given palette."""
+    if isinstance(palette, str):
+        palette = LIGHT_PALETTE if palette.lower() == "light" else DARK_PALETTE
+    assets = stylesheet_assets(palette)
+    return "".join(
+        (
+            _base(palette),
+            _typography(palette),
+            _surfaces(palette),
+            _sidebar(palette),
+            _buttons(palette),
+            _inputs(palette, assets),
+            _views(palette, assets),
+            _feedback(palette),
+            _chrome(palette),
+            _semantics(palette),
+        )
+    )
+
+
+# --------------------------------------------------------------------------
+# Status mapping
+# --------------------------------------------------------------------------
+_DANGER_KEYS = {
+    "FAILED", "CORRUPT", "DANGER", "ERROR", "失败", "损坏的上传记录", "停止/失败",
+}
+_WARNING_KEYS = {
+    "PARTIAL", "DEFERRED", "UNKNOWN", "INTERRUPTED", "NEEDS_REVIEW",
+    "PREPARED", "SUBMITTED", "WARNING",
+    "部分完成", "暂缓", "待核对", "已中断", "待确认 / 尚未完成发送",
+    "已提交 / 等待确认", "未确认 / 禁止自动重试", "Telegram 已确认 / 本地断点待修复",
+}
+_ACTIVE_KEYS = {"RUNNING", "PREPARING", "INFO", "上传中", "准备中", "待上传"}
+_MUTED_KEYS = {"SKIPPED", "MUTED", "已跳过"}
+_PENDING_KEYS = {"PENDING", "等待中", "等待验证"}
+_SUCCESS_KEYS = {"COMPLETED", "CONFIRMED", "SUCCESS", "已完成", "成功"}
+
+
+def status_tone(status: str) -> str:
+    """Classify a status label into ``success`` / ``warning`` / ``danger`` / ``active`` / ``muted`` / ``pending``."""
     key = str(status or "").strip()
     if key.endswith(" · 已排除"):
-        base = key[:-len(" · 已排除")].strip()
+        base = key[: -len(" · 已排除")].strip()
         if base == "待上传":
-            return tokens.text_muted
+            return "muted"
         key = base
     upper = key.upper()
-    if upper in {"COMPLETED", "CONFIRMED", "SUCCESS"} or key in {"已完成", "成功"}:
-        return tokens.success
-    if upper in {"FAILED", "CORRUPT", "DANGER", "ERROR"} or key in {"失败", "损坏的上传记录", "停止/失败"}:
-        return tokens.danger
-    if (
-        upper in {"PARTIAL", "DEFERRED", "UNKNOWN", "INTERRUPTED", "NEEDS_REVIEW", "PREPARED", "SUBMITTED", "WARNING"}
-        or key in {
-            "部分完成", "暂缓", "待核对", "已中断", "待确认 / 尚未完成发送",
-            "已提交 / 等待确认", "未确认 / 禁止自动重试", "Telegram 已确认 / 本地断点待修复",
-        }
-        or key.startswith("冷却中")
-    ):
-        return tokens.warning
-    if upper in {"RUNNING", "PREPARING", "INFO"} or key in {"上传中", "准备中", "待上传"}:
-        return tokens.accent_hover
-    if upper in {"SKIPPED", "MUTED"} or key in {"已跳过"}:
-        return tokens.text_muted
-    if upper == "PENDING" or key in {"等待中"}:
-        return tokens.text_secondary
-    return tokens.text_secondary
+    if upper in _SUCCESS_KEYS or key in _SUCCESS_KEYS:
+        return "success"
+    if upper in _DANGER_KEYS or key in _DANGER_KEYS:
+        return "danger"
+    if upper in _WARNING_KEYS or key in _WARNING_KEYS or key.startswith("冷却中"):
+        return "warning"
+    if upper in _ACTIVE_KEYS or key in _ACTIVE_KEYS:
+        return "active"
+    if upper in _MUTED_KEYS or key in _MUTED_KEYS:
+        return "muted"
+    if upper in _PENDING_KEYS or key in _PENDING_KEYS:
+        return "pending"
+    return "pending"
+
+
+def status_color(status: str, palette: Palette | None = None) -> str:
+    """Return a readable foreground colour token for a status key or label."""
+    tokens = palette or THEME
+    return {
+        "success": tokens.success_text,
+        "danger": tokens.danger_text,
+        "warning": tokens.warning_text,
+        "active": tokens.accent_on_surface,
+        "muted": tokens.text_muted,
+        "pending": tokens.text_secondary,
+    }[status_tone(status)]
 
 
 def initialize_theme(application, preferences):
     """Restore theme tokens before creating widgets or generating icons."""
     set_theme_mode(preferences.theme_mode)
+    application.setStyle("Fusion")
+    apply_theme(application)
+    _apply_base_font(application)
+
+
+def apply_theme(application):
+    from PySide6.QtGui import QColor, QPalette
+
+    palette = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: THEME.bg_base,
+        QPalette.ColorRole.WindowText: THEME.text_secondary,
+        QPalette.ColorRole.Base: THEME.bg_input,
+        QPalette.ColorRole.AlternateBase: THEME.bg_alt_row,
+        QPalette.ColorRole.Text: THEME.text_primary,
+        QPalette.ColorRole.Button: THEME.bg_card,
+        QPalette.ColorRole.ButtonText: THEME.text_primary,
+        QPalette.ColorRole.Highlight: THEME.bg_selection,
+        QPalette.ColorRole.HighlightedText: THEME.text_selection,
+        QPalette.ColorRole.PlaceholderText: THEME.text_muted,
+        QPalette.ColorRole.Link: THEME.accent_on_surface,
+    }
+    for role, color in roles.items():
+        palette.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText, QPalette.ColorRole.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(THEME.text_dim))
+    application.setPalette(palette)
     application.setStyleSheet(build_stylesheet(THEME))
 
 
-APP_STYLE = build_stylesheet()
+def _apply_base_font(application) -> None:
+    """Normalise the platform UI font so both desktop targets share one scale."""
+    from PySide6.QtGui import QFont
+
+    font = QFont()
+    font.setPixelSize(TYPE["body"])
+    application.setFont(font)
+
+
+def __getattr__(name: str):
+    """Lazily expose the historic ``APP_STYLE`` constant.
+
+    Building the stylesheet writes glyph assets to disk, so it must not happen
+    at import time -- Qt may not have a GUI application yet.
+    """
+    if name == "APP_STYLE":
+        return build_stylesheet()
+    raise AttributeError(name)
+
 
 __all__ = [
-    "THEME",
-    "Palette",
-    "DARK_PALETTE",
-    "LIGHT_PALETTE",
-    "DynamicTheme",
-    "get_current_theme_mode",
-    "set_theme_mode",
-    "toggle_theme",
-    "status_color",
     "APP_STYLE",
-    "build_stylesheet",
-    "initialize_theme",
+    "CONTROL_HEIGHT",
+    "DARK_PALETTE",
+    "DynamicTheme",
     "FONT_FAMILY",
+    "FONT_MONO",
+    "LIGHT_PALETTE",
+    "Palette",
+    "RADIUS",
+    "SPACE",
+    "THEME",
+    "TYPE",
+    "build_stylesheet",
+    "get_current_theme_mode",
+    "hex_to_rgb",
+    "initialize_theme",
+    "mix",
+    "rgba",
+    "set_theme_mode",
+    "status_color",
+    "status_tone",
+    "toggle_theme",
 ]

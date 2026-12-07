@@ -23,7 +23,9 @@ from ..config_service import (
     get_cfg as _cfg,
     write_config_values as _write_config_values,
 )
-from ..icons import get_svg_icon
+from ..components.primitives import ElidedLabel, PageHeader
+from ..icons import get_svg_icon, set_themed_icon
+from ..theme import SPACE, THEME
 from ..settings import (
     AdvancedPanel,
     EnvironmentLicensePanel,
@@ -55,37 +57,31 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self.can_save = can_save or (lambda: True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(14)
+        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
+        layout.setSpacing(SPACE["md"])
 
-        # Header with Title and Config Status
-        header = QHBoxLayout()
-        header.setSpacing(16)
-        title = QLabel("设置与系统选项")
-        title.setObjectName("pageTitle")
-        header.addWidget(title)
+        header = PageHeader("系统", "设置与诊断", "所有更改在点击“保存更改”后写入 config.toml。")
+        layout.addWidget(header)
 
-        self.config_status = QLabel()
+        self.config_status = ElidedLabel()
         self.config_status.setObjectName("configStatus")
-        self.config_status.setWordWrap(True)
-        header.addWidget(self.config_status, 1, Qt.AlignmentFlag.AlignVCenter)
-        layout.addLayout(header)
+        layout.addWidget(self.config_status)
 
         # Main 2-level content container
         body_layout = QHBoxLayout()
         body_layout.setContentsMargins(0, 0, 0, 0)
-        body_layout.setSpacing(20)
+        body_layout.setSpacing(SPACE["md"])
 
         # Left sub-navigation
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("settingsNav")
-        self.nav_list.setFixedWidth(160)
-        self.nav_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.nav_list.setFixedWidth(168)
+        self.nav_list.setAccessibleName("设置分类")
         self.nav_list.setIconSize(QSize(16, 16))
 
         for label, icon_name in self.SETTINGS_CATEGORIES:
             item = QListWidgetItem(label)
-            item.setIcon(get_svg_icon(icon_name, 16, 16))
+            item.setIcon(get_svg_icon(icon_name, size=16, selected_color=THEME.text_primary))
             self.nav_list.addItem(item)
 
         body_layout.addWidget(self.nav_list)
@@ -94,7 +90,7 @@ class SettingsPage(QWidget):
         right_container = QWidget()
         right_layout = QVBoxLayout(right_container)
         right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(12)
+        right_layout.setSpacing(SPACE["sm"])
 
         self.stack = QStackedWidget()
         self.general_panel = GeneralPanel(self)
@@ -128,13 +124,12 @@ class SettingsPage(QWidget):
 
         # Bottom right action bar
         actions_bar = QHBoxLayout()
-        actions_bar.setContentsMargins(0, 4, 0, 0)
-        actions_bar.setSpacing(10)
+        actions_bar.setContentsMargins(0, SPACE["2xs"], 0, 0)
+        actions_bar.setSpacing(SPACE["xs"])
 
-        self.save_status_label = QLabel()
+        self.save_status_label = ElidedLabel()
         self.save_status_label.setObjectName("saveStatusLabel")
-        actions_bar.addWidget(self.save_status_label)
-        actions_bar.addStretch(1)
+        actions_bar.addWidget(self.save_status_label, 1)
 
         self.btn_revert = QPushButton("恢复")
         self.btn_revert.setObjectName("secondaryButton")
@@ -236,10 +231,15 @@ class SettingsPage(QWidget):
         self.storage_panel.refresh_cache_stats()
 
     def refresh_theme(self):
+        for button in self.findChildren(QPushButton):
+            spec = getattr(button, "_theme_icon", None)
+            if spec is not None:
+                name, size, color = spec
+                set_themed_icon(button, name, size, color=color)
         for idx, (_, icon_name) in enumerate(self.SETTINGS_CATEGORIES):
             item = self.nav_list.item(idx)
             if item is not None:
-                item.setIcon(get_svg_icon(icon_name, 16, 16))
+                item.setIcon(get_svg_icon(icon_name, size=16, selected_color=THEME.text_primary))
 
     def refresh(self, update_cache: bool = False):
         if config_service._CONFIG_ERROR:

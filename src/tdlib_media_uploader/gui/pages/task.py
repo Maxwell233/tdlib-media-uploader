@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QTreeWidget,
@@ -34,7 +33,8 @@ from PySide6.QtWidgets import (
 from ...core.filesystem import stable_path
 from ...core.models import AlbumSettledEvent, BatchStatus
 from ...upload.queue import ACTIVE, RECOVERABLE, AlbumStatus, TaskStatus, album_outcome_from_result
-from ..theme import status_color
+from ..components.primitives import ElidedLabel, EmptyState, PageHeader, Panel, ProgressRail
+from ..theme import SPACE, status_color
 from ..tools import format_eta, format_size, kind_label
 
 
@@ -87,14 +87,11 @@ class TaskPage(QWidget):
         self._has_transfer = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 14, 22, 14)
-        layout.setSpacing(8)
+        layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
+        layout.setSpacing(SPACE["sm"])
 
-        title_row = QHBoxLayout()
-        self.title = QLabel("任务中心")
-        self.title.setObjectName("pageTitle")
-        title_row.addWidget(self.title)
-        title_row.addStretch(1)
+        header = PageHeader("工作区", "任务中心", "队列顺序、当前传输与 Album 明细。")
+        self.title = header.title
         self.stop_button = QPushButton("安全停止")
         self.stop_button.setObjectName("secondaryButton")
         self.stop_button.setToolTip("当前 Album 发送完并保存断点后停止")
@@ -102,47 +99,45 @@ class TaskPage(QWidget):
         self.immediate_stop_button = QPushButton("立即中断")
         self.immediate_stop_button.setObjectName("dangerButton")
         self.immediate_stop_button.clicked.connect(self.immediate_stop_requested)
-        title_row.addWidget(self.stop_button)
-        title_row.addWidget(self.immediate_stop_button)
-        layout.addLayout(title_row)
+        header.actions.addWidget(self.stop_button)
+        header.actions.addWidget(self.immediate_stop_button)
+        layout.addWidget(header)
 
-        self.task_status = QLabel("无正在运行的任务")
+        transfer = Panel("当前传输", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
+        self.task_status = ElidedLabel("无正在运行的任务")
         self.task_status.setObjectName("valueLabel")
-        self.active_task_label = QLabel()
+        self.active_task_label = ElidedLabel()
         self.active_task_label.setObjectName("valueLabel")
-        self.album_label = QLabel()
+        self.album_label = ElidedLabel()
         self.album_label.setObjectName("mutedLabel")
-        self.transfer_notice = QLabel()
+        self.transfer_notice = ElidedLabel()
         self.transfer_notice.setObjectName("valueLabel")
-        self.attempt_label = QLabel()
+        self.attempt_label = ElidedLabel()
         self.attempt_label.setObjectName("mutedLabel")
-        self.metrics = QLabel()
-        self.metrics.setObjectName("mutedLabel")
-        self.preliminary_metrics = QLabel()
-        self.preliminary_metrics.setObjectName("mutedLabel")
-        for label in (
-            self.task_status, self.active_task_label, self.album_label, self.transfer_notice, self.attempt_label,
-            self.metrics, self.preliminary_metrics,
-        ):
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.metrics = ElidedLabel()
+        self.metrics.setObjectName("monoLabel")
+        self.preliminary_metrics = ElidedLabel()
+        self.preliminary_metrics.setObjectName("monoLabel")
         status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(SPACE["sm"])
         status_row.addWidget(self.active_task_label, 2)
         status_row.addWidget(self.task_status, 1)
-        layout.addLayout(status_row)
+        transfer.body.addLayout(status_row)
         group_status = QHBoxLayout()
-        group_status.setSpacing(10)
+        group_status.setContentsMargins(0, 0, 0, 0)
+        group_status.setSpacing(SPACE["sm"])
         group_status.addWidget(self.album_label, 1)
         group_status.addWidget(self.transfer_notice, 1)
-        layout.addLayout(group_status)
-        self.progress = QProgressBar()
+        transfer.body.addLayout(group_status)
+        self.progress = ProgressRail()
         self.progress.setRange(0, 1000)
         self.progress.setValue(0)
-        layout.addWidget(self.progress)
-        layout.addWidget(self.metrics)
-        layout.addWidget(self.attempt_label)
-        layout.addWidget(self.preliminary_metrics)
+        transfer.body.addWidget(self.progress)
+        transfer.body.addWidget(self.metrics)
+        transfer.body.addWidget(self.attempt_label)
+        transfer.body.addWidget(self.preliminary_metrics)
+        layout.addWidget(transfer)
         for widget in (
             self.stop_button, self.immediate_stop_button, self.active_task_label, self.album_label, self.transfer_notice,
             self.metrics, self.attempt_label, self.preliminary_metrics,
@@ -152,7 +147,8 @@ class TaskPage(QWidget):
         self.immediate_stop_button.setEnabled(False)
 
         body = QHBoxLayout()
-        body.setSpacing(18)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(SPACE["sm"])
         body.addWidget(self._build_queue(), 6)
         self.detail_tabs = QTabWidget()
         self.detail_tabs.setObjectName("taskDetailTabs")
@@ -201,6 +197,13 @@ class TaskPage(QWidget):
         self.albums.itemActivated.connect(self._open_album_details)
         self.album_views = QStackedWidget()
         self.album_views.addWidget(self.albums)
+        self.album_empty = EmptyState(
+            "task",
+            "没有可显示的 Album",
+            "在左侧选择一个任务，或等待队列开始执行。",
+        )
+        self.album_empty.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.album_views.addWidget(self.album_empty)
         layout.addWidget(self.album_views)
 
         self.album_details = QWidget()
@@ -211,12 +214,10 @@ class TaskPage(QWidget):
         controls = QHBoxLayout()
         back = QPushButton("返回列表")
         back.setObjectName("ghostButton")
-        back.clicked.connect(lambda: self.album_views.setCurrentWidget(self.albums))
+        back.clicked.connect(self._back_to_album_list)
         controls.addWidget(back)
-        self.album_details_title = QLabel()
+        self.album_details_title = ElidedLabel()
         self.album_details_title.setObjectName("valueLabel")
-        self.album_details_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.album_details_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         controls.addWidget(self.album_details_title, 1)
         details.addLayout(controls)
 
@@ -330,12 +331,11 @@ class TaskPage(QWidget):
             row.setToolTip(4, tooltip)
 
     def _build_queue(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 6, 0, 0)
-        layout.setSpacing(5)
+        page = Panel("", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
+        layout = page.body
         controls = QHBoxLayout()
-        controls.setSpacing(6)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(SPACE["2xs"])
         title = QLabel("上传队列")
         title.setObjectName("sectionTitle")
         controls.addWidget(title)
@@ -381,13 +381,18 @@ class TaskPage(QWidget):
         header.moveSection(2, 4)
         self.queue_list.itemSelectionChanged.connect(self._queue_selection_changed)
         self.queue_list.itemClicked.connect(self._open_row_menu)
-        layout.addWidget(self.queue_list, 1)
+        self.queue_empty = EmptyState(
+            "task",
+            "队列是空的",
+            "在“媒体上传”扫描目录并加入队列后，任务会出现在这里。",
+        )
+        self.queue_views = QStackedWidget()
+        self.queue_views.addWidget(self.queue_empty)
+        self.queue_views.addWidget(self.queue_list)
+        layout.addWidget(self.queue_views, 1)
 
-        self.queue_notice = QLabel()
+        self.queue_notice = ElidedLabel()
         self.queue_notice.setObjectName("mutedLabel")
-        self.queue_notice.setTextFormat(Qt.TextFormat.PlainText)
-        self.queue_notice.setWordWrap(True)
-        self.queue_notice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.queue_notice)
         actions = QHBoxLayout()
         actions.setSpacing(6)
@@ -603,10 +608,25 @@ class TaskPage(QWidget):
             entry.setToolTip(str(item.path))
             self.album_files.addItem(entry)
 
+    def _back_to_album_list(self):
+        view = self._show_album_list()
+        view.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _show_album_list(self):
+        view = self.albums if self.albums.topLevelItemCount() else self.album_empty
+        self.album_views.setCurrentWidget(view)
+        return view
+
+    def _sync_album_view(self):
+        """Show the guidance block while there is no Album row to inspect."""
+        if self.album_views.currentWidget() is not self.album_details or not self._selected_album():
+            self._show_album_list()
+
     def _render_albums(self, task):
         if task == self._displayed_task:
             self._update_album_controls()
             self._render_album_files()
+            self._sync_album_view()
             return
         selection = self._selected_album() if (
             task is not None and self._displayed_task is not None
@@ -644,6 +664,7 @@ class TaskPage(QWidget):
         self.albums.blockSignals(False)
         self._update_album_controls()
         self._render_album_files()
+        self._sync_album_view()
 
     @staticmethod
     def _apply_album_outcome(row, plan, outcome, confirmed):
@@ -722,6 +743,7 @@ class TaskPage(QWidget):
             if task.task_id == selected:
                 self.queue_list.setCurrentItem(row)
         self.queue_list.blockSignals(False)
+        self.queue_views.setCurrentWidget(self.queue_list if store.tasks else self.queue_empty)
         if scroll:
             self.queue_list.doItemsLayout()
             self.queue_list.verticalScrollBar().setValue(scroll)
@@ -942,6 +964,8 @@ class TaskPage(QWidget):
 
     def refresh_theme(self):
         """Re-apply dynamic theme styling."""
+        self.queue_empty.refresh_theme()
+        self.album_empty.refresh_theme()
         for row in self._queue_rows.values():
             state = row.data(1, Qt.ItemDataRole.UserRole) or row.text(1)
             row.setForeground(1, QColor(status_color(str(state))))
