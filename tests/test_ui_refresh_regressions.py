@@ -490,7 +490,11 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
             verify_render(window, f"{mode}-{row}")
         assert bar.currentMessage() == message
 
+        details_opened = False
+
         def verify_details(dialog):
+            nonlocal details_opened
+            details_opened = True
             assert dialog.findChild(QPlainTextEdit).toPlainText() == message
             paths = dialog.findChild(QListWidget)
             assert str(files[0]) in paths.item(0).text()
@@ -500,7 +504,9 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
             return 0
 
         window.sidebar.setCurrentRow(window.sidebar_rows["inflight"])
-        window.inflight_page.table.selectRow(0)
+        window.inflight_page.table.setCurrentCell(0, 0)
+        assert window.inflight_page.detail_button.isEnabled()
         with monkeypatch.context() as scoped:
             scoped.setattr(QDialog, "exec", verify_details)
             window.inflight_page.detail_button.click()
+        assert details_opened
