@@ -83,7 +83,7 @@ class StatCard(QFrame):
         self.value_label.setObjectName(value_object_name)
         layout.addWidget(self.value_label)
 
-        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label = QLabel(subtitle, content)
         self.subtitle_label.setObjectName("mutedLabel")
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setVisible(bool(subtitle))
