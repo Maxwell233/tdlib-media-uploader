@@ -34,6 +34,7 @@ class UiPreferences:
         self.theme_mode = "dark"
         self.target_labels: dict[str, dict[str, str]] = {}
         self.recent_targets: list[dict] = []
+        self.pinned_groups: dict[int, str] = {}
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(value, dict) or value.get("schema_version", 1) != 1:
@@ -63,6 +64,15 @@ class UiPreferences:
                         self.recent_targets.append(target)
                     if len(self.recent_targets) == MAX_RECENT_TARGETS:
                         break
+            pinned = value.get("pinned_groups")
+            if isinstance(pinned, dict):
+                for raw_id, title in pinned.items():
+                    try:
+                        chat_id = int(raw_id)
+                    except ValueError:
+                        continue
+                    if chat_id < 0 and isinstance(title, str):
+                        self.pinned_groups[chat_id] = title.strip() or str(chat_id)
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as exc:
@@ -74,6 +84,8 @@ class UiPreferences:
             payload["target_labels"] = dict(self.target_labels)
         if self.recent_targets:
             payload["recent_targets"] = self.recent_targets
+        if self.pinned_groups:
+            payload["pinned_groups"] = self.pinned_groups
         return payload
 
     def save_theme(self, mode):
@@ -147,6 +159,26 @@ class UiPreferences:
         except (OSError, RuntimeError) as error:
             self.recent_targets = previous
             write_app_log("WARNING", f"保存最近 Telegram 目标失败：{error}", source="gui/preferences")
+
+    def set_group_pinned(self, chat_id: int, title: str, *, pinned: bool) -> None:
+        if self.error:
+            raise ValueError(self.error)
+        if chat_id >= 0:
+            raise ValueError("群组 Chat ID 必须为负整数")
+        previous = self.pinned_groups
+        updated = previous.copy()
+        if pinned:
+            updated[chat_id] = title.strip() or str(chat_id)
+        else:
+            updated.pop(chat_id, None)
+        if updated == previous:
+            return
+        self.pinned_groups = updated
+        try:
+            atomic_write_json(self.path, self._payload())
+        except Exception:
+            self.pinned_groups = previous
+            raise
 
     def format_target_summary(self, target: Mapping[str, Any] | None) -> str:
         """Format a compact target string preferring cached names with numeric fallback."""

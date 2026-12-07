@@ -222,6 +222,7 @@ class _PreparedBatch:
     ambiguous: bool = False
     confirmed_recovery_failed: bool = False
     batch_result: UploadBatchResult | None = None
+    pause_on_failure: bool = True
     managed_processed_paths: tuple[Path, ...] = ()
     prepared_media: PreparedMedia | None = None
     remote_album: Any = None
@@ -514,6 +515,7 @@ class UploadEngine:
         tuple[MediaItem, ...],
         tuple[MediaItem, ...],
         tuple[MediaItem, ...],
+        tuple[MediaItem, ...],
         tuple[str, ...],
     ]:
         """Normalize plain strategy output or an item-aware build result."""
@@ -522,6 +524,7 @@ class UploadEngine:
             contents = tuple(value.contents)
             deferred = tuple(value.deferred_items)
             failed = tuple(value.failed_items)
+            size_limited = tuple(value.size_limited_items)
             explicit_ready = value.ready_items
             if explicit_ready is None:
                 excluded = {_item_key(item) for item in (*deferred, *failed)}
@@ -536,6 +539,7 @@ class UploadEngine:
             ready = tuple(plan.pending_items)
             deferred = ()
             failed = ()
+            size_limited = ()
             errors = ()
 
         pending_keys = [_item_key(item) for item in plan.pending_items]
@@ -559,13 +563,16 @@ class UploadEngine:
         ready_keys = {_item_key(item) for item in ready}
         deferred_keys = {_item_key(item) for item in deferred}
         failed_keys = {_item_key(item) for item in failed}
+        size_limited_keys = {_item_key(item) for item in size_limited}
+        if len(size_limited_keys) != len(size_limited) or not size_limited_keys <= failed_keys:
+            raise ValueError("内容构建结果的 size_limited_items 必须是 failed_items 的子集")
         if ready_keys & deferred_keys or ready_keys & failed_keys or deferred_keys & failed_keys:
             raise ValueError("内容构建结果的 item outcome 不能重叠")
         if ready_keys | deferred_keys | failed_keys != pending_set:
             raise ValueError("内容构建结果没有覆盖全部 Album 待上传项")
         if len(contents) != len(ready):
             raise ValueError("策略生成的 Telegram 内容数量必须与 ready_items 数量一致")
-        return contents, ready, deferred, failed, errors
+        return contents, ready, deferred, failed, size_limited, errors
 
     def _prepare_plan(
         self,
@@ -758,18 +765,21 @@ class UploadEngine:
             defer_reason = "; ".join(
                 reason for path, reason in preflight_result.reasons if path in deferred_paths
             )
+            blocking_failure = len(preflight_failed) > len(preflight_result.size_limited_items)
             if preflight_failed:
                 failed_reason = failed_reason or "预检失败"
-                errors.append(f"Album {plan.key} 预检失败：{failed_reason}")
+                action = "预检失败" if blocking_failure else "跳过超限文件"
+                errors.append(f"Album {plan.key} {action}：{failed_reason}")
             if preflight_deferrals and defer_reason:
                 errors.append(f"Album {plan.key} 预检暂缓：{defer_reason}")
-            if preflight_failed and (strict_order or not current_plan.pending_items):
+            if preflight_failed and (not current_plan.pending_items or (strict_order and blocking_failure)):
                 return _PreparedBatch(
                     plan=plan,
                     errors=errors,
                     plan_deferred=plan_deferred,
                     preflight_failed=preflight_failed,
                     preflight_deferred=preflight_deferred,
+                    pause_on_failure=blocking_failure or bool(plan_deferred),
                     batch_result=UploadBatchResult(
                         plan.key,
                         BatchStatus.FAILED,
@@ -858,20 +868,28 @@ class UploadEngine:
                 ready_items,
                 build_deferred,
                 build_failed,
+                build_size_limited,
                 build_errors,
             ) = self._normalize_content_result(built_contents, effective_plan)
             batch_deferred = tuple((*plan_deferred, *build_deferred))
+            blocking_failure = len(build_failed) > len(build_size_limited)
+            build_action = (
+                "跳过超限文件"
+                if build_size_limited and not blocking_failure and not build_deferred
+                else "内容构建提示"
+            )
             for build_error in build_errors:
-                errors.append(f"Album {plan.key} 内容构建提示：{build_error}")
-            build_failed_stop = bool(build_failed and (not ready_items or strict_order))
-            build_deferred_stop = bool(not build_failed and (not ready_items or (strict_order and build_deferred)))
+                errors.append(f"Album {plan.key} {build_action}：{build_error}")
+            build_failed_stop = bool(build_failed and (not ready_items or (strict_order and blocking_failure)))
+            build_deferred_stop = bool(not ready_items or (strict_order and build_deferred))
             if build_failed_stop or build_deferred_stop:
                 self._cleanup_unconfirmed_staging(
                     plan, run_context.stager, effective_plan, run_context, errors,
                 )
-                if build_failed:
+                if build_failed_stop:
                     message = "; ".join(build_errors) or "内容构建失败"
-                    errors.append(f"Album {plan.key} 内容构建失败：{message}")
+                    if blocking_failure or not build_errors:
+                        errors.append(f"Album {plan.key} 内容构建失败：{message}")
                     return _PreparedBatch(
                         plan=plan,
                         errors=errors,
@@ -881,6 +899,7 @@ class UploadEngine:
                         build_failed=build_failed,
                         preflight_failed=preflight_failed,
                         preflight_deferred=preflight_deferred,
+                        pause_on_failure=blocking_failure or bool(batch_deferred),
                         batch_result=UploadBatchResult(
                             plan.key,
                             BatchStatus.FAILED,
@@ -1520,7 +1539,8 @@ class UploadEngine:
                     record_batch(prep.batch_result, prep)
                     if prep.confirmed_recovery_failed and (paused := should_pause(unknown=True)):
                         break
-                    if prep.batch_result.status is BatchStatus.FAILED and (paused := should_pause()):
+                    if (prep.batch_result.status is BatchStatus.FAILED
+                            and prep.pause_on_failure and (paused := should_pause())):
                         break
                     if prep.batch_result.status in {BatchStatus.PREPARED, BatchStatus.SUBMITTED, BatchStatus.UNKNOWN}:
                         if (paused := should_pause(unknown=True)):

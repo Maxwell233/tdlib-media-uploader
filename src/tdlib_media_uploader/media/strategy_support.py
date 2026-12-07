@@ -191,21 +191,31 @@ def build_item_lookup(
         by_path.setdefault((normalized_path, media_kind), []).append(item)
     return {"by_identity": by_identity, "by_path": by_path}
 
+def skipped_media_status(record, *, strip_category=True):
+    category = str(record.get("category") or "unreadable").lower()
+    if strip_category:
+        category = category.strip()
+    if category in {"deferred", "changed", "network", "cancelled", "read_failed"}:
+        return "DEFERRED"
+    if category == "size":
+        return "SIZE_LIMIT"
+    return "FAILED"
+
+
 def split_skipped_outcomes(records, resolve, *, builder, strip_category=True):
-    deferred, failed, errors = [], [], []
-    transient = {"deferred", "changed", "network", "cancelled", "read_failed"}
+    deferred, failed, size_limited, errors = [], [], [], []
     for record in records or ():
         if not isinstance(record, Mapping):
             raise TypeError(f"{builder} 返回了无效 skipped record")
         item = resolve(record)
-        category = str(record.get("category") or "unreadable").lower()
-        if strip_category:
-            category = category.strip()
-        (deferred if category in transient else failed).append(item)
+        status = skipped_media_status(record, strip_category=strip_category)
+        (deferred if status == "DEFERRED" else failed).append(item)
+        if status == "SIZE_LIMIT":
+            size_limited.append(item)
         reason = str(record.get("reason", "") or "").strip()
         if reason:
             errors.append(reason)
-    return deferred, failed, errors
+    return deferred, failed, size_limited, errors
 
 
 def validate_outcome_partition(pending, groups, *, builder, identity=model_identity):

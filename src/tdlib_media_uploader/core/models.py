@@ -119,6 +119,7 @@ class ContentBuildResult:
     deferred_items: tuple[MediaItem, ...] = ()
     failed_items: tuple[MediaItem, ...] = ()
     errors: tuple[str, ...] = ()
+    size_limited_items: tuple[MediaItem, ...] = ()  # Subset of failed_items.
 
 
 @dataclass(frozen=True, slots=True)

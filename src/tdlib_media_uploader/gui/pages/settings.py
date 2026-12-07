@@ -192,18 +192,18 @@ class SettingsPage(QWidget):
                    for key, value in conflicts.items()):
                 self._set_status("同一配置已在其他页面修改；请恢复或重新编辑冲突项后保存", "warning")
                 return
-        for p in self.panels:
+        dirty_panels = [panel for panel in self.panels if panel.is_dirty()]
+        for p in dirty_panels:
             valid, msg = p.validate()
             if not valid:
                 self._set_status(f"保存失败：{msg}", "danger")
                 return
 
         dirty_values = {}
-        for p in self.panels:
-            if p.is_dirty():
-                baseline = self._baselines.get(p, {})
-                dirty_values.update({key: value for key, value in p.collect_values().items()
-                                     if baseline.get(key) != value})
+        for p in dirty_panels:
+            baseline = self._baselines.get(p, {})
+            dirty_values.update({key: value for key, value in p.collect_values().items()
+                                 if baseline.get(key) != value})
 
         if not dirty_values:
             self._set_status("没有检测到更改", "muted")

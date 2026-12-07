@@ -28,6 +28,7 @@ from ..core.models import (
 )
 
 from .strategy_support import (
+    skipped_media_status,
     split_skipped_outcomes,
     validate_outcome_partition,
     StrategyLogUI,
@@ -600,7 +601,9 @@ class MixedMediaStrategy:
             )
 
         builder = "legacy mixed builder"
-        deferred, failed, errors = split_skipped_outcomes(raw_skipped, resolve_skipped, builder=builder)
+        deferred, failed, size_limited, errors = split_skipped_outcomes(
+            raw_skipped, resolve_skipped, builder=builder,
+        )
         validate_outcome_partition(pending, (ready, deferred, failed), builder=builder)
 
         contents = tuple(raw_contents or ())
@@ -619,6 +622,7 @@ class MixedMediaStrategy:
             deferred_items=tuple(deferred),
             failed_items=tuple(failed),
             errors=tuple(errors),
+            size_limited_items=tuple(size_limited),
         )
 
     def build_contents(
@@ -692,9 +696,8 @@ class MixedMediaStrategy:
             if record is None:
                 decisions.append({"status": "READY"})
                 continue
-            deferred = str(record.get("category", "unreadable") or "unreadable").strip().lower() in {"deferred", "changed", "network", "cancelled", "read_failed"}
             decisions.append({
-                "status": "DEFERRED" if deferred else "FAILED",
+                "status": skipped_media_status(record),
                 "reason": str(record.get("reason") or "混合媒体预检失败"),
             })
         return tuple(decisions)

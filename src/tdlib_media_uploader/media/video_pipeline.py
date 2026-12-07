@@ -48,6 +48,7 @@ from .runtime import pipeline_config, pipeline_locals, pipeline_paths_lock
 from ..telegram.tdlib_common import HeadlessUI, formatted_text
 from ..config.paths import VIDEO_STATE_DIR, THUMBNAIL_CACHE_DIR
 from ..upload.staging import should_stage, stage_file
+from .video_prepare import VideoSizeLimitError
 from .video_probe import (
     VideoMediaInfo,
     determine_supports_streaming,
@@ -1378,7 +1379,7 @@ def preflight_videos(items, ui=None, cancel_event=None, *, executor=None) -> lis
                 else prepare_video(path, cancel_event)
             )
             if size > config.VIDEO_MAX_BYTES and not can_remux_video(path, info=info):
-                raise RuntimeError(
+                raise VideoSizeLimitError(
                     f"文件大小 {format_size(size)} 超过 Telegram 视频上限 "
                     f"{video_limit_text(config.VIDEO_MAX_BYTES)}"
                 )
@@ -1421,7 +1422,7 @@ def preflight_videos(items, ui=None, cancel_event=None, *, executor=None) -> lis
                 "path": path,
                 "reason": f"{type(exc).__name__}: {exc}" if "\n" not in str(exc) else str(exc),
                 "category": (
-                    "size" if "超过 Telegram 视频上限" in str(exc)
+                    "size" if isinstance(exc, VideoSizeLimitError)
                     else "unsupported" if "不在直接 Telegram Video 支持范围内" in str(exc) or "已跳过" in str(exc)
                     else readiness_record["category"] if readiness_record
                     else "deferred" if isinstance(exc, (OSError, TimeoutError))
@@ -1491,7 +1492,8 @@ def build_video_contents(
                 "path": path,
                 "reason": f"{type(exc).__name__}: {exc}",
                 "category": (
-                    "deferred" if isinstance(exc, (OSError, TimeoutError))
+                    "size" if isinstance(exc, VideoSizeLimitError)
+                    else "deferred" if isinstance(exc, (OSError, TimeoutError))
                     else "unreadable"
                 ),
             }

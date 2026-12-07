@@ -66,8 +66,10 @@ class UploadPanel(SettingsPanel):
         queue_form = QFormLayout()
         self.prefetch_enabled = QCheckBox("后台准备后续 Album")
         self.prefetch_slots = QSpinBox()
+        self.prefetch_slots.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.prefetch_slots.setRange(1, 16)
         self.prefetch_budget = QSpinBox()
+        self.prefetch_budget.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.prefetch_budget.setRange(1, 1_048_576)
         self.prefetch_budget.setSuffix(" MiB")
         queue_form.addRow("并行准备", self.prefetch_enabled)
@@ -166,9 +168,7 @@ class UploadPanel(SettingsPanel):
         self.video_group_mode.addItem("按扫描顺序固定分组", "fixed")
         f3.addRow("分组方式", self.video_group_mode)
 
-        self.video_album = QSpinBox()
-        self.video_album.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.video_album.setRange(1, 10)
+        self.video_album = self._album_size_spin()
         f3.addRow("每组文件数", self.video_album)
 
         self.video_group_title = QCheckBox("显示组标题（如 Album 1、25-06）")
@@ -269,9 +269,7 @@ class UploadPanel(SettingsPanel):
         self.image_sort.addItem("按文件夹和文件名（自然数字，从小到大）", "name")
         f2.addRow("排序方式", self.image_sort)
 
-        self.image_album = QSpinBox()
-        self.image_album.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.image_album.setRange(1, 10)
+        self.image_album = self._album_size_spin()
         f2.addRow("每组图片数", self.image_album)
 
         self.image_numbering = QCheckBox("Album 自动编号（如 1/5）")
@@ -346,9 +344,7 @@ class UploadPanel(SettingsPanel):
         self.mixed_sort.addItem("按文件修改时间（从旧到新）", "mtime")
         f2.addRow("排序方式", self.mixed_sort)
 
-        self.mixed_album = QSpinBox()
-        self.mixed_album.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.mixed_album.setRange(1, 10)
+        self.mixed_album = self._album_size_spin()
         f2.addRow("每组媒体数", self.mixed_album)
 
         self.mixed_group_title = QCheckBox("显示组标题（文件夹名称）")
@@ -397,6 +393,12 @@ class UploadPanel(SettingsPanel):
         layout.addStretch(1)
         scroll.setWidget(container)
         return scroll
+
+    @staticmethod
+    def _album_size_spin() -> QSpinBox:
+        spin = QSpinBox()
+        spin.setRange(1, 10)
+        return spin
 
     @staticmethod
     def _thumbnail_timestamp_spin() -> QDoubleSpinBox:
@@ -543,6 +545,8 @@ class UploadPanel(SettingsPanel):
             (self.image_target_editor, "图片"),
             (self.mixed_target_editor, "混合"),
         ):
+            if not editor.is_dirty():
+                continue
             ok, err = editor.validate()
             if not ok:
                 return False, f"{name}上传目标错误：{err}"

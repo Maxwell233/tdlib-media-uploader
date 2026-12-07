@@ -834,11 +834,6 @@ QComboBox QAbstractItemView::item {{
     border-radius: {RADIUS['sm']}px;
     min-height: 22px;
 }}
-QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
-    width: 0;
-    border: 0;
-    background: transparent;
-}}
 /* Checkboxes and radios */
 QCheckBox, QRadioButton {{
     spacing: 8px;

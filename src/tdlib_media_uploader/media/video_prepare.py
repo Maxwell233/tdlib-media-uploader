@@ -43,6 +43,10 @@ _REMUX_POLICY = "remux-v3"
 _MANIFEST_PUBLISH_LOCK = threading.Lock()
 
 
+class VideoSizeLimitError(RuntimeError):
+    """The video payload exceeds the effective Telegram upload limit."""
+
+
 def _optional_thumbnail(path, *, cancel_event=None, **kwargs):
     """Allow Telegram to supply a cover when local extraction fails."""
     from .video_pipeline import UI, build_thumbnail
@@ -389,7 +393,7 @@ def prepare_video_for_telegram(
         size = w_path.stat().st_size
         if size > effective_max:
             from .video_pipeline import format_size, video_limit_text
-            raise RuntimeError(
+            raise VideoSizeLimitError(
                 f"文件大小 {format_size(size)} 超过 Telegram 视频上限 "
                 f"{video_limit_text(effective_max)}"
             )
@@ -485,7 +489,7 @@ def prepare_video_for_telegram(
         p_size = processed_path.stat().st_size
         if p_size > effective_max:
             from .video_pipeline import format_size, video_limit_text
-            raise RuntimeError(
+            raise VideoSizeLimitError(
                 f"重新封装后的文件大小 {format_size(p_size)} 超过 Telegram 视频上限 "
                 f"{video_limit_text(effective_max)}"
             )

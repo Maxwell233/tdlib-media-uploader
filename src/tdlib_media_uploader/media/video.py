@@ -12,6 +12,7 @@ owns that lifecycle.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 import importlib
 from pathlib import Path
@@ -34,6 +35,7 @@ from ..core.models import (
 
 from ..core.models import media_item_record
 from .strategy_support import (
+    skipped_media_status,
     split_skipped_outcomes,
     validate_outcome_partition,
     CancelEventBridge as _CancelEventBridge,
@@ -643,6 +645,7 @@ class VideoStrategy:
             contents = tuple(value.contents)
             deferred = tuple(resolve(item) for item in value.deferred_items)
             failed = tuple(resolve(item) for item in value.failed_items)
+            size_limited = tuple(resolve(item) for item in value.size_limited_items)
             if value.ready_items is None:
                 excluded = {key(item) for item in (*deferred, *failed)}
                 ready = tuple(item for item in pending if key(item) not in excluded)
@@ -665,7 +668,7 @@ class VideoStrategy:
                     raise ValueError("legacy video builder 的 skipped record 缺少 item/path")
                 return resolve(item)
 
-            deferred, failed, errors = split_skipped_outcomes(
+            deferred, failed, size_limited, errors = split_skipped_outcomes(
                 raw_skipped, resolve_skipped, builder="legacy video builder",
             )
 
@@ -680,6 +683,7 @@ class VideoStrategy:
             deferred_items=tuple(deferred),
             failed_items=tuple(failed),
             errors=tuple(errors),
+            size_limited_items=tuple(size_limited),
         )
 
     def build_contents(
@@ -738,13 +742,7 @@ class VideoStrategy:
             if callable(formatter):
                 first = dict(normalized.contents[0])
                 first["caption"] = formatter(relabeled)
-                normalized = ContentBuildResult(
-                    contents=(first, *normalized.contents[1:]),
-                    ready_items=normalized.ready_items,
-                    deferred_items=normalized.deferred_items,
-                    failed_items=normalized.failed_items,
-                    errors=normalized.errors,
-                )
+                normalized = replace(normalized, contents=(first, *normalized.contents[1:]))
         return normalized
 
     def preflight_items(self, items, *, context=None):
@@ -774,9 +772,8 @@ class VideoStrategy:
             if record is None:
                 decisions.append({"status": "READY"})
                 continue
-            deferred = self._skip_category(record) == "deferred"
             decisions.append({
-                "status": "DEFERRED" if deferred else "FAILED",
+                "status": skipped_media_status(record),
                 "reason": str(record.get("reason") or "视频预检失败"),
             })
         return tuple(decisions)

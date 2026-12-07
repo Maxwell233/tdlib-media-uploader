@@ -6,12 +6,13 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from conftest import TARGET, task_for
+from conftest import TARGET, media, task_for
 from tdlib_media_uploader.config import loader, paths
 from tdlib_media_uploader.config.snapshot import snapshot_config
 from tdlib_media_uploader.contracts import MediaStrategy, ScanResult, UploadContext
@@ -30,11 +31,14 @@ from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.core.upload_state import UploadState
 from tdlib_media_uploader.core.uploader_database import database_for
 from tdlib_media_uploader.gui import main_window, preferences, scanner
+from tdlib_media_uploader.gui.integration import _premium_checker
 from tdlib_media_uploader.gui.pages.task import TaskPage
 from tdlib_media_uploader.gui.pages.upload import UploadPage, UploadPageServices
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.gui.theme import initialize_theme
-from tdlib_media_uploader.media import image_pipeline
+from tdlib_media_uploader.media import image_pipeline, video_pipeline
+from tdlib_media_uploader.media.mixed import MixedMediaStrategy
+from tdlib_media_uploader.media.video import VideoStrategy
 from tdlib_media_uploader.telegram.send_result import SendRequestRejected
 from tdlib_media_uploader.upload import reconciliation
 from tdlib_media_uploader.upload.engine import UploadEngine
@@ -329,6 +333,75 @@ def test_strict_mode_partial_preflight_failure_stops_album_and_subsequent_prefet
     assert sender.sent == []
     assert any(item.path == a2.path for item in result.failed_items)
     assert any(batch.album_key == "alb1" and batch.status is BatchStatus.FAILED for batch in result.batches)
+
+
+@pytest.mark.parametrize("kind", ["video", "mixed"])
+@pytest.mark.parametrize("limit_stage", ["preflight", "premium", "build"])
+def test_strict_mode_uploads_other_members_when_a_video_exceeds_the_limit(
+    tmp_path, monkeypatch, runtime_paths, kind, limit_stage,
+):
+    root = tmp_path / "source"
+    good, oversized, last, oversized_only = (
+        media(_seed_file(root / name, payload), root, "video")
+        for name, payload in (
+            ("good.mp4", b"v"), ("large.mp4", b"video"), ("last.mp4", b"v"),
+            ("large-only.mp4", b"video"),
+        )
+    )
+    if limit_stage == "premium":
+        oversized = replace(oversized, metadata={"requires_premium": True})
+        oversized_only = replace(oversized_only, metadata={"requires_premium": True})
+    plans = (
+        _make_plan("size-only", root, (oversized_only,), kind=kind),
+        _make_plan("partial", root, (oversized, good), number=2, kind=kind),
+        _make_plan("last", root, (last,), number=3, kind=kind),
+    )
+    config = snapshot_config(loader)
+    config.VIDEO_MAX_BYTES = 3 if limit_stage == "preflight" else 10
+    config.VIDEO_STANDARD_MAX_BYTES = 3
+    config.VIDEO_GENERATE_THUMBNAIL = False
+    config.MIXED_GENERATE_THUMBNAIL = False
+    config.STAGING_MODE = "off"
+    config.STAGING_ENABLED = False
+    monkeypatch.setattr(video_pipeline, "video_info", lambda *_args, **_kwargs: {
+        "duration": 1, "width": 16, "height": 16,
+    })
+    strategy = VideoStrategy(config=config) if kind == "video" else MixedMediaStrategy(config=config)
+    sender = _FakeSender()
+    state = UploadState(kind=kind, source_root=root, target=TARGET,
+                        state_dir=getattr(runtime_paths, f"{kind.upper()}_STATE_DIR"))
+    context = UploadContext(
+        source_root=root,
+        target=dict(TARGET),
+        cancel_token=CancellationToken(),
+        event_sink=_RecordingSink(),
+        kind=kind,
+        scan_result=ScanResult(tuple(item for plan in plans for item in plan.items)),
+        plans=plans,
+        metadata={
+            "queue_send_policy": QueueSendPolicy("pause_on_error", True, 0.0, 0.0),
+            "is_premium": False,
+            "prefetch_next": True,
+        },
+    )
+    checker = _premium_checker(strategy, SimpleNamespace(is_premium=False))
+    engine = UploadEngine(state=state, sender=sender, preflight=checker, prefetch_next=True)
+    result = engine.run(strategy, context=context)
+
+    assert result.status == "PARTIAL", result.error
+    assert result.paused is False
+    assert sender.sent == [("partial", [good.path]), ("last", [last.path])]
+    assert result.failed_items == (oversized_only, oversized)
+    assert result.batches[0].status is BatchStatus.FAILED
+    assert result.batches[1].confirmed_items == (good,)
+    assert "Telegram" in result.error and "跳过超限文件" in result.error
+    assert state.is_completed(good.path)
+    assert not state.is_completed(oversized.path)
+
+    sender.sent.clear()
+    second_result = engine.run(strategy, context=context)
+    assert sender.sent == []
+    assert second_result.failed_items == (oversized_only, oversized)
 
 
 def test_strict_mode_partial_preflight_deferral_stops_album_without_sending_partial(tmp_path):

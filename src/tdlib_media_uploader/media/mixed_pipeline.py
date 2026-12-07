@@ -37,6 +37,7 @@ from ..config.paths import MIXED_STATE_DIR
 
 from . import image_pipeline as image_core
 from . import video_pipeline as video_core
+from .video_prepare import VideoSizeLimitError
 
 
 STATE_DIR = MIXED_STATE_DIR
@@ -359,7 +360,7 @@ def preflight_mixed(items, ui=None, cancel_event=None, *, executor=None) -> list
                     else video_core.video_info(path, cancel_event=cancel_event)
                 )
                 if snapshot[0] > config.VIDEO_MAX_BYTES and not video_core.can_remux_video(path, info=v_info):
-                    raise RuntimeError(
+                    raise VideoSizeLimitError(
                         f"文件大小 {format_size(snapshot[0])} 超过 Telegram 视频上限 "
                         f"{video_core.video_limit_text(config.VIDEO_MAX_BYTES)}"
                     )
@@ -414,7 +415,7 @@ def preflight_mixed(items, ui=None, cancel_event=None, *, executor=None) -> list
                 raise TimeoutError("混合预检已取消")
             text = str(exc)
             category = (
-                "size" if "超过 Telegram" in text
+                "size" if isinstance(exc, VideoSizeLimitError)
                 else "unsupported" if "不在直接 Telegram Video 支持范围内" in text or "已跳过" in text
                 else "deferred" if _deferred(exc)
                 else "unreadable"
@@ -538,7 +539,11 @@ def build_mixed_contents(
                 "item": item,
                 "path": path,
                 "reason": f"{type(exc).__name__}: {exc}",
-                "category": "deferred" if _deferred(exc) else "unreadable",
+                "category": (
+                    "size" if isinstance(exc, VideoSizeLimitError)
+                    else "deferred" if _deferred(exc)
+                    else "unreadable"
+                ),
             }
             readiness_record = _readiness_record(exc)
             if readiness_record:

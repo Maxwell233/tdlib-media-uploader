@@ -395,7 +395,7 @@ class ImageStrategy:
         lookup = self._build_item_lookup(pending)
         ready = tuple(self._resolve_item(raw, pending, lookup) for raw in raw_valid or ())
         builder = "legacy image builder"
-        deferred, failed, errors = split_skipped_outcomes(
+        deferred, failed, size_limited, errors = split_skipped_outcomes(
             raw_skipped, lambda record: self._resolve_item(record.get("item", record.get("path")), pending, lookup),
             builder=builder, strip_category=False,
         )
@@ -406,6 +406,7 @@ class ImageStrategy:
             deferred_items=tuple(deferred),
             failed_items=tuple(failed),
             errors=tuple(errors),
+            size_limited_items=tuple(size_limited),
         )
 
     def build_contents(

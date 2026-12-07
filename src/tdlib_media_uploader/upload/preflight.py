@@ -17,11 +17,12 @@ from .planner import restrict_plan, validate_plan
 
 
 class PreflightStatus(str, Enum):
-    """The three non-transport outcomes for one source item."""
+    """The non-transport outcomes for one source item."""
 
     READY = "READY"
     DEFERRED = "DEFERRED"
     FAILED = "FAILED"
+    SIZE_LIMIT = "SIZE_LIMIT"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,7 @@ class PreflightResult:
     failed_items: tuple[MediaItem, ...] = ()
     reasons: tuple[tuple[str, str], ...] = ()
     cancelled: bool = False
+    size_limited_items: tuple[MediaItem, ...] = ()  # Subset of failed_items.
 
 
 def _is_cancelled(token: CancelToken | None) -> bool:
@@ -135,6 +137,7 @@ def _normalize_decision(value: Any) -> PreflightDecision:
         "SKIP": PreflightStatus.DEFERRED,
         "FAILED": PreflightStatus.FAILED,
         "FAIL": PreflightStatus.FAILED,
+        "SIZE_LIMIT": PreflightStatus.SIZE_LIMIT,
     }
     try:
         status = aliases[normalized]
@@ -181,6 +184,7 @@ def preflight_items(
     ready: list[MediaItem] = []
     deferred: list[MediaItem] = []
     failed: list[MediaItem] = []
+    size_limited: list[MediaItem] = []
     reasons: list[tuple[str, str]] = []
     total = len(original)
 
@@ -241,6 +245,8 @@ def preflight_items(
                 deferred.append(item)
             else:
                 failed.append(item)
+                if decision.status is PreflightStatus.SIZE_LIMIT:
+                    size_limited.append(item)
             if decision.reason:
                 reasons.append((str(item.path), decision.reason))
             _emit(
@@ -260,6 +266,7 @@ def preflight_items(
         tuple(failed),
         tuple(reasons),
         cancelled=cancelled,
+        size_limited_items=tuple(size_limited),
     )
 
 

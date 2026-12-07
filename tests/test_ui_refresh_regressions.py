@@ -1,4 +1,5 @@
 import os
+import tomllib
 from itertools import product
 from pathlib import Path
 from unittest.mock import Mock
@@ -9,7 +10,10 @@ import pytest
 from PySide6.QtCore import QDir, QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QAccessible, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
+    QStyle, QStyleOptionSpinBox, QWidget,
+)
 
 from conftest import TARGET, task_for
 from tdlib_media_uploader.config import loader
@@ -18,11 +22,13 @@ from tdlib_media_uploader.core.filesystem import stable_path
 from tdlib_media_uploader.core.models import UploadRunResult
 from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.gui import assets, history_service, icons, scanner, theme
+from tdlib_media_uploader.gui import config_service
 from tdlib_media_uploader.gui.components.sidebar import NavigationSidebar
 from tdlib_media_uploader.gui.main_window import MainWindow
 from tdlib_media_uploader.gui.models import plan_dict
 from tdlib_media_uploader.gui.pages.home import HomePage
 from tdlib_media_uploader.gui.pages.inflight import InflightPage
+from tdlib_media_uploader.gui.pages import settings
 from tdlib_media_uploader.gui.pages.task import TaskPage
 from tdlib_media_uploader.gui.pages.upload import ImagePage
 from tdlib_media_uploader.gui.preferences import UiPreferences
@@ -65,6 +71,61 @@ def test_startup_shows_only_the_main_window(qt_app, tmp_path, runtime_paths):
         assert shown == [("MainWindow", win.windowTitle())]
     finally:
         qt_app.removeEventFilter(monitor)
+
+
+def test_album_sizes_can_be_typed_adjusted_and_saved(qt_app, tmp_path, monkeypatch):
+    sizes = {"video": 1, "image": 3, "mixed": 10}
+    config = snapshot_config(loader)
+    config.API_HASH = "YOUR_API_HASH"
+    config.target_for = lambda _kind: {"target_mode": "forum_topic"}
+    config_path = tmp_path / "config.toml"
+    config_path.write_text("".join(f"[{kind}]\nalbum_size = 2\n" for kind in sizes), encoding="utf-8")
+    for kind in sizes:
+        setattr(config, f"{kind.upper()}_ALBUM_SIZE", 2)
+    monkeypatch.setattr(config_service, "cfg", config)
+    theme.initialize_theme(qt_app, UiPreferences(tmp_path / "theme.json"))
+
+    def reload_config():
+        saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        for kind in sizes:
+            setattr(config, f"{kind.upper()}_ALBUM_SIZE", saved[kind]["album_size"])
+        return ""
+
+    monkeypatch.setattr(settings, "_write_config_values", lambda values: config_service.write_config_values(
+        values, config_path=config_path, reloader=reload_config,
+    ))
+    page = settings.SettingsPage()
+    page.resize(1100, 850)
+    page.show()
+    for kind, size in sizes.items():
+        page.open_upload_parameters(kind)
+        spin = getattr(page.upload_panel, f"{kind}_album")
+        page.upload_panel.stack.currentWidget().ensureWidgetVisible(spin)
+        qt_app.processEvents()
+        assert (spin.minimum(), spin.maximum()) == (1, 10)
+        edit = spin.lineEdit()
+        QTest.mouseClick(edit, Qt.MouseButton.LeftButton)
+        QTest.keyClick(edit, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(edit, str(size))
+        assert spin.value() == size
+
+        option = QStyleOptionSpinBox()
+        spin.initStyleOption(option)
+        up = QStyle.SubControl.SC_SpinBoxUp
+        down = QStyle.SubControl.SC_SpinBoxDown
+        steps = ((down, size - 1), (up, size)) if size == spin.maximum() else ((up, size + 1), (down, size))
+        for button, expected in steps:
+            rect = spin.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, option, button, spin)
+            assert rect.isValid()
+            QTest.mouseClick(spin, Qt.MouseButton.LeftButton, pos=rect.center())
+            assert spin.value() == expected
+
+    assert page.btn_save.isEnabled()
+    QTest.mouseClick(page.btn_save, Qt.MouseButton.LeftButton)
+    saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    assert {kind: saved[kind]["album_size"] for kind in sizes} == sizes, page.save_status_label.text()
+    reopened = settings.SettingsPage()
+    assert {kind: getattr(reopened.upload_panel, f"{kind}_album").value() for kind in sizes} == sizes
 
 
 def test_album_back_reaches_list_after_live_refresh(qt_app, tmp_path):

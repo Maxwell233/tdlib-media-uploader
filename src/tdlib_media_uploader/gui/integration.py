@@ -716,7 +716,7 @@ def _premium_checker(strategy: Any, client: Any):
             if (getattr(client, "is_premium", None) is not True
                     and not video_pipeline.can_remux_video(item.path, cancel_event=event)):
                 return {
-                    "status": "FAILED",
+                    "status": "SIZE_LIMIT",
                     "reason": "视频超过约 2 GB，需要 Telegram Premium 才能上传",
                 }
 

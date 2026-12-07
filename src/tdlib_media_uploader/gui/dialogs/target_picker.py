@@ -30,6 +30,7 @@ class TargetPicker(QDialog):
         self._chat = None
         self._chat_query = ""
         self._chat_results = ()
+        self._showing_pinned = False
         self._next_offset = None
         self._paged_query = ""
         self._topic_ids = set()
@@ -40,8 +41,9 @@ class TargetPicker(QDialog):
         self.all_chats = QPushButton("全部聊天")
         self.all_chats.setToolTip("清除搜索条件，重新获取群组和频道")
         self.recent = QPushButton("最近目标")
+        self.pinned = QPushButton("常用群组")
         self.login = QPushButton("登录 Telegram")
-        for button in (self.back, self.all_chats, self.recent, self.login):
+        for button in (self.back, self.all_chats, self.pinned, self.recent, self.login):
             button.setAutoDefault(False)
             controls.addWidget(button)
         controls.addStretch()
@@ -69,12 +71,15 @@ class TargetPicker(QDialog):
         self.more.setAutoDefault(False)
         self.create_topic = QPushButton("创建话题…")
         self.create_topic.setAutoDefault(False)
+        self.pin_group = QPushButton("固定此群组")
+        self.pin_group.setAutoDefault(False)
         self.choose = QPushButton("选择")
         self.choose.setAutoDefault(False)
         self.cancel = QPushButton("取消")
         self.cancel.setAutoDefault(False)
         actions.addWidget(self.more)
         actions.addWidget(self.create_topic)
+        actions.addWidget(self.pin_group)
         actions.addStretch()
         actions.addWidget(self.cancel)
         actions.addWidget(self.choose)
@@ -83,17 +88,22 @@ class TargetPicker(QDialog):
         self.back.clicked.connect(self._back_to_chats)
         self.all_chats.clicked.connect(self._show_all_chats)
         self.recent.clicked.connect(self._show_recent)
+        self.pinned.clicked.connect(self._show_pinned)
         self.login.clicked.connect(self._login)
         self.search.clicked.connect(self._search)
         self.query.returnPressed.connect(self._search)
         self.query.textChanged.connect(self._update_controls)
         self.more.clicked.connect(self._load_more)
         self.create_topic.clicked.connect(self._create_topic)
+        self.pin_group.clicked.connect(self._toggle_pin_group)
         self.choose.clicked.connect(self._select)
         self.results.itemDoubleClicked.connect(self._select)
         self.results.currentItemChanged.connect(self._update_controls)
         self.cancel.clicked.connect(self.reject)
-        self._show_recent()
+        if self.preferences.pinned_groups:
+            self._show_pinned()
+        else:
+            self._show_recent()
         if self._client() is not None and not self.results.count():
             self._search()
 
@@ -103,18 +113,26 @@ class TargetPicker(QDialog):
     def _update_controls(self, *_):
         busy = self._worker is not None
         connected = self._client() is not None
+        group = self._selected_group()
+        can_create_here = self._creation_group() is not None
         self.back.setVisible(self._chat is not None)
         self.back.setEnabled(self._can_leave_topics())
         self.all_chats.setEnabled(not busy)
         self.more.setVisible(self._next_offset is not None)
         self.more.setEnabled(not busy and connected and self.query.text().strip() == self._paged_query)
-        self.create_topic.setVisible(self._chat is not None)
-        self.create_topic.setEnabled(not busy and connected)
+        self.create_topic.setVisible(can_create_here)
+        self.create_topic.setEnabled(can_create_here and not busy and connected)
+        self.pin_group.setVisible(group is not None)
+        self.pin_group.setEnabled(group is not None and not busy)
+        if group is not None:
+            pinned = group[0] in self.preferences.pinned_groups
+            self.pin_group.setText("取消固定" if pinned else "固定此群组")
         self.cancel.setEnabled(not self._creating_topic)
         self.login.setVisible(not connected)
         self.login.setEnabled(not busy)
+        self.choose.setText("打开话题列表" if self._showing_pinned and self._chat is None else "选择")
         self.choose.setEnabled(not busy and self.results.currentItem() is not None)
-        for widget in (self.query, self.search, self.results, self.recent):
+        for widget in (self.query, self.search, self.results, self.recent, self.pinned):
             widget.setEnabled(not busy)
         self.query.setPlaceholderText("按话题名称搜索" if self._chat else "按群组或频道名称搜索")
 
@@ -129,6 +147,7 @@ class TargetPicker(QDialog):
         self.results.clear()
 
     def _show_recent(self):
+        self._showing_pinned = False
         self._leave_topics()
         self.query.clear()
         for target in self.preferences.recent_targets:
@@ -137,6 +156,52 @@ class TargetPicker(QDialog):
             self._add_result(f"{summary}  ·  {self._ids(target)}", (target, names))
         self.status.setText("最近目标" if self.results.count() else "登录后可浏览和搜索群组、频道或话题。")
         self._update_controls()
+
+    def _show_pinned(self, *, selected_chat=None):
+        self._showing_pinned = True
+        self._leave_topics()
+        self.query.clear()
+        chats = tuple((chat_id, title, False) for chat_id, title in self.preferences.pinned_groups.items())
+        self._show_chats(chats, selected_chat=selected_chat)
+        if chats and self.results.currentItem() is None:
+            self.results.setCurrentRow(0)
+        self.status.setText(
+            "选择常用群组后，可直接创建话题或打开话题列表。"
+            if chats else "在群组列表中选中一个群组，再点击“固定此群组”。"
+        )
+
+    def _selected_group(self):
+        if self._chat is not None:
+            return self._chat
+        item = self.results.currentItem()
+        if item is None:
+            return None
+        first, second = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(first, int):
+            return first, second
+        if first["target_mode"] == "forum_topic":
+            chat_id = first["chat_id"]
+            return chat_id, second.get("chat_title") or str(chat_id)
+        return None
+
+    def _creation_group(self):
+        return self._chat or (self._selected_group() if self._showing_pinned else None)
+
+    def _toggle_pin_group(self):
+        group = self._selected_group()
+        if group is None or self._worker is not None:
+            return
+        chat_id, title = group
+        pin = chat_id not in self.preferences.pinned_groups
+        try:
+            self.preferences.set_group_pinned(chat_id, title, pinned=pin)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status.setText(f"无法保存常用群组：{error}")
+            return
+        if self._showing_pinned and self._chat is None:
+            self._show_pinned(selected_chat=chat_id)
+        self._update_controls()
+        self.status.setText(f"{'已固定' if pin else '已取消固定'}群组：{title}")
 
     @staticmethod
     def _ids(target):
@@ -196,7 +261,13 @@ class TargetPicker(QDialog):
                 token = GuiCancelToken(ui.cancel_event, ui.stop_after_current_event)
                 self.session.wait_until_ready(token, timeout=30)
 
-        self._start(login, lambda _result: self._search(), login_ui=ui, status="正在登录 Telegram…")
+        def show_after_login(_result):
+            if self._showing_pinned and self._chat is None:
+                self.status.setText("已连接 Telegram，可直接打开常用群组或创建话题。")
+            else:
+                self._search()
+
+        self._start(login, show_after_login, login_ui=ui, status="正在登录 Telegram…")
 
     @Slot(str, str)
     def _login_message(self, _level, text):
@@ -229,6 +300,7 @@ class TargetPicker(QDialog):
         self._next_offset = None
         self.results.clear()
         if self._chat is None:
+            self._showing_pinned = False
             self._chat_query = query
             self._start(lambda cancelled: TargetLookupWorker.directory(client, cancelled).chats(query),
                         self._show_chats)
@@ -261,6 +333,9 @@ class TargetPicker(QDialog):
         if self._worker is not None:
             self._success = None
             self._worker.request_stop()
+        if self._showing_pinned:
+            self._show_pinned(selected_chat=chat_id)
+            return
         self._leave_topics()
         self.query.setText(self._chat_query)
         self._show_chats(self._chat_results, selected_chat=chat_id)
@@ -268,6 +343,7 @@ class TargetPicker(QDialog):
     def _show_all_chats(self):
         if self._worker is not None:
             return
+        self._showing_pinned = False
         self._leave_topics()
         self.query.clear()
         self._search()
@@ -298,9 +374,10 @@ class TargetPicker(QDialog):
         return target, {"chat_title": title, "topic_name": name}
 
     def _create_topic(self):
-        if self._chat is None or self._worker is not None:
+        group = self._creation_group()
+        if group is None or self._worker is not None:
             return
-        chat_id, title = self._chat
+        chat_id, title = group
         name, accepted = QInputDialog.getText(
             self, f"创建话题 · {title}",
             f"目标群组 Chat ID {chat_id}\n话题名称（1–128 字符）\n确认后会立即在 Telegram 创建话题。",

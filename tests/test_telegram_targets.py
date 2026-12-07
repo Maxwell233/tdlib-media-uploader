@@ -328,6 +328,65 @@ def test_qt_picker_creates_and_selects_topic(qt_app, pump, tmp_path, monkeypatch
     assert names == {"chat_title": "摄影交流群", "topic_name": "新相册"}
 
 
+def test_pinned_group_opens_on_restart_and_creates_a_topic_directly(qt_app, pump, tmp_path, monkeypatch):
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    prefs_path = tmp_path / "ui.json"
+    prefs = UiPreferences(prefs_path)
+    picker = TargetPicker(session, None, prefs, lambda: False)
+    pump(lambda: picker._worker is None)
+    picker.results.setCurrentRow(1)
+    assert picker.pin_group.isHidden()
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    pump(lambda: picker._worker is None)
+    assert picker.pin_group.text() == "固定此群组"
+    picker.pin_group.click()
+    assert UiPreferences(prefs_path).pinned_groups == {GROUP: "摄影交流群"}
+    picker.pinned.click()
+    assert picker.choose.text() == "打开话题列表"
+
+    client.queries.clear()
+    reopened = TargetPicker(session, None, UiPreferences(prefs_path), lambda: False)
+    assert reopened.results.count() == 1
+    assert "摄影交流群" in reopened.results.currentItem().text()
+    assert reopened.create_topic.isEnabled()
+    assert client.queries == []
+
+    reopened.choose.click()
+    pump(lambda: reopened._worker is None)
+    assert client.queries[-1]["@type"] == "getForumTopics"
+    assert client.queries[-1]["chat_id"] == GROUP
+    reopened.back.click()
+    assert reopened.results.count() == 1
+    assert reopened.choose.text() == "打开话题列表"
+
+    client.queries.clear()
+    requests = []
+
+    def create(chat_id, name):
+        requests.append((chat_id, name))
+        return 45, name
+
+    client.create_forum_topic = create
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("新相册", True))
+    reopened.create_topic.click()
+    pump(lambda: reopened._worker is None)
+    assert requests == [(GROUP, "新相册")]
+    assert client.queries == []
+    assert reopened.result() == QDialog.DialogCode.Accepted
+    target, _ = reopened.selection
+    assert (target["chat_id"], target["forum_topic_id"]) == (GROUP, 45)
+
+    offline = TargetPicker(SimpleNamespace(target_client=lambda _: None), None,
+                           UiPreferences(prefs_path), lambda: False)
+    assert not offline.create_topic.isEnabled()
+    assert offline.pin_group.text() == "取消固定"
+    offline.pin_group.click()
+    assert offline.results.count() == 0
+    assert UiPreferences(prefs_path).pinned_groups == {}
+
+
 def test_legacy_task_records_wait_for_validation_without_changing_their_digest(tmp_path):
     task = task_for(tmp_path / "source", target=FORUM)
     raw = task.to_record()
