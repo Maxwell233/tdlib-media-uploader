@@ -474,6 +474,19 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
                 active_icon = window.upload_hub.buttons["image"].icon().pixmap(16).toImage()
                 expected = icons.get_svg_icon("image", color=theme.THEME.text_primary, size=16).pixmap(16).toImage()
                 assert active_icon == expected
+
+                # At the smallest work area the preview starts below the fold.
+                # Scroll to the actual Album row before capturing this page.
+                index = page.tree.model().index(0, 0)
+                assert index.isValid()
+                page.tree.scrollTo(index)
+                tree_view = page.tree.viewport()
+                row_center = page.tree.visualRect(index).center()
+                preview_point = tree_view.mapTo(page.scroll.widget(), row_center)
+                page.scroll.ensureVisible(preview_point.x(), preview_point.y(), 0, 24)
+                workspace_point = tree_view.mapTo(window.workspace_scroll.widget(), row_center)
+                window.workspace_scroll.ensureVisible(workspace_point.x(), workspace_point.y(), 0, 24)
+                assert view.rect().contains(tree_view.mapTo(view, row_center))
             verify_render(window, f"{mode}-{row}")
         assert bar.currentMessage() == message
 
