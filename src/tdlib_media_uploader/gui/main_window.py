@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
     QStackedWidget,
     QWidget,
 )
@@ -189,7 +190,10 @@ class MainWindow(QMainWindow):
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        self.setCentralWidget(central)
+        self.workspace_scroll = QScrollArea()
+        self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setWidget(central)
+        self.setCentralWidget(self.workspace_scroll)
 
         self.nav_sidebar = NavigationSidebar(version=APP_VERSION, preferences=preferences)
         self.nav_sidebar.theme_save_failed.connect(self._theme_warning)
@@ -286,22 +290,20 @@ class MainWindow(QMainWindow):
 
     def _fit_available_geometry(self, geometry):
         frame = self.frameGeometry().size() - self.size()
-        available = geometry.size() - frame
-        self._sync_sidebar_density(min(self.width(), available.width()))
-        # Recompute after changing sidebar density, before Qt processes its
-        # deferred layout request for the new screen.
-        central_layout = self.centralWidget().layout()
-        central_layout.invalidate()
-        central_min = central_layout.minimumSize()
-        status_min = self.statusBar().minimumSizeHint()
-        content_min = QSize(max(central_min.width(), status_min.width()),
-                            central_min.height() + status_min.height())
-        available = available.expandedTo(content_min)
+        available = (geometry.size() - frame).expandedTo(QSize(1, 1))
+        # The workspace scrolls when the desktop is smaller than the contents.
         self.setMinimumSize(QSize(880, 580).boundedTo(available))
-        if not (self.isMaximized() or self.isFullScreen()):
-            size = self.size().boundedTo(available)
-            if size != self.size():
-                self.resize(size)
+        if self.isMaximized() or self.isFullScreen():
+            return
+        size = self.size().boundedTo(available)
+        if size != self.size():
+            self.resize(size)
+        position = self.frameGeometry().topLeft()
+        frame_size = size + frame
+        position.setX(max(geometry.left(), min(position.x(), geometry.right() - frame_size.width() + 1)))
+        position.setY(max(geometry.top(), min(position.y(), geometry.bottom() - frame_size.height() + 1)))
+        if position != self.frameGeometry().topLeft():
+            self.windowHandle().setFramePosition(position)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -687,16 +689,31 @@ class MainWindow(QMainWindow):
         message = "已跳过未完成的上传任务。"
         self._record_task_history(task, message)
 
-    def _record_task_history(self, task, message):
-        records = _load_history()
-        records.append({
+    def _record_task_history(self, task, message) -> str:
+        record = {
             "task_id": task.task_id, "started_at": task.started_at, "finished_at": task.finished_at,
             "kind": task.kind, "source_dir": str(task.source_root), "total_files": len(task.items),
             "total_bytes": task.total_bytes, "success": task.status is TaskStatus.COMPLETED,
             "status": task.status.value, "message": message,
-        })
-        _save_history(records)
-        self.history_page.reload_records()
+        }
+        try:
+            records = _load_history()
+        except (OSError, ValueError) as exc:
+            self.history_page.reload_records()
+            error = f"本次结果未写入历史：读取失败。{exc}"
+        else:
+            records.append(record)
+            try:
+                _save_history(records)
+            except (OSError, ValueError, TypeError) as exc:
+                error = f"本次结果未写入历史：写入失败。{exc}"
+            else:
+                self.history_page.set_write_notice("")
+                self.history_page.reload_records()
+                return ""
+        self.history_page.set_write_notice(error)
+        write_app_log("ERROR", error, source="ui/history")
+        return error
 
     def _queue_error(self, message):
         write_app_log("ERROR", message, source="upload/queue")
@@ -942,6 +959,7 @@ class MainWindow(QMainWindow):
 
     def _upload_finished(self, task):
         success = task.status is TaskStatus.COMPLETED
+        history_error = ""
         if self.queue.write_blocked:
             message = "任务结果未写入队列，已停止调度。请检查数据目录后重启。"
         else:
@@ -953,7 +971,7 @@ class MainWindow(QMainWindow):
             }[task.status]
             if task.error:
                 message += f" {task.error}"
-            self._record_task_history(task, message)
+            history_error = self._record_task_history(task, message)
 
         write_app_log("INFO" if success else "ERROR", message, source=f"upload/{task.kind}")
         self.task_page.finish_session(success, message)
@@ -963,7 +981,7 @@ class MainWindow(QMainWindow):
             self._upload_page(task.kind).sync_task_outcomes(task)
         self._sync_home_queue_state()
         self._update_disconnect_button()
-        self.statusBar().showMessage(message)
+        self.statusBar().showMessage(f"{message}\n{history_error}" if history_error else message)
         self.inflight_page.reload_records()
         if self._close_after_upload:
             self._close_after_upload = False

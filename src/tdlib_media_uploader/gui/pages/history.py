@@ -28,8 +28,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...core.logging import write_app_log
 from ..components.cards import StatCard
-from ..components.primitives import EmptyState, PageHeader, Panel
+from ..components.primitives import ElidedLabel, EmptyState, PageHeader, Panel
 from ..history_service import load_history, save_history
 from ..icons import get_svg_icon
 from ..theme import SPACE, status_color
@@ -71,6 +72,11 @@ class HistoryPage(QWidget):
         header.actions.addWidget(refresh_btn)
         header.actions.addWidget(clear_btn)
         layout.addWidget(header)
+        self.write_notice = ElidedLabel()
+        self.write_notice.setObjectName("configStatus")
+        self.write_notice.setProperty("status", "danger")
+        self.write_notice.hide()
+        layout.addWidget(self.write_notice)
 
         # Summary metrics
         metrics_layout = QHBoxLayout()
@@ -144,7 +150,7 @@ class HistoryPage(QWidget):
 
     def reload_records(self):
         try:
-            records = _load_history(strict=True)
+            records = _load_history()
             self._update_metrics(records)
         except (OSError, ValueError, TypeError, OverflowError) as exc:
             self._read_error = str(exc) or type(exc).__name__
@@ -316,6 +322,10 @@ class HistoryPage(QWidget):
             record = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
             self.table.item(row, 5).setForeground(QColor(self._record_color(record)))
 
+    def set_write_notice(self, message: str):
+        self.write_notice.setText(message)
+        self.write_notice.setVisible(bool(message))
+
     def _clear_history(self):
         if not self._all_records:
             return
@@ -326,9 +336,27 @@ class HistoryPage(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if ans == QMessageBox.StandardButton.Yes:
-            _save_history([])
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        # The confirmation dialog runs an event loop; validate the file again
+        # before replacing it even if the table showed a valid snapshot.
+        try:
+            _load_history()
+        except (OSError, ValueError) as exc:
             self.reload_records()
+            message = f"无法清空历史：读取失败。{exc}"
+        else:
+            try:
+                _save_history([])
+            except (OSError, ValueError, TypeError) as exc:
+                message = f"无法清空历史：写入失败。{exc}"
+            else:
+                self.set_write_notice("")
+                self.reload_records()
+                return
+        self.set_write_notice(message)
+        write_app_log("ERROR", message, source="ui/history")
 
 
 __all__ = ["HistoryPage"]

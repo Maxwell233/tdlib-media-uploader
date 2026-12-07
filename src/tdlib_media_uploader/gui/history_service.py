@@ -12,25 +12,27 @@ from typing import Any
 from ..config.paths import HISTORY_PATH
 
 
-def load_history(*, strict: bool = False) -> list[dict[str, Any]]:
-    """Load upload history records from disk safely."""
+def load_history() -> list[dict[str, Any]]:
+    """Read history. A missing file is the only implicit empty history."""
     try:
         value = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
-        if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
-            if strict:
-                raise ValueError("历史记录格式无效")
-            return value if isinstance(value, list) else []
-        return value
     except FileNotFoundError:
-        return []
-    except (OSError, ValueError):
-        if strict:
+        if HISTORY_PATH.is_symlink():
             raise
         return []
+    if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
+        raise ValueError("历史记录格式无效")
+    for record in value:
+        for field in ("total_files", "total_bytes"):
+            try:
+                float(int(record.get(field, 0) or 0))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"历史记录中的 {field} 无效") from exc
+    return value
 
 
 def save_history(records: list[dict[str, Any]]) -> None:
-    """Save the most recent upload records to disk."""
+    """Replace history atomically and report a failed write to the caller."""
     temporary = None
     try:
         HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -43,12 +45,10 @@ def save_history(records: list[dict[str, Any]]) -> None:
             delete=False,
         ) as stream:
             temporary = Path(stream.name)
-            json.dump(records[-100:], stream, ensure_ascii=False, indent=2)
+            json.dump(records[-100:], stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, HISTORY_PATH)
-    except OSError:
-        pass
     finally:
         if temporary is not None:
             try:

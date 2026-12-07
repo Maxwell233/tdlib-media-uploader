@@ -143,10 +143,11 @@ jobs:
         run: |
           $env:PYTHONPATH = Join-Path (Get-Location).Path "src"
           $env:QT_QPA_PLATFORM = "windows"
-          foreach ($scale in @("1", "1.5")) {
+          foreach ($scale in @("1", "1.25", "1.5", "2")) {
             $env:QT_SCALE_FACTOR = $scale
+            $env:TDLIB_UI_EXPECTED_DPR = $scale
             $env:TDLIB_UI_CAPTURE_DIR = Join-Path $env:RUNNER_TEMP "ui-previews/$scale"
-            python -m pytest -q tests/test_ui_refresh_regressions.py -k rendered_theme_at_minimum_size
+            python -m pytest -q -s tests/test_ui_refresh_regressions.py -k "rendered_theme_at_minimum_size or overview_cards_keyboard_focus"
             if ($LASTEXITCODE -ne 0) { throw "Windows 原生 Qt 界面回归测试失败。" }
           }
 
@@ -423,6 +424,31 @@ jobs:
           .build_venv/bin/python -m pytest tests -v
           .build_venv/bin/python -c "from tdlib_media_uploader.app import run_self_test; raise SystemExit(run_self_test())"
           rm -rf data
+
+      - name: Render frontend with native macOS Qt
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: |
+          set -Eeuo pipefail
+          export PYTHONPATH="$PWD/src"
+          base_dpr="$(.build_venv/bin/python -c 'from PySide6.QtWidgets import QApplication; app = QApplication([]); print(app.primaryScreen().devicePixelRatio())')"
+          for scale in 1 1.25 1.5 2; do
+            export QT_SCALE_FACTOR="$(awk -v target="$scale" -v base="$base_dpr" 'BEGIN {print target / base}')"
+            export TDLIB_UI_EXPECTED_DPR="$scale"
+            export TDLIB_UI_CAPTURE_DIR="$RUNNER_TEMP/ui-previews/$scale"
+            .build_venv/bin/python -m pytest -q -s tests/test_ui_refresh_regressions.py -k "rendered_theme_at_minimum_size or overview_cards_keyboard_focus"
+          done
+
+      - name: Upload macOS UI previews
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-ui-previews-${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/ui-previews/**/*.png
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build macOS arm64 app
         shell: bash

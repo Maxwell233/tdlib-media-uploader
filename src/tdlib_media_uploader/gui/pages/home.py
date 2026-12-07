@@ -284,7 +284,7 @@ class HomePage(QWidget):
         self.today_value.setText("—")
 
     def set_connection(self, text: str, good: bool = False):
-        self.connection_value.setText(text)
+        self.connection_card.set_value(text)
         label = str(text or "")
         busy = not any(word in label for word in _IDLE_WORDS) and any(
             word in label for word in _BUSY_WORDS

@@ -4,10 +4,41 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedLayout, QVBoxLayout, QWidget,
+)
 
 from .primitives import GlyphLabel
 from ..theme import SPACE
+
+
+class _CardButton(QPushButton):
+    """Expose the complete card as one native button without changing its layout."""
+
+    def __init__(self, card, content, title):
+        super().__init__(card)
+        self.setObjectName("cardAction")
+        self.setAccessibleName(title)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(card.clicked.emit)
+
+        stack = QStackedLayout(card)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setStackingMode(QStackedLayout.StackingMode.StackAll)
+        stack.addWidget(content)
+        stack.addWidget(self)
+        stack.setCurrentWidget(self)
+        card.setFocusProxy(self)
+        card.setProperty("clickable", "true")
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if not event.isAutoRepeat():
+                self.click()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
 
 class StatCard(QFrame):
@@ -27,13 +58,12 @@ class StatCard(QFrame):
         parent=None,
     ):
         super().__init__(parent)
-        self._clickable = bool(clickable)
         self.setObjectName("statCard")
-        if self._clickable:
-            self.setProperty("clickable", "true")
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        content = QWidget() if clickable else self
+        if clickable:
+            content.setObjectName("cardContent")
 
-        layout = QVBoxLayout(self)
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
         layout.setSpacing(SPACE["2xs"])
 
@@ -58,9 +88,18 @@ class StatCard(QFrame):
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setVisible(bool(subtitle))
         layout.addWidget(self.subtitle_label)
+        self._button = _CardButton(self, content, title) if clickable else None
+        self._update_accessible_description()
+
+    def _update_accessible_description(self):
+        if self._button is not None:
+            self._button.setAccessibleDescription(
+                "。".join(filter(None, (self.value_label.text(), self.subtitle_label.text())))
+            )
 
     def set_value(self, value: str, good: bool | None = None):
         self.value_label.setText(str(value))
+        self._update_accessible_description()
         if good is not None:
             self.value_label.setProperty("good", good)
             self.value_label.style().unpolish(self.value_label)
@@ -69,15 +108,11 @@ class StatCard(QFrame):
     def set_subtitle(self, text: str):
         self.subtitle_label.setText(text)
         self.subtitle_label.setVisible(bool(text))
+        self._update_accessible_description()
 
     def refresh_theme(self):
         if self.icon is not None:
             self.icon.refresh_theme()
-
-    def mousePressEvent(self, event):
-        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        super().mousePressEvent(event)
 
 
 class ActionCard(QFrame):
@@ -97,13 +132,13 @@ class ActionCard(QFrame):
     ):
         super().__init__(parent)
         self.setObjectName("statCard")
-        self.setProperty("clickable", "true")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.icon_name = icon_name
         self.icon_text = icon_text
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
-        layout = QVBoxLayout(self)
+        content = QWidget()
+        content.setObjectName("cardContent")
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
         layout.setSpacing(SPACE["xs"])
 
@@ -138,16 +173,14 @@ class ActionCard(QFrame):
         layout.addWidget(self.desc_label)
         layout.addStretch(1)
 
+        self._button = _CardButton(self, content, title)
+        self._button.setAccessibleDescription("。".join(filter(None, (description, badge_text))))
+
     def refresh_theme(self):
         """Update glyph colours on theme change."""
         if isinstance(self.icon_label, GlyphLabel):
             self.icon_label.refresh_theme()
         self.arrow.refresh_theme()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        super().mousePressEvent(event)
 
 
 __all__ = ["ActionCard", "StatCard"]

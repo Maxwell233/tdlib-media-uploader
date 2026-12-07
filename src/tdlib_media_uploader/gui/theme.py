@@ -405,6 +405,15 @@ QFrame#statCard[clickable="true"]:hover {{
     border-color: {rgba(p.accent, 0.55)};
     background-color: {p.bg_card_hover};
 }}
+QWidget#cardContent {{ background: transparent; }}
+QPushButton#cardAction {{
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: {RADIUS['lg']}px;
+    min-height: 0;
+    padding: 0;
+}}
+QPushButton#cardAction:focus {{ border-color: {p.border_focus}; }}
 QFrame#insetFrame {{
     background-color: {p.bg_inset};
     border: 1px solid {p.border_subtle};

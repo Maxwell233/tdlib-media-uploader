@@ -3,22 +3,29 @@ from itertools import product
 from pathlib import Path
 from unittest.mock import Mock
 
+from PIL import Image
+
 import pytest
 from PySide6.QtCore import QDir, QPoint, QRect, Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QAccessible, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton
 
-from conftest import task_for
+from conftest import TARGET, task_for
+from tdlib_media_uploader.config import loader
+from tdlib_media_uploader.config.snapshot import snapshot_config
+from tdlib_media_uploader.core.models import UploadRunResult
 from tdlib_media_uploader.core.upload_journal import InflightJournal
-from tdlib_media_uploader.gui import assets, history_service, icons, theme
+from tdlib_media_uploader.gui import assets, history_service, icons, scanner, theme
 from tdlib_media_uploader.gui.components.sidebar import NavigationSidebar
 from tdlib_media_uploader.gui.main_window import MainWindow
 from tdlib_media_uploader.gui.models import plan_dict
+from tdlib_media_uploader.gui.pages.home import HomePage
 from tdlib_media_uploader.gui.pages.inflight import InflightPage
 from tdlib_media_uploader.gui.pages.task import TaskPage
 from tdlib_media_uploader.gui.pages.upload import ImagePage
 from tdlib_media_uploader.gui.preferences import UiPreferences
+from tdlib_media_uploader.upload.queue import UploadTask
 from tdlib_media_uploader.upload.queue_store import UploadQueue
 
 
@@ -113,6 +120,93 @@ def test_history_refresh_filter_and_clear_update_overview(window, monkeypatch):
     assert "读取历史记录失败" in window.history_page.empty_state.title_label.text()
     assert "不可用" in window.home.recent_empty.title_label.text()
     assert window.history_page.total_runs_card.value_label.text() == "—"
+
+
+@pytest.mark.parametrize("invalid", [
+    b"{", b"\xff", b'{"records":[]}', b"[null]", b'[{"total_files":"invalid"}]',
+])
+def test_unreadable_history_is_never_replaced_on_append(window, tmp_path, invalid):
+    path = history_service.HISTORY_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(invalid)
+
+    error = window._record_task_history(task_for(tmp_path / "source"), "上传任务完成")
+    assert "读取失败" in error
+    assert path.read_bytes() == invalid
+    assert window.history_page.write_notice.text() == error
+    assert "不可用" in window.home.recent_empty.title_label.text()
+
+
+def test_history_write_failure_retains_snapshot_and_discards_temporary_file(window, tmp_path, monkeypatch):
+    legacy = {"kind": "image", "total_files": "2", "source_dir": "legacy", "unknown_field": True}
+    history_service.save_history([legacy])
+    window.history_page.reload_records()
+    before = history_service.HISTORY_PATH.read_bytes()
+    task = task_for(tmp_path / "source")
+    with monkeypatch.context() as scoped:
+        scoped.setattr(history_service.os, "replace", Mock(side_effect=PermissionError("read only")))
+        assert "写入失败" in window._record_task_history(task, "上传任务完成")
+        scoped.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+        window.history_page.clear_btn.click()
+        assert "无法清空历史" in window.history_page.write_notice.text()
+        assert history_service.HISTORY_PATH.read_bytes() == before
+        assert window.history_page.table.rowCount() == window.home._recent_layout.count() == 1
+        assert not list(history_service.HISTORY_PATH.parent.glob(".history.json.*.tmp"))
+
+    assert window._record_task_history(task, "上传任务完成") == ""
+    assert history_service.load_history()[0] == legacy
+    assert window.history_page.table.rowCount() == window.home._recent_layout.count() == 2
+
+
+def test_history_clear_revalidates_file_after_confirmation(window, monkeypatch):
+    history_service.save_history([{"kind": "image", "total_files": 2}])
+    window.history_page.reload_records()
+
+    def corrupt_during_confirmation(*_args):
+        history_service.HISTORY_PATH.write_bytes(b"{")
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", corrupt_during_confirmation)
+    window.history_page.clear_btn.click()
+    assert history_service.HISTORY_PATH.read_bytes() == b"{"
+    assert "读取失败" in window.history_page.write_notice.text()
+    assert not window.history_page.clear_btn.isEnabled()
+
+
+def test_overview_cards_keyboard_focus_and_accessible_button_role(qt_app, tmp_path):
+    theme.initialize_theme(qt_app, UiPreferences(tmp_path / "theme.json"))
+    page = HomePage()
+    page.resize(900, 620)
+    page.show()
+    page.activateWindow()
+    if not QTest.qWaitForWindowActive(page, 500):
+        QApplication.setActiveWindow(page)
+    app_actions = []
+    page.start_upload.connect(app_actions.append)
+    page.open_settings.connect(lambda: app_actions.append("settings"))
+    launch, settings = page.video_card.focusProxy(), page.connection_card.focusProxy()
+    assert page.today_card.focusProxy() is None
+
+    page.task_open_button.setFocus()
+    qt_app.processEvents()
+    unfocused = page.video_card.grab().toImage()
+    QTest.keyClick(page.task_open_button, Qt.Key.Key_Tab)
+    assert page.focusWidget() is launch and launch.hasFocus()
+    assert page.video_card.grab().toImage() != unfocused
+    QTest.keyClick(launch, Qt.Key.Key_Return)
+    QTest.keyClick(launch, Qt.Key.Key_Space)
+    for card in (page.image_card, page.mixed_card, page.connection_card):
+        QTest.keyClick(page.focusWidget(), Qt.Key.Key_Tab)
+        assert page.focusWidget() is card.focusProxy()
+    QTest.keyClick(settings, Qt.Key.Key_Enter)
+    QTest.mouseClick(launch, Qt.MouseButton.LeftButton)
+    assert app_actions == ["video", "video", "settings", "video"]
+
+    page.set_connection("等待网络恢复")
+    interface = QAccessible.queryAccessibleInterface(settings)
+    assert interface.role() == QAccessible.Role.Button
+    assert interface.text(QAccessible.Text.Name) == "Telegram 连接状态"
+    assert "等待网络恢复" in interface.text(QAccessible.Text.Description)
 
 
 def test_preview_empty_copy_tracks_scan_and_filter_state(qt_app, tmp_path):
@@ -280,17 +374,84 @@ def test_window_fits_smaller_screen_and_recovers_normal_minimum(window, qt_app):
     assert window.minimumSize().toTuple() == (880, 580)
 
 
-def test_rendered_theme_at_minimum_size(window, qt_app):
+@pytest.mark.parametrize("desktop", [QRect(-850, 10, 560, 360), QRect(10, -300, 320, 240)])
+def test_extreme_desktop_bounds_and_workspace_scroll(window, qt_app, desktop):
+    window.resize(1150, 800)
+    window.move(780, 600)
+    window._fit_available_geometry(desktop)
+    window.sidebar.setCurrentRow(window.sidebar_rows["video"])
+    qt_app.processEvents()
+    assert desktop.contains(window.frameGeometry())
+    assert window.workspace_scroll.horizontalScrollBar().maximum() > 0
+    assert window.workspace_scroll.verticalScrollBar().maximum() > 0
+    button = window.video_page.start_button
+    window.workspace_scroll.ensureWidgetVisible(button, 0, 0)
+    viewport = window.workspace_scroll.viewport()
+    assert viewport.rect().contains(button.mapTo(viewport, button.rect().center()))
+
+
+def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths, monkeypatch):
     capture = os.environ.get("TDLIB_UI_CAPTURE_DIR")
     if capture:
         capture_dir = Path(capture)
         capture_dir.mkdir(parents=True, exist_ok=True)
         assert qt_app.platformName() in {"windows", "cocoa"}
-    message = "错误：路径/" * 300
+        actual = window.devicePixelRatioF()
+        expected = float(os.environ["TDLIB_UI_EXPECTED_DPR"])
+        assert actual == pytest.approx(expected, abs=0.01)
+        print(f"Native Qt {qt_app.platformName()}, window DPR {actual:g}")
+
+    def verify_render(widget, name):
+        qt_app.processEvents()
+        rendered = widget.grab()
+        assert not rendered.isNull()
+        logical = rendered.deviceIndependentSize()
+        assert logical.width() == pytest.approx(widget.width(), abs=1)
+        assert logical.height() == pytest.approx(widget.height(), abs=1)
+        if capture:
+            assert rendered.save(str(capture_dir / f"{name}.png"))
+
+    media_dir = tmp_path / "media" / ("source-with-long-path-" * 3)
+    media_dir.mkdir(parents=True)
+    files = [media_dir / f"{index:02d}-{'asset-name-' * 4}.jpg" for index in range(3)]
+    for index, file in enumerate(files):
+        Image.new("RGB", (36, 24), color=(index * 50, 90, 160)).save(file)
+
+    config = snapshot_config(loader)
+    config.IMAGE_ALBUM_SIZE = 2
+    config.SCAN_STABILITY_INTERVAL_LOCAL_SECONDS = 0.0
+    monkeypatch.setattr(scanner, "runtime_paths", runtime_paths)
+    result = scanner.scan_result("image", config=config, source_root=media_dir, target=TARGET)
+    assert result["total_files"] == 3 and result["album_count"] == 2
+    page = window.image_page
+    page.set_result(result)
+    window.upload_hub.set_current_kind("image")
+    window.home.update_scan(result)
+
+    title = "模拟网络中断：Telegram 返回超时"
+    message = f"{title}\n{files[0]}\n" + "完整诊断记录 · " * 90
+    store = window.queue.store
+    task = UploadTask.from_preview("image", result, config)
+    store.enqueue(task)
+    active = store.start(store.prepare(task))
+    reviewed = store.finish(active, UploadRunResult("UNKNOWN", error=message))
+    store.enqueue(task_for(tmp_path / "another-source"))
+    window._refresh_queue()
+    window._record_task_history(reviewed, message)
+    journal = InflightJournal()
+    album = reviewed.plans[0]
+    journal.prepare("image", album.key, files[:2], target=TARGET)
+    journal.unknown("image", album.key, message, target=TARGET)
+    window.inflight_page.reload_records()
+    assert window.inflight_page.table.rowCount() == window.history_page.table.rowCount() == 1
+    assert window.task_page.queue_list.topLevelItemCount() == 2
+    assert window.task_page._queue_rows[reviewed.task_id].toolTip(1) == message
+    assert window.history_page.table.item(0, 2).text() == str(media_dir)
+
     bar = window.statusBar()
     bar.showMessage(message)
-    window.video_page.status_label.setText(message)
-    browse = window.video_page.browse_button
+    page.status_label.setText(message)
+    browse = page.browse_button
     original = browse.icon().pixmap(14).toImage()
 
     for mode in ("dark", "light"):
@@ -300,19 +461,33 @@ def test_rendered_theme_at_minimum_size(window, qt_app):
         for row in range(window.sidebar.count()):
             window.sidebar.setCurrentRow(row)
             qt_app.processEvents()
-            assert window.size() == window.minimumSize()
+            # Fractional native DPI can round a logical edge by one pixel.
+            assert window.width() == pytest.approx(window.minimumWidth(), abs=1)
+            assert window.height() == pytest.approx(window.minimumHeight(), abs=1)
             assert window.nav_sidebar.is_collapsed()
-            rendered = window.grab()
-            assert not rendered.isNull() and rendered.deviceIndependentSize().toSize() == window.size()
-            if capture:
-                assert rendered.save(str(capture_dir / f"{mode}-{row}.png"))
-        window.sidebar.setCurrentRow(window.sidebar_rows["video"])
-        qt_app.processEvents()
-        button = window.video_page.start_button
-        assert button.isVisibleTo(window)
-        assert window.rect().contains(button.mapTo(window, QPoint(button.width() - 1, button.height() - 1)))
-        assert button.mapTo(window, QPoint()).y() < bar.y()
-        active = window.upload_hub.buttons["video"].icon().pixmap(16).toImage()
-        expected = icons.get_svg_icon("video", color=theme.THEME.text_primary, size=16).pixmap(16).toImage()
-        assert active == expected
+            if row == window.sidebar_rows["upload"]:
+                button = page.start_button
+                assert button.isEnabled() and button.isVisibleTo(window)
+                window.workspace_scroll.ensureWidgetVisible(button, 0, 0)
+                view = window.workspace_scroll.viewport()
+                assert view.rect().contains(button.mapTo(view, button.rect().center()))
+                active_icon = window.upload_hub.buttons["image"].icon().pixmap(16).toImage()
+                expected = icons.get_svg_icon("image", color=theme.THEME.text_primary, size=16).pixmap(16).toImage()
+                assert active_icon == expected
+            verify_render(window, f"{mode}-{row}")
         assert bar.currentMessage() == message
+
+        def verify_details(dialog):
+            assert dialog.findChild(QPlainTextEdit).toPlainText() == message
+            paths = dialog.findChild(QListWidget)
+            assert str(files[0]) in paths.item(0).text()
+            dialog.show()
+            verify_render(dialog, f"{mode}-inflight-details")
+            dialog.close()
+            return 0
+
+        window.sidebar.setCurrentRow(window.sidebar_rows["inflight"])
+        window.inflight_page.table.selectRow(0)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(QDialog, "exec", verify_details)
+            window.inflight_page.detail_button.click()
