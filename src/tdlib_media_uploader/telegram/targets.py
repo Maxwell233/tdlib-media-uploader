@@ -89,9 +89,12 @@ class TargetDirectory:
     def _supergroup(self, chat_type):
         return self.request({"@type": "getSupergroup", "supergroup_id": chat_type["supergroup_id"]})
 
-    def chats(self, query):
+    def chats(self, query, *, target_mode):
         from .tdlib_common import TDLibError
 
+        if target_mode not in {"channel", "forum_topic"}:
+            raise ValueError(f"未知 Telegram 目标类型：{target_mode}")
+        channels_only = target_mode == "channel"
         if query:
             response = self.request({"@type": "searchChatsOnServer", "query": query, "limit": 50})
             ids = response.get("chat_ids", ())
@@ -114,8 +117,10 @@ class TargetDirectory:
                 if chat_type.get("@type") != "chatTypeSupergroup":
                     continue
                 channel = chat_type.get("is_channel") is True
+                if channel != channels_only:
+                    continue
                 if channel or self._supergroup(chat_type).get("is_forum") is True:
-                    choices.append((chat_id, str(chat.get("title") or chat_id), channel))
+                    choices.append((chat_id, str(chat.get("title") or chat_id)))
             except TDLibError as exc:
                 if exc.code not in {400, 403, 404}:
                     raise

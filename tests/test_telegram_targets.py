@@ -6,9 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QInputDialog
+from PySide6.QtWidgets import QDialog, QInputDialog, QPushButton
 
 from conftest import task_for
+from tdlib_media_uploader.gui.dialogs import target_dialog
 from tdlib_media_uploader.gui.dialogs.target_picker import TargetPicker
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram.targets import TargetDirectory, TargetRejected
@@ -18,7 +19,9 @@ from tdlib_media_uploader.upload.queue import UploadTask
 
 GROUP = -1000000000101
 CHANNEL = -1000000000102
+PLAIN_GROUP = -1000000000103
 FORUM = {"target_mode": "forum_topic", "chat_id": GROUP, "forum_topic_id": 41}
+CHANNEL_TARGET = {"target_mode": "channel", "chat_id": CHANNEL, "channel_chat_id": CHANNEL, "forum_topic_id": 0}
 TOPIC = {"forum_topic_id": 41, "name": "柏林图库", "is_closed": True}
 MEMBER = {"@type": "chatMemberStatusMember"}
 
@@ -34,14 +37,14 @@ class TelegramDirectory:
         method = query["@type"]
         chat_id = query.get("chat_id")
         if method in {"searchChatsOnServer", "getChats"}:
-            return {"chat_ids": [GROUP, CHANNEL, 1000, GROUP]}
+            return {"chat_ids": [GROUP, CHANNEL, PLAIN_GROUP, 1000, GROUP]}
         if method == "loadChats":
             return {"@type": "ok"}
         if method == "getChat":
             if chat_id == 1000:
                 return {"id": chat_id, "type": {"@type": "chatTypePrivate"}}
             return {
-                "id": chat_id, "title": "摄影交流群" if chat_id == GROUP else "照片频道",
+                "id": chat_id, "title": {GROUP: "摄影交流群", CHANNEL: "照片频道", PLAIN_GROUP: "普通超级群组"}[chat_id],
                 "type": {"@type": "chatTypeSupergroup", "supergroup_id": -chat_id - 1000000000000,
                          "is_channel": chat_id == CHANNEL},
                 "permissions": self.default_permissions,
@@ -113,7 +116,8 @@ def test_qt_picker_finds_closed_topic_on_next_page_and_reuses_it_offline(qt_app,
     picker.query.setText("摄影")
     picker._search()
     pump(lambda: picker._worker is None)
-    assert picker.results.count() == 2
+    assert picker.results.count() == 1
+    assert f"Chat ID {GROUP}" in picker.results.item(0).text()
     picker.results.setCurrentRow(0)
     picker.choose.click()
     pump(lambda: picker._worker is None)
@@ -135,12 +139,72 @@ def test_qt_picker_finds_closed_topic_on_next_page_and_reuses_it_offline(qt_app,
 
     prefs.save_target_label(target, **names)
     prefs.remember_target(target)
+    prefs.remember_target(CHANNEL_TARGET)
     offline = TargetPicker(SimpleNamespace(target_client=lambda _: None), None,
                            UiPreferences(prefs.path), lambda: False)
+    assert offline.results.count() == 1
     offline.results.setCurrentRow(0)
     assert offline.results.currentItem().data(Qt.ItemDataRole.UserRole)[0] == target
     offline.choose.click()
     assert offline.selection == (target, names)
+
+
+def test_channel_picker_filters_online_results_and_cached_targets(qt_app, pump, tmp_path):
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    prefs = UiPreferences(tmp_path / "ui.json")
+    prefs.set_group_pinned(GROUP, "摄影交流群", pinned=True)
+    prefs.remember_target(CHANNEL_TARGET)
+    prefs.remember_target(FORUM)
+
+    picker = TargetPicker(session, None, prefs, lambda: False, target_mode="channel")
+    pump(lambda: picker._worker is None)
+    assert picker.results.count() == 1
+    assert f"照片频道  ·  频道  ·  Chat ID {CHANNEL}" == picker.results.item(0).text()
+    assert picker.pinned.isHidden() and picker.create_topic.isHidden()
+    picker.query.setText("照片")
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    assert picker.results.count() == 1
+    assert any(q.get("query") == "照片" for q in client.queries)
+    assert not any(q["@type"] in {"getSupergroup", "getForumTopics"} for q in client.queries)
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    assert picker.result() == QDialog.DialogCode.Accepted
+    assert picker.selection[0] == CHANNEL_TARGET
+
+    offline = TargetPicker(SimpleNamespace(target_client=lambda _: None), None,
+                           UiPreferences(prefs.path), lambda: False, target_mode="channel")
+    assert offline.results.count() == 1
+    assert offline.results.item(0).data(Qt.ItemDataRole.UserRole)[0] == CHANNEL_TARGET
+
+
+def test_target_dialog_uses_selected_mode_and_fills_its_ids(qt_app, tmp_path, monkeypatch):
+    class Picker:
+        def __init__(self, *_args, target_mode):
+            targets = {"channel": CHANNEL_TARGET, "forum_topic": FORUM}
+            modes.append(target_mode)
+            self.selection = targets[target_mode], {}
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+        def deleteLater(self):
+            pass
+
+    modes = []
+    monkeypatch.setattr(target_dialog, "TargetPicker", Picker)
+    dialog = target_dialog.TargetDialog(session=object(), preferences=UiPreferences(tmp_path / "ui.json"))
+    for mode, button_text in (("channel", "查找频道…"), ("forum_topic", "查找群组和话题…")):
+        dialog.target_mode.setCurrentIndex(dialog.target_mode.findData(mode))
+        pick = next(button for button in dialog.findChildren(QPushButton) if button.text() == button_text)
+        pick.click()
+        assert dialog.target_mode.currentData() == mode
+
+    assert modes == ["channel", "forum_topic"]
+    assert dialog.channel_chat_id.text() == str(CHANNEL)
+    assert dialog.chat_id.text() == str(GROUP)
+    assert dialog.topic_id.text() == "41"
 
 
 def test_qt_picker_back_restores_chat_search_without_another_request(qt_app, pump, tmp_path):
@@ -165,7 +229,7 @@ def test_qt_picker_back_restores_chat_search_without_another_request(qt_app, pum
 
     assert picker._worker is None
     assert picker.query.text() == "摄影"
-    assert picker.results.count() == 2
+    assert picker.results.count() == 1
     assert "摄影交流群" in picker.results.currentItem().text()
     assert picker.back.isHidden() and picker.more.isHidden()
     assert len(queries) == request_count
@@ -196,16 +260,16 @@ def test_qt_picker_can_go_back_during_topic_search(qt_app, pump, tmp_path):
         pump(searching.is_set)
         assert picker.back.isEnabled()
         picker.back.click()
-        assert picker.results.count() == 2
+        assert picker.results.count() == 1
     finally:
         release.set()
         pump(lambda: picker._worker is None)
 
     assert cancellation_observed == [True]
-    assert picker.results.count() == 2
+    assert picker.results.count() == 1
     assert picker.query.text() == ""
     assert picker.more.isHidden()
-    assert "选择频道" in picker.status.text()
+    assert "选择话题" in picker.status.text()
 
 
 @pytest.mark.parametrize("from_topics", [False, True])
@@ -238,8 +302,8 @@ def test_qt_picker_all_chats_clears_search_and_reloads_both_lists(qt_app, pump, 
     pump(lambda: picker._worker is None)
 
     assert picker.query.text() == ""
-    assert picker.results.count() == 2
-    assert "照片频道" in picker.results.item(1).text()
+    assert picker.results.count() == 1
+    assert "摄影交流群" in picker.results.item(0).text()
     assert picker.back.isHidden() and picker.more.isHidden()
     assert [query["chat_list"]["@type"] for query in client.queries[request_count:]
             if query["@type"] == "getChats"] == ["chatListMain", "chatListArchive"]
@@ -335,8 +399,6 @@ def test_pinned_group_opens_on_restart_and_creates_a_topic_directly(qt_app, pump
     prefs = UiPreferences(prefs_path)
     picker = TargetPicker(session, None, prefs, lambda: False)
     pump(lambda: picker._worker is None)
-    picker.results.setCurrentRow(1)
-    assert picker.pin_group.isHidden()
     picker.results.setCurrentRow(0)
     picker.choose.click()
     pump(lambda: picker._worker is None)

@@ -46,14 +46,20 @@ class TargetDialog(QDialog):
         self.target_editor = TelegramTargetEditor(self.kind, self)
         layout.addWidget(self.target_editor)
         if session is not None and preferences is not None:
-            pick = QPushButton("查找群组、频道或话题…")
+            pick = QPushButton()
             pick.setAutoDefault(False)
             pick.clicked.connect(self._pick)
             layout.addWidget(pick)
 
+            def update_lookup_label():
+                pick.setText("查找频道…" if self.target_mode.currentData() == "channel" else "查找群组和话题…")
+
+            self.target_mode.currentIndexChanged.connect(update_lookup_label)
+            update_lookup_label()
+
         # 2. Informative hint
         hint = QLabel(
-            "超级群组和频道的 Chat ID 通常以 -100 开头；频道不需要也不支持 Forum Topic。\n"
+            "频道使用频道 Chat ID。超级群组话题使用群组 Chat ID 和 Forum Topic ID。\n"
             "相册大小、排序方式与文件名格式等媒体参数请前往“设置 -> 上传参数”中调整。"
         )
         hint.setObjectName("mutedLabel")
@@ -88,16 +94,17 @@ class TargetDialog(QDialog):
         return self.target_editor.topic_id
 
     def _pick(self):
-        picker = TargetPicker(self.session, self.config, self.preferences, self.can_login, self)
+        mode = self.target_mode.currentData()
+        picker = TargetPicker(self.session, self.config, self.preferences, self.can_login, self, target_mode=mode)
         if picker.exec() == QDialog.DialogCode.Accepted:
-            self._selected = picker.selection
-            target, _ = self._selected
-            self.target_mode.setCurrentIndex(self.target_mode.findData(target["target_mode"]))
-            if target["target_mode"] == "channel":
-                self.channel_chat_id.setText(str(target["chat_id"]))
-            else:
-                self.chat_id.setText(str(target["chat_id"]))
-                self.topic_id.setText(str(target["forum_topic_id"]))
+            target, _ = picker.selection
+            if target["target_mode"] == mode:
+                self._selected = picker.selection
+                if mode == "channel":
+                    self.channel_chat_id.setText(str(target["chat_id"]))
+                else:
+                    self.chat_id.setText(str(target["chat_id"]))
+                    self.topic_id.setText(str(target["forum_topic_id"]))
         picker.deleteLater()
 
     def _save(self):

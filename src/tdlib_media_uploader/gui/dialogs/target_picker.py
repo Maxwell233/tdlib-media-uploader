@@ -14,9 +14,12 @@ from ..target_lookup import TargetLookupWorker, has_telegram_credentials
 
 
 class TargetPicker(QDialog):
-    def __init__(self, session, config, preferences, can_login, parent=None):
+    def __init__(self, session, config, preferences, can_login, parent=None, *, target_mode="forum_topic"):
         super().__init__(parent)
-        self.setWindowTitle("选择 Telegram 上传目标")
+        self._target_mode = target_mode
+        self._channel = target_mode == "channel"
+        self._chat_kind = "频道" if self._channel else "群组"
+        self.setWindowTitle("查找 Telegram 频道" if self._channel else "查找 Telegram 群组和话题")
         self.resize(620, 480)
         self.session = session
         self.config = snapshot_config(config, immutable=True)
@@ -37,15 +40,16 @@ class TargetPicker(QDialog):
 
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
-        self.back = QPushButton("返回聊天列表")
-        self.all_chats = QPushButton("全部聊天")
-        self.all_chats.setToolTip("清除搜索条件，重新获取群组和频道")
+        self.back = QPushButton("返回群组列表")
+        self.all_chats = QPushButton(f"全部{self._chat_kind}")
+        self.all_chats.setToolTip(f"清除搜索条件，重新获取{self._chat_kind}")
         self.recent = QPushButton("最近目标")
         self.pinned = QPushButton("常用群组")
         self.login = QPushButton("登录 Telegram")
         for button in (self.back, self.all_chats, self.pinned, self.recent, self.login):
             button.setAutoDefault(False)
             controls.addWidget(button)
+        self.pinned.setHidden(self._channel)
         controls.addStretch()
         layout.addLayout(controls)
 
@@ -100,12 +104,12 @@ class TargetPicker(QDialog):
         self.results.itemDoubleClicked.connect(self._select)
         self.results.currentItemChanged.connect(self._update_controls)
         self.cancel.clicked.connect(self.reject)
-        if self.preferences.pinned_groups:
+        if not self._channel and self.preferences.pinned_groups:
             self._show_pinned()
         else:
             self._show_recent()
-        if self._client() is not None and not self.results.count():
-            self._search()
+            if self._client() is not None:
+                self._search()
 
     def _client(self):
         return self.session.target_client(self.config)
@@ -134,7 +138,7 @@ class TargetPicker(QDialog):
         self.choose.setEnabled(not busy and self.results.currentItem() is not None)
         for widget in (self.query, self.search, self.results, self.recent, self.pinned):
             widget.setEnabled(not busy)
-        self.query.setPlaceholderText("按话题名称搜索" if self._chat else "按群组或频道名称搜索")
+        self.query.setPlaceholderText("按话题名称搜索" if self._chat else f"按{self._chat_kind}名称搜索")
 
     def _add_result(self, text, data):
         item = QListWidgetItem(text)
@@ -151,17 +155,21 @@ class TargetPicker(QDialog):
         self._leave_topics()
         self.query.clear()
         for target in self.preferences.recent_targets:
+            if target["target_mode"] != self._target_mode:
+                continue
             names = self.preferences.get_target_label(target)
             summary = self.preferences.format_target_summary(target)
             self._add_result(f"{summary}  ·  {self._ids(target)}", (target, names))
-        self.status.setText("最近目标" if self.results.count() else "登录后可浏览和搜索群组、频道或话题。")
+        self.status.setText("最近目标" if self.results.count() else f"登录后可浏览和搜索{self._chat_kind}。")
         self._update_controls()
 
     def _show_pinned(self, *, selected_chat=None):
+        if self._channel:
+            return
         self._showing_pinned = True
         self._leave_topics()
         self.query.clear()
-        chats = tuple((chat_id, title, False) for chat_id, title in self.preferences.pinned_groups.items())
+        chats = tuple(self.preferences.pinned_groups.items())
         self._show_chats(chats, selected_chat=selected_chat)
         if chats and self.results.currentItem() is None:
             self.results.setCurrentRow(0)
@@ -302,24 +310,32 @@ class TargetPicker(QDialog):
         if self._chat is None:
             self._showing_pinned = False
             self._chat_query = query
-            self._start(lambda cancelled: TargetLookupWorker.directory(client, cancelled).chats(query),
-                        self._show_chats)
+            self._start(
+                lambda cancelled: TargetLookupWorker.directory(client, cancelled).chats(
+                    query, target_mode=self._target_mode,
+                ),
+                self._show_chats,
+            )
         else:
             self._topic_ids.clear()
             self._request_topics(client, query, (0, 0, 0))
 
     def _show_chats(self, chats, *, selected_chat=None):
         self._chat_results = chats
-        for row, (chat_id, title, channel) in enumerate(chats):
-            if channel:
+        for row, (chat_id, title) in enumerate(chats):
+            if self._channel:
                 target = canonical_target({"target_mode": "channel", "channel_chat_id": chat_id})
                 data = target, {"chat_title": title, "topic_name": ""}
             else:
                 data = chat_id, title
-            self._add_result(f"{title}  ·  {'频道' if channel else '群组'}  ·  Chat ID {chat_id}", data)
+            self._add_result(f"{title}  ·  {self._chat_kind}  ·  Chat ID {chat_id}", data)
             if chat_id == selected_chat:
                 self.results.setCurrentRow(row)
-        self.status.setText("选择频道，或进入群组选择话题。" if chats else "未找到匹配的群组或频道。")
+        if chats:
+            message = "选择频道以填写频道 Chat ID。" if self._channel else "打开群组，再选择话题。"
+        else:
+            message = f"未找到匹配的{self._chat_kind}。"
+        self.status.setText(message)
         self._update_controls()
 
     def _can_leave_topics(self):
