@@ -85,25 +85,21 @@ class UploadJournalTest(unittest.TestCase):
             journal.submitted("mixed", "album-key", [11])
             journal.unknown("mixed", "album-key", "confirmation timeout")
             self.assertEqual(journal.unresolved("mixed", "album-key")["status"], UNKNOWN)
+            with self.assertRaisesRegex(RuntimeError, "UNKNOWN"):
+                journal.prepare("mixed", "album-key", [{"path": "clip.jpg"}])
             self.assertEqual(len(journal.list_unresolved()), 1)
             journal.mark_not_sent("mixed", "album-key")
             self.assertIsNone(journal.unresolved("mixed", "album-key"))
             journal.prepare("mixed", "album-key", [{"path": "clip.jpg"}])
             journal.mark_confirmed("mixed", "album-key", [12])
             self.assertEqual(journal.unresolved("mixed", "album-key")["status"], CONFIRMED)
+            journal.mark_confirmed("mixed", "album-key", [12])
+            self.assertEqual(journal.unresolved("mixed", "album-key")["status"], CONFIRMED)
+            with self.assertRaisesRegex(RuntimeError, "CONFIRMED"):
+                journal.prepare("mixed", "album-key", [{"path": "clip.jpg"}])
             self.assertTrue(journal.finalize("mixed", "album-key"))
+            self.assertIsNone(journal.unresolved("mixed", "album-key"))
             self.assertIsNone(journal.get("mixed", "album-key"))
-
-    def test_confirmed_record_blocks_until_finalization(self):
-        with tempfile.TemporaryDirectory() as directory:
-            journal = InflightJournal(Path(directory))
-            journal.prepare("image", "album-key", [{"path": "clip.jpg"}])
-            journal.update("image", "album-key", CONFIRMED, message_ids=[7])
-            self.assertEqual(journal.unresolved("image", "album-key")["status"], CONFIRMED)
-            journal.mark_confirmed("image", "album-key", [7])
-            self.assertEqual(journal.unresolved("image", "album-key")["status"], CONFIRMED)
-            self.assertTrue(journal.finalize("image", "album-key"))
-            self.assertIsNone(journal.unresolved("image", "album-key"))
 
     def test_target_scoping_keeps_legacy_records_conservative(self):
         first = {"target_mode": "forum_topic", "chat_id": -1001, "forum_topic_id": 1}

@@ -24,7 +24,7 @@ from typing import Any, Protocol
 from ..core.concurrency import CancellationRequested, cancelable_sleep
 from ..core.compat import call_supported as _call_supported
 from ..telegram.send_result import SendRequestRejected
-from .delivery import _as_ids, _ObservedSend, _normalize_send_result, _normalize_status
+from .delivery import _as_ids, _ObservedSend, _normalize_send_result
 from ..config.paths import VIDEO_PROCESSED_CACHE_DIR
 from ..contracts import CancelToken, EventSink, MediaStrategy, UploadContext
 from ..core.identity import canonical_target
@@ -643,7 +643,7 @@ class UploadEngine:
                     plan_deferred = protected_items
                     unresolved = self._journal_call(journal, "unresolved", kind, plan.key,
                                                     target=run_context.target)
-            if unresolved is not None:
+            while unresolved is not None:
                 protected_key = str(unresolved.get("album_key") or plan.key)
                 status = str(unresolved.get("status", BatchStatus.UNKNOWN.value)).upper()
                 if status == BatchStatus.CONFIRMED.value:
@@ -683,20 +683,33 @@ class UploadEngine:
                         recovered_items.extend(
                             item for item in plan.pending_items
                             if replace(item.snapshot, path=stable_path(item.path)) in saved
+                            and item not in recovered_items
                         )
-                        unresolved = None
+                        # A regrouped Album can cover snapshots from several
+                        # journals. Repairing one leaves the others protected.
+                        remaining = self._journal_call(
+                            journal, "unresolved", kind, plan.key, target=run_context.target,
+                        )
+                        if remaining is None and callable(overlap_check):
+                            remaining = overlap_check(
+                                kind, [_item_payload(item) for item in plan.pending_items
+                                       if item not in recovered_items and not self._state_completed(state, item)],
+                                target=run_context.target,
+                            )
+                        if remaining != unresolved:
+                            unresolved = remaining
+                            continue
                 message = (
                     f"Album {protected_key} 的发送状态为 {status}，"
                     "为避免重复上传已阻止自动重试"
                 )
-                if unresolved is not None:
-                    self._log(sink, "WARNING", message)
-                    return _PreparedBatch(
-                        plan=plan,
-                        ambiguous=True,
-                        errors=[message],
-                        batch_result=UploadBatchResult(plan.key, BatchStatus.UNKNOWN, error=message),
-                    )
+                self._log(sink, "WARNING", message)
+                return _PreparedBatch(
+                    plan=plan,
+                    ambiguous=True,
+                    errors=[message],
+                    batch_result=UploadBatchResult(plan.key, BatchStatus.UNKNOWN, error=message),
+                )
             pending = tuple(
                 item for item in plan.pending_items
                 if item not in recovered_items and not self._state_completed(state, item)

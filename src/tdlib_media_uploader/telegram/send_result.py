@@ -298,46 +298,27 @@ def status_for_delivery(
 def map_send_result(
     messages: Iterable[Any] = (),
     updates: Iterable[Any] = (),
-    *,
-    expected_count: int | None = None,
-    error: str | None = None,
-    submitted: bool = False,
-    timed_out: bool = False,
-    cancelled: bool = False,
-    incomplete: bool = False,
 ) -> SendResult:
-    """Map immediate messages plus send updates to a durable send state.
-
-    ``timed_out`` and ``cancelled`` always produce ``UNKNOWN`` because the
-    request may have reached Telegram.  ``incomplete`` likewise preserves the
-    no-automatic-resend rule for an accepted Album with missing response IDs.
-    """
+    """Map immediate messages and their updates to a delivery state."""
 
     records = _records(messages)
     _apply_updates(records, updates)
     succeeded = _ids(records, "succeeded")
     failed = _ids(records, "failed")
     pending = _ids(records, "pending")
-    expected = len(records) if expected_count is None else max(0, int(expected_count))
     # One Telegram message cannot confirm two different Album items.
     # Keep the observed IDs for manual recovery, but never checkpoint them
     # as a complete Album merely because a response/update repeated an ID.
     duplicate_confirmations = len(set(succeeded)) != len(succeeded)
     invalid_failed_ids = len(set(failed)) != len(failed) or 0 in failed
-    forced_unknown = timed_out or cancelled or incomplete or duplicate_confirmations or invalid_failed_ids
     status = status_for_delivery(
         len(succeeded),
         len(failed),
         len(pending),
-        expected,
-        forced_unknown=forced_unknown,
+        len(records),
+        forced_unknown=duplicate_confirmations or invalid_failed_ids,
     )
-    observed_error = error or next(
-        (record.error for record in records if record.error),
-        None,
-    )
-    if observed_error and not forced_unknown and not records:
-        status = BatchStatus.UNKNOWN if submitted else BatchStatus.FAILED
+    observed_error = next((record.error for record in records if record.error), None)
     return SendResult(
         status,
         succeeded,

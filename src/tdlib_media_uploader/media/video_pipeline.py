@@ -1217,9 +1217,13 @@ def build_thumbnail(
     THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     identity_path = Path(logical_path if logical_path is not None else path)
     stat = identity_path.stat()
-    cache_key = hashlib.sha1(
-        f"{stable_path(identity_path)}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8")
-    ).hexdigest()
+    max_edge = config.VIDEO_THUMB_MAX_EDGE
+    target_bytes = config.VIDEO_THUMB_TARGET_BYTES
+    cache_identity = (
+        f"{stable_path(identity_path)}|{stat.st_size}|{stat.st_mtime_ns}|"
+        f"{timestamp:.2f}|{max_edge}|{target_bytes}"
+    )
+    cache_key = hashlib.sha1(cache_identity.encode("utf-8")).hexdigest()
     final_path = THUMB_CACHE_DIR / f"{cache_key}.jpg"
     temp_path = THUMB_CACHE_DIR / f"{cache_key}.tmp.jpg"
     if final_path.exists() and final_path.stat().st_size > 0:
@@ -1301,10 +1305,10 @@ def build_thumbnail(
     try:
         with Image.open(temp_path) as image:
             image = image.convert("RGB")
-            image.thumbnail((config.VIDEO_THUMB_MAX_EDGE, config.VIDEO_THUMB_MAX_EDGE), Image.Resampling.LANCZOS)
+            image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
             for quality in (85, 75, 65, 55, 45, 35, 25):
                 image.save(final_path, "JPEG", quality=quality, optimize=True)
-                if final_path.stat().st_size <= config.VIDEO_THUMB_TARGET_BYTES:
+                if final_path.stat().st_size <= target_bytes:
                     break
             width, height = image.width, image.height
     finally:

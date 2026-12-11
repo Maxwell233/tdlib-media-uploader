@@ -11,10 +11,9 @@ from __future__ import annotations
 import ntpath
 import os
 import re
-from typing import Callable, TypeVar
+from typing import Callable
 
 
-_T = TypeVar("_T")
 _NATURAL_PART_RE = re.compile(r"(\d+)")
 
 
@@ -37,52 +36,6 @@ def _natural_parts(value: object) -> tuple[tuple[int, object, int, str], ...]:
             # 3rd element padded with 0 for tuple symmetry
             parts.append((0, part.casefold(), 0, part))
     return tuple(parts)
-
-
-def natural_compare(left: object, right: object) -> int:
-    """Compare names with natural numeric ordering.
-
-    Numeric runs are compared by integer value, then by their original run
-    length (``1 < 01 < 001``).  Text runs are case-insensitive primarily and
-    use their original Unicode spelling as a deterministic secondary key.
-    """
-
-    a_parts = _natural_parts(left)
-    b_parts = _natural_parts(right)
-    if a_parts == b_parts:
-        a_text, b_text = _text(left), _text(right)
-        if a_text == b_text:
-            return 0
-        return -1 if a_text < b_text else 1
-
-    return -1 if a_parts < b_parts else 1
-
-
-def natural_sort(values, *, key: Callable[[_T], object] | None = None) -> list[_T]:
-    """Return a naturally ordered copy of *values*.
-
-    The key function is evaluated exactly once per input value.  The input
-    sequence is never modified.
-    """
-
-    key_func = key or (lambda value: value)
-
-    # Python tuple sorting naturally handles natural_compare logic:
-    # 1. parts (case-insensitive strings and value-aware ints)
-    # 2. original text string as fallback
-    # 3. index to keep sort stable
-    decorated = []
-    for index, value in enumerate(values):
-        key_val = key_func(value)
-        decorated.append((_natural_parts(key_val), _text(key_val), index, value))
-
-    return [value for _, _, _, value in sorted(decorated)]
-
-
-def natural_sort_key(value: object) -> tuple[tuple[int, object, int, str], ...]:
-    """Expose a comparable natural key for callers that need one."""
-
-    return _natural_parts(value)
 
 
 def relative_name(path: object, root: object | None = None) -> str:
@@ -117,31 +70,6 @@ def relative_name(path: object, root: object | None = None) -> str:
 def _relative_components(path: object, root: object | None = None) -> tuple[str, ...]:
     value = relative_name(path, root)
     return tuple(component for component in value.split("/") if component not in {"", "."})
-
-
-def _relative_components_parts(path: object, root: object | None = None) -> tuple[tuple[tuple[int, object, int, str], ...], ...]:
-    return tuple(_natural_parts(c) for c in _relative_components(path, root))
-
-
-def relative_path_compare(
-    left: object, right: object, root: object | None = None
-) -> int:
-    """Compare relative path components using :func:`natural_compare`."""
-
-    a_parts = _relative_components_parts(left, root)
-    b_parts = _relative_components_parts(right, root)
-
-    if a_parts != b_parts:
-        return -1 if a_parts < b_parts else 1
-
-    # ``natural_compare`` already resolved leading-zero numeric runs and
-    # case ties component by component.  Keep the complete relative spelling
-    # as a final deterministic fallback for paths that compare equal there.
-    left_raw = "/".join(_relative_components(left, root))
-    right_raw = "/".join(_relative_components(right, root))
-    if left_raw == right_raw:
-        return 0
-    return -1 if left_raw < right_raw else 1
 
 
 def _default_mtime(path: object) -> int | float:
@@ -200,9 +128,5 @@ def media_path_sort(
 
 __all__ = [
     "media_path_sort",
-    "natural_compare",
-    "natural_sort",
-    "natural_sort_key",
     "relative_name",
-    "relative_path_compare",
 ]

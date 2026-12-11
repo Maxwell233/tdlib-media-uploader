@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = PROJECT_ROOT / "src"
@@ -20,14 +22,74 @@ from tdlib_media_uploader.core.upload_journal import (  # noqa: E402
     UNKNOWN,
 )
 from tdlib_media_uploader import AlbumPlan, BatchStatus, FileSnapshot, MediaItem, ScanResult  # noqa: E402
+from tdlib_media_uploader.core.uploader_database import UploaderDatabase  # noqa: E402
+from tdlib_media_uploader.core.upload_state import UploadState  # noqa: E402
 from tdlib_media_uploader.upload.reconciliation import ReconciliationService  # noqa: E402
 from tdlib_media_uploader.upload.engine import (  # noqa: E402
     MemoryJournalStore,
     MemoryStateStore,
     RUN_COMPLETED,
     RUN_PARTIAL,
+    RUN_UNKNOWN,
     UploadEngine,
 )
+
+
+@pytest.mark.parametrize("sqlite", [False, True])
+@pytest.mark.parametrize("second_status", [CONFIRMED, UNKNOWN])
+def test_engine_rechecks_grouped_snapshots_after_confirmed_repair(tmp_path, sqlite, second_status):
+    root = tmp_path / "source"
+    root.mkdir()
+    target = _target()
+    items = tuple(
+        MediaItem(root / name, root, "image", FileSnapshot(str(root / name), 12, 34))
+        for name in ("first.jpg", "second.jpg")
+    )
+    plan = AlbumPlan("album", "image", root, "group", 1, items, items, "", target)
+    database = UploaderDatabase(tmp_path / "uploader.db") if sqlite else None
+    state = UploadState(kind="image", source_root=root, target=target,
+                        state_dir=tmp_path / "state", database=database)
+    journal = InflightJournal(tmp_path / "journal", database=database)
+    for key, item, status, message_id in zip(
+        ("album", "previous-group"), items, (CONFIRMED, second_status), (81, 82), strict=True,
+    ):
+        journal.prepare("image", key, [{
+            "path": item.path, "size": item.snapshot.size, "mtime_ns": item.snapshot.mtime_ns,
+            "source_root": root,
+        }], target=target)
+        journal.update("image", key, status, message_ids=[message_id], target=target)
+
+    builds = []
+
+    class Strategy:
+        kind = "image"
+
+        def scan(self, *_args, **_kwargs):
+            return ScanResult(items)
+
+        def build_plans(self, *_args, **_kwargs):
+            return (plan,)
+
+        def build_contents(self, plan, **_kwargs):
+            builds.append(plan)
+            return ({"@type": "inputMessagePhoto"},)
+
+    def send(*_args, **_kwargs):
+        pytest.fail("The engine must resolve the existing protection before submitting")
+
+    result = UploadEngine(state=state, journal=journal, sender=send).run(
+        Strategy(), source_root=root, target=target,
+    )
+    second_confirmed = second_status == CONFIRMED
+    assert result.status == (RUN_COMPLETED if second_confirmed else RUN_UNKNOWN)
+    assert result.confirmed_before_run == (items if second_confirmed else items[:1])
+    assert builds == []
+    assert journal.unresolved("image", "album", target) is None
+    assert [record["album_key"] for record in journal.list_unresolved()] == (
+        [] if second_confirmed else ["previous-group"]
+    )
+    for item, expected in zip(items, (True, second_confirmed), strict=True):
+        assert state.is_completed({"path": item.path, "size": 12, "mtime_ns": 34}) is expected
 
 
 class _State:

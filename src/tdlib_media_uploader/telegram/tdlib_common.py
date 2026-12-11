@@ -887,7 +887,9 @@ class TDJsonClient:
                         self.auth_queue.put(state)
                         if state.get("@type") == "authorizationStateClosed":
                             self.stop_event.set()
-                            self.closed_event.set()
+                            with self.send_condition:
+                                self.closed_event.set()
+                                self.send_condition.notify_all()
                 elif kind == "updateConnectionState":
                     self.connection_state = (obj.get("state") or {}).get("@type")
                 elif kind in {"updateMessageSendSucceeded", "updateMessageSendFailed"}:
@@ -1157,6 +1159,7 @@ class TDJsonClient:
         last_payload = None
         retried = set()
         resend_rejections = {}
+        closed = getattr(self, "closed_event", None)
         while True:
             with self.send_condition:
                 receipt_keys = [(chat_id if chat_id is not None else message.get("chat_id"), message.get("id"))
@@ -1258,6 +1261,8 @@ class TDJsonClient:
                 # the journal. Consume queued updates before waiting again.
                 if any(key in self.send_events for key in receipt_keys):
                     continue
+                if closed is not None and closed.is_set():
+                    raise SendResultUnknown("Telegram 会话在发送确认前关闭", payload)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise SendResultUnknown("等待 Telegram 确认发送成功超时", payload)
@@ -1328,28 +1333,32 @@ class TDJsonClient:
     def refresh_account_limits(self) -> tuple[bool | None, int | None]:
         """Read account Premium and caption limits from the active TDLib."""
 
+        premium = None
+        caption_limit = None
         try:
             value = self.request({"@type": "getOption", "name": "is_premium"}, timeout=30)
             if isinstance(value, dict) and value.get("@type") == "optionValueBoolean":
-                self.is_premium = bool(value.get("value", False))
+                raw = value.get("value")
+                if isinstance(raw, bool):
+                    premium = raw
         except Exception:
-            # Older TDLib builds may not expose the option. Keep ``None`` so
-            # callers can make a conservative, visible decision.
-            self.is_premium = None
+            pass  # Keep the option unknown if TDLib cannot read it.
         for option_name in ("message_caption_length_max", "message_caption_length_maximum"):
             try:
                 value = self.request({"@type": "getOption", "name": option_name}, timeout=30)
             except Exception:
                 continue
-            if isinstance(value, dict):
-                raw = value.get("value")
-                try:
-                    if raw is not None:
-                        self.caption_length_limit = int(raw)
-                        break
-                except (TypeError, ValueError):
-                    pass
-        return self.is_premium, self.caption_length_limit
+            if not isinstance(value, dict) or value.get("@type") != "optionValueInteger":
+                continue
+            try:
+                limit = int(value.get("value"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if limit > 0:
+                caption_limit = limit
+                break
+        self.is_premium, self.caption_length_limit = premium, caption_limit
+        return premium, caption_limit
 
     def _safe_diagnose_upload_failure(self, contents, items, exc) -> None:
         """Never let diagnostics hide the original upload exception."""
