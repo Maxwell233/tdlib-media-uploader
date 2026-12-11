@@ -102,66 +102,6 @@ class ImprovementsTest(unittest.TestCase):
         )
 
 
-    def test_forum_target_identity_ignores_irrelevant_channel_id(self):
-        from tdlib_media_uploader.core.upload_journal import normalize_target
-
-        first = normalize_target(
-            {
-                "target_mode": "forum_topic",
-                "chat_id": 100,
-                "forum_topic_id": 10,
-                "channel_chat_id": 999,
-            }
-        )
-        second = normalize_target(
-            {
-                "target_mode": "forum_topic",
-                "chat_id": 100,
-                "forum_topic_id": 10,
-                "channel_chat_id": 888,
-            }
-        )
-        self.assertEqual(first, second)
-        self.assertEqual(
-            first,
-            {
-                "target_mode": "forum_topic",
-                "chat_id": 100,
-                "forum_topic_id": 10,
-                "channel_chat_id": 0,
-            },
-        )
-
-
-    def test_channel_target_identity_ignores_irrelevant_forum_topic_id(self):
-        from tdlib_media_uploader.core.upload_journal import normalize_target
-
-        first = normalize_target(
-            {
-                "target_mode": "channel",
-                "channel_chat_id": 200,
-                "forum_topic_id": 10,
-            }
-        )
-        second = normalize_target(
-            {
-                "target_mode": "channel",
-                "channel_chat_id": 200,
-                "forum_topic_id": 999,
-            }
-        )
-        self.assertEqual(first, second)
-        self.assertEqual(
-            first,
-            {
-                "target_mode": "channel",
-                "chat_id": 200,
-                "forum_topic_id": 0,
-                "channel_chat_id": 200,
-            },
-        )
-
-
     def test_target_normalization_parses_only_mode_relevant_fields(self):
         from tdlib_media_uploader.core.upload_journal import normalize_target
 
@@ -280,6 +220,7 @@ class ImprovementsTest(unittest.TestCase):
         client.close_sent = False
         client.send_raw = lambda _q: None
         client.pending = {}
+        client.closed_event = threading.Event()
         client.pending_lock = threading.Lock()
         client.send_condition = threading.Condition()
 

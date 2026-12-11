@@ -8,7 +8,7 @@ from ..core.concurrency import raise_if_cancelled
 from ..core.filesystem import stable_path
 from ..core.identity import relative_media_path
 from ..core.source_snapshot import validate_snapshots
-from ..core.upload_journal import InflightJournal, _target_matches
+from ..core.upload_journal import InflightJournal, _record_items, _target_matches
 from ..core.upload_state import UploadState
 from .planner import validate_plan
 from .queue import TaskStatus, UploadTask, now
@@ -26,8 +26,7 @@ def review_matches_task(record, task):
         return False
     if any(plan.key == record.get("album_key") for plan in task.plans):
         return True
-    paths = {stable_path(item["path"]) for item in record.get("items", ())
-             if isinstance(item, dict) and item.get("path")}
+    paths = {stable_path(item["path"]) for item in _record_items(record)}
     return any(stable_path(item.path) in paths for item in task.items)
 
 

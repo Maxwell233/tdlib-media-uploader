@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedLayout, QVBoxLayout, QWidget,
 )
 
-from .primitives import GlyphLabel
+from .primitives import ElidedLabel, GlyphLabel
 from ..theme import SPACE
 
 
@@ -79,7 +79,7 @@ class StatCard(QFrame):
             top_row.addWidget(self.icon)
         layout.addLayout(top_row)
 
-        self.value_label = QLabel(value)
+        self.value_label = ElidedLabel(value) if value_object_name == "statusValue" else QLabel(value)
         self.value_label.setObjectName(value_object_name)
         layout.addWidget(self.value_label)
 
@@ -116,7 +116,7 @@ class StatCard(QFrame):
 
 
 class ActionCard(QFrame):
-    """A launch tile: tinted glyph, title, description, badge and an arrow cue."""
+    """Compact upload shortcut with native keyboard and screen-reader support."""
 
     clicked = Signal()
 
@@ -132,47 +132,40 @@ class ActionCard(QFrame):
     ):
         super().__init__(parent)
         self.setObjectName("statCard")
-        self.icon_name = icon_name
-        self.icon_text = icon_text
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         content = QWidget()
         content.setObjectName("cardContent")
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
-        layout.setSpacing(SPACE["xs"])
-
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(SPACE["xs"])
+        layout = QHBoxLayout(content)
+        layout.setContentsMargins(16, 20, 14, 20)
+        layout.setSpacing(12)
+        tone = {"video": "accent", "image": "success", "mixed": "info"}.get(icon_name, "accent")
         if icon_name:
-            self.icon_label = GlyphLabel(icon_name, 20, tone="accent")
-        elif icon_text:
-            self.icon_label = QLabel(icon_text)
-            self.icon_label.setObjectName("actionCardIcon")
+            self.icon_label = GlyphLabel(icon_name, 21, tone=tone)
+            self.icon_label.setFixedSize(40, 40)
+            self.icon_label.setObjectName("launchIcon")
+            self.icon_label.setProperty("tone", tone)
         else:
-            self.icon_label = None
-        if self.icon_label is not None:
-            header.addWidget(self.icon_label)
+            self.icon_label = QLabel(icon_text)
+        layout.addWidget(self.icon_label)
+        body = QVBoxLayout()
+        body.setSpacing(4)
+        header = QHBoxLayout()
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("launchTitle")
+        header.addWidget(self.title_label)
         header.addStretch(1)
         if badge_text:
             badge = QLabel(badge_text)
             badge.setObjectName("actionCardBadge")
             header.addWidget(badge)
-        self.arrow = GlyphLabel("chevron_right", 16, tone="neutral")
-        header.addWidget(self.arrow)
-        layout.addLayout(header)
-
-        self.title_label = QLabel(title)
-        self.title_label.setObjectName("sectionTitle")
-        layout.addWidget(self.title_label)
-
+        self.arrow = GlyphLabel("chevron_right", 17, tone="neutral")
+        body.addLayout(header)
         self.desc_label = QLabel(description)
         self.desc_label.setObjectName("mutedLabel")
-        self.desc_label.setWordWrap(True)
-        layout.addWidget(self.desc_label)
-        layout.addStretch(1)
-
+        self.desc_label.setWordWrap(False)
+        body.addWidget(self.desc_label)
+        layout.addLayout(body, 1)
+        layout.addWidget(self.arrow)
         self._button = _CardButton(self, content, title)
         self._button.setAccessibleDescription("。".join(filter(None, (description, badge_text))))
 

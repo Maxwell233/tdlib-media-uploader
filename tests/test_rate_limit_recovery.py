@@ -1,10 +1,13 @@
 """Only a definite rejection or an explicitly retryable failed message is retried."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.telegram import tdlib_common as td
 from tdlib_media_uploader.telegram.send_result import map_send_result
 
@@ -22,10 +25,34 @@ class RateLimitRecoveryTests(unittest.TestCase):
         client.cancel_event = threading.Event()
         client.send_condition = threading.Condition()
         client.send_events = {}
+        client.closed_event = threading.Event()
+        client.pending_lock = threading.Lock()
+        client.pending = {}
         client.ui = SimpleNamespace(info=Mock(), warning=Mock())
         client._config = SimpleNamespace(TDLIB_MESSAGE_SEND_TIMEOUT=0)
         client._wait_for_retry = Mock()
         return client
+
+    def test_success_without_a_valid_final_id_cannot_confirm_a_temporary_id(self):
+        for final_id in (None, 0, False, 8.5, "invalid"):
+            with self.subTest(final_id=final_id):
+                client = self.client()
+                client.send_events[-1001, -1] = {
+                    "@type": "updateMessageSendSucceeded", "old_message_id": -1,
+                    "message": {"chat_id": -1001, "id": final_id},
+                }
+                with self.assertRaises(td.SendResultUnknown) as caught:
+                    client.wait_for_send_results(
+                        [{"id": -1, "sending_state": {"@type": "messageSendingStatePending"}}],
+                        chat_id=-1001,
+                    )
+                self.assertEqual(caught.exception.result["succeeded"], [])
+                self.assertEqual(caught.exception.result["pending"], [-1])
+
+    def test_malformed_immediate_result_is_never_confirmed(self):
+        for message in ({"id": 0}, {"id": 3.2}, {"id": 42, "sending_state": {}}):
+            with self.subTest(message=message):
+                self.assertEqual(map_send_result([message]).status.value, "UNKNOWN")
 
     def test_failed_update_keeps_retry_metadata_and_actual_failed_message_id(self):
         result = map_send_result([{"id": -1, "sending_state": {"@type": "messageSendingStatePending"}}], [
@@ -61,6 +88,23 @@ class RateLimitRecoveryTests(unittest.TestCase):
             td.TDJsonClient._wait_for_retry(client, 60)
         self.assertIs(caught.exception.submitted, False)
         self.assertEqual(client.ui.rate_limit.call_args.args, (0,))
+
+    def test_native_close_ends_rate_limit_wait_with_original_rejection(self):
+        client = self.client()
+        rejection = td.TDLibError(429, "FLOOD_WAIT_3", response_received=True)
+        client._request_once = Mock(side_effect=[rejection, AssertionError("Retried a closed session")])
+        del client._wait_for_retry  # Exercise the real wait loop after the rejection.
+
+        def close_during_wait(_timeout):
+            self.assertFalse(client.closed_event.is_set(), "Waited again after close")
+            client.closed_event.set()
+            return False
+
+        client.cancel_event.wait = close_during_wait
+        with self.assertRaises(td.TDLibError) as caught:
+            client.request({"@type": "sendMessage"})
+        self.assertIs(caught.exception, rejection)
+        client._request_once.assert_called_once()
 
     def test_sorted_resend_ids_keep_original_file_positions(self):
         client = self.client()
@@ -114,6 +158,36 @@ class RateLimitRecoveryTests(unittest.TestCase):
         self.assertEqual(wait(-1001)["succeeded"], [101])
         self.assertEqual(wait(-1002)["succeeded"], [202])
 
+    def test_native_close_before_or_during_initial_send_preserves_submission_status(self):
+        for already_closed in (True, False):
+            with self.subTest(already_closed=already_closed), TemporaryDirectory() as directory:
+                client = self.client()
+                client._config = SimpleNamespace(TDLIB_REQUEST_TIMEOUT=1)
+                client.stop_event = threading.Event()
+                client.auth_queue = Mock()
+                client.update_callbacks = []
+                client.inflight_journal = InflightJournal(Path(directory))
+                target = {"target_mode": "channel", "chat_id": -1001}
+                closed = {"@type": "updateAuthorizationState",
+                          "authorization_state": {"@type": "authorizationStateClosed"}}
+
+                def receive_close():
+                    with patch.object(td.tdjson, "td_receive", return_value=client._encode(closed)):
+                        client._receiver_loop()
+
+                if already_closed:
+                    receive_close()
+                client.send_raw = Mock(side_effect=lambda _query: receive_close())
+                content = {"@type": "inputMessagePhoto", "photo": {
+                    "@type": "inputPhoto", "photo": {"@type": "inputFileId", "id": 1}}}
+                with self.assertRaisesRegex(ConnectionError, "会话.*关闭") as caught:
+                    client.send_contents([content], album_key="album", kind="image", target=target)
+                self.assertIs(caught.exception.submitted, not already_closed)
+                self.assertEqual(client.send_raw.call_count, int(not already_closed))
+                self.assertFalse(client.pending)
+                status = client.inflight_journal.get("image", "album", target)["status"]
+                self.assertEqual(status, "FAILED" if already_closed else "UNKNOWN")
+
     def test_native_close_wakes_pending_send_without_discarding_confirmed_messages(self):
         client = self.client()
         waiting = threading.Event()
@@ -125,7 +199,6 @@ class RateLimitRecoveryTests(unittest.TestCase):
 
         client.send_condition = ObservedCondition()
         client.stop_event = threading.Event()
-        client.closed_event = threading.Event()
         client.auth_queue = Mock()
         client.update_callbacks = []
         client.client_id = 1

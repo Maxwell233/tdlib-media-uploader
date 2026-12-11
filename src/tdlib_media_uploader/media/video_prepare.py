@@ -13,7 +13,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import threading
 from collections.abc import Mapping
@@ -25,13 +24,12 @@ from ..core.source_snapshot import SourceChanged, capture_snapshot, validate_sna
 from ..core.concurrency import CancellationRequested, raise_if_cancelled
 from ..config import loader as cfg
 from ..config.paths import VIDEO_PROCESSED_CACHE_DIR
-from ..core.filesystem import stable_path
-from ..core.filesystem import display_path
+from ..core.filesystem import display_path, is_link_or_junction, stable_path
+from ..processes.media_tools import find_ffmpeg, hidden_subprocess_kwargs
 from ..processes.runner import run_cancellable_process
+from .artifact_cache import atomic_artifact
 from .video_probe import (
     VideoMediaInfo,
-    _find_ffmpeg,
-    _hidden_subprocess_kwargs,
     format_unsupported_reason,
     probe_video,
 )
@@ -256,74 +254,62 @@ def remux_video_lossless(
 
     target_dir = target_path.parent
     target_dir.mkdir(parents=True, exist_ok=True)
-    temp_path = target_dir / f"{target_path.stem}.tmp.{uuid.uuid4().hex}.mp4"
 
-    ffmpeg_exe = _find_ffmpeg()
+    ffmpeg_exe = find_ffmpeg()
     if not ffmpeg_exe:
         raise RuntimeError("未找到 FFmpeg 可执行文件，无法进行视频无损重新封装")
 
-    command = [
-        ffmpeg_exe,
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        display_path(source_path),
-        "-map",
-        "0:V:0",
-        "-map",
-        "0:a:0?",
-        "-c",
-        "copy",
-        "-movflags",
-        "+faststart",
-        display_path(temp_path),
-    ]
+    with atomic_artifact(target_path, suffix=".mp4") as temp_path:
+        command = [
+            ffmpeg_exe,
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            display_path(source_path),
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a:0?",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            display_path(temp_path),
+        ]
 
-    try:
-        result = run_cancellable_process(
-            command,
-            cancel_event=cancel_event,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            **_hidden_subprocess_kwargs(),
-        )
-    except TimeoutError:
-        temp_path.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        temp_path.unlink(missing_ok=True)
-        if cancel_event is not None and cancel_event.is_set():
-            raise TimeoutError("视频重新封装已取消") from exc
-        raise RuntimeError(f"FFmpeg 重新封装失败：{source_path.name}\n{exc}") from exc
+        try:
+            result = run_cancellable_process(
+                command,
+                cancel_event=cancel_event,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                **hidden_subprocess_kwargs(),
+            )
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                raise TimeoutError("视频重新封装已取消") from exc
+            raise RuntimeError(f"FFmpeg 重新封装失败：{source_path.name}\n{exc}") from exc
 
-    if result.returncode != 0:
-        err = result.stderr.strip() or f"FFmpeg 退出码 {result.returncode}"
-        temp_path.unlink(missing_ok=True)
-        raise RuntimeError(f"FFmpeg 重新封装失败：{source_path.name}\n{err}")
+        if result.returncode != 0:
+            err = result.stderr.strip() or f"FFmpeg 退出码 {result.returncode}"
+            raise RuntimeError(f"FFmpeg 重新封装失败：{source_path.name}\n{err}")
 
-    if not temp_path.is_file() or temp_path.stat().st_size <= 0:
-        temp_path.unlink(missing_ok=True)
-        raise RuntimeError(f"FFmpeg 重新封装未生成有效文件：{source_path.name}")
+        if not temp_path.is_file() or temp_path.stat().st_size <= 0:
+            raise RuntimeError(f"FFmpeg 重新封装未生成有效文件：{source_path.name}")
 
-    # Validate generated MP4 before publishing
-    try:
         verified_info = probe_video(temp_path, cancel_event=cancel_event)
+        raise_if_cancelled(cancel_event=cancel_event)
         if not _valid_stream_copy(verified_info, expected_info):
-            temp_path.unlink(missing_ok=True)
             raise RuntimeError(
                 f"重新封装后的 MP4 验证失败（兼容性：{verified_info.compatibility}）：{source_path.name}"
             )
-    except Exception:
-        temp_path.unlink(missing_ok=True)
-        raise
-
-    # Atomically move to target path
-    temp_path.replace(target_path)
     return target_path
 
 
@@ -523,31 +509,41 @@ def prepare_video_for_telegram(
 
 
 def cleanup_processed_group(group_key: str, managed_paths: Sequence[Path] | None = None) -> None:
-    """Clean up processed videos for a confirmed group.
-
-    Deletes the group directory under VIDEO_PROCESSED_CACHE_DIR and unlinks any
-    specified managed paths that are strictly contained within VIDEO_PROCESSED_CACHE_DIR.
-    Source files, thumbnail cache, and other directories are strictly preserved.
-    """
-    root = VIDEO_PROCESSED_CACHE_DIR.resolve()
-    safe_group = safe_group_key(group_key)
-    group_dir = (VIDEO_PROCESSED_CACHE_DIR / safe_group).resolve()
-
-    try:
-        group_dir.relative_to(root)
-        if group_dir != root and group_dir.is_dir():
-            shutil.rmtree(group_dir, ignore_errors=True)
-    except (ValueError, OSError):
-        pass
-
-    if managed_paths:
-        for p in managed_paths:
+    """Remove only manifest-owned MP4s in this group, optionally limited to a confirmed subset."""
+    root = VIDEO_PROCESSED_CACHE_DIR
+    directory = root / safe_group_key(group_key)
+    manifest_path = directory / MANIFEST_FILE_NAME
+    selected = None if managed_paths is None else {stable_path(path) for path in managed_paths}
+    with _MANIFEST_PUBLISH_LOCK:
+        if any(is_link_or_junction(path) for path in (root, directory, manifest_path)):
+            return
+        manifest = _load_group_manifest(directory)
+        outputs = manifest["outputs"]
+        removed = False
+        for name, entry in list(outputs.items()):
+            if (Path(name).name != name or Path(name).suffix.lower() != ".mp4"
+                    or not isinstance(entry, Mapping) or entry.get("policy") != _REMUX_POLICY
+                    or not entry.get("source_path")):
+                continue
+            path = directory / name
+            identity = stable_path(path)
+            if selected is not None and identity not in selected:
+                continue
+            if entry["source_path"] == identity or is_link_or_junction(path) or not path.is_file():
+                continue
+            path.unlink()
+            del outputs[name]
+            removed = True
+        if not removed:
+            return
+        if outputs:
+            atomic_write_json(manifest_path, manifest)
+        else:
+            manifest_path.unlink(missing_ok=True)
             try:
-                candidate = Path(p).resolve()
-                candidate.relative_to(root)
-                if candidate != root and candidate.is_file():
-                    candidate.unlink(missing_ok=True)
-            except (ValueError, OSError):
+                directory.rmdir()
+            except OSError:
+                # The directory may still contain unrelated files or active workers.
                 pass
 
 

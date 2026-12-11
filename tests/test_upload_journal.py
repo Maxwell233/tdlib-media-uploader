@@ -18,6 +18,7 @@ from tdlib_media_uploader.core.upload_journal import (  # noqa: E402
     CORRUPT,
     InflightJournal,
     UNKNOWN,
+    normalize_target,
 )
 
 
@@ -113,32 +114,24 @@ class UploadJournalTest(unittest.TestCase):
             self.assertIsNotNone(journal.unresolved("image", "legacy", target=first))
             self.assertIsNotNone(journal.unresolved("image", "legacy", target=second))
 
-    def test_forum_unknown_record_matches_after_irrelevant_channel_change(self):
-        first = {
-            "target_mode": "forum_topic",
-            "chat_id": 100,
-            "forum_topic_id": 10,
-            "channel_chat_id": 999,
-        }
-        second = {**first, "channel_chat_id": 888}
-        with tempfile.TemporaryDirectory() as directory:
-            journal = InflightJournal(Path(directory))
-            journal.prepare("image", "forum-album", [{"path": "photo.jpg"}], target=first)
-            journal.unknown("image", "forum-album", "timeout", target=first)
-            self.assertIsNotNone(journal.unresolved("image", "forum-album", target=second))
-
-    def test_channel_unknown_record_matches_after_irrelevant_topic_change(self):
-        first = {
-            "target_mode": "channel",
-            "channel_chat_id": 200,
-            "forum_topic_id": 10,
-        }
-        second = {**first, "forum_topic_id": 999}
-        with tempfile.TemporaryDirectory() as directory:
-            journal = InflightJournal(Path(directory))
-            journal.prepare("image", "channel-album", [{"path": "photo.jpg"}], target=first)
-            journal.unknown("image", "channel-album", "timeout", target=first)
-            self.assertIsNotNone(journal.unresolved("image", "channel-album", target=second))
+    def test_irrelevant_target_id_preserves_identity_and_unknown_record(self):
+        cases = (
+            ({"target_mode": "forum_topic", "chat_id": 100, "forum_topic_id": 10},
+             "channel_chat_id", 999, 888, {"channel_chat_id": 0}),
+            ({"target_mode": "channel", "channel_chat_id": 200},
+             "forum_topic_id", 10, 999, {"chat_id": 200, "forum_topic_id": 0}),
+        )
+        for target, irrelevant, old, new, canonical_fields in cases:
+            with self.subTest(mode=target["target_mode"]), tempfile.TemporaryDirectory() as directory:
+                first = {**target, irrelevant: old}
+                second = {**target, irrelevant: new}
+                expected = {**target, **canonical_fields}
+                self.assertEqual(normalize_target(first), expected)
+                self.assertEqual(normalize_target(second), expected)
+                journal = InflightJournal(Path(directory))
+                journal.prepare("image", "album", [{"path": "photo.jpg"}], target=first)
+                journal.unknown("image", "album", "timeout", target=first)
+                self.assertEqual(journal.unresolved("image", "album", target=second)["status"], UNKNOWN)
 
     def test_version_two_target_record_uses_canonical_identity_for_fallback(self):
         from hashlib import sha256

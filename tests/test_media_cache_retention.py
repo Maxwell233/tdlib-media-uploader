@@ -80,8 +80,11 @@ class MediaCacheRetentionTest(unittest.TestCase):
         compressed.mkdir()
         thumbnail = thumbnails / ("a" * 40 + ".jpg")
         temp_file = thumbnails / ("b" * 40 + ".tmp.jpg")
+        private_frame = thumbnails / ("a" * 40 + "." + "b" * 32 + ".tmp.jpg")
+        unrelated = thumbnails / "family.tmp.jpg"
         compressed_image = compressed / ("c" * 64 + ".jpg")
-        for path in (thumbnail, temp_file, compressed_image):
+        private_photo = compressed / ("c" * 64 + "." + "b" * 32 + ".tmp.jpg")
+        for path in (thumbnail, temp_file, private_frame, unrelated, compressed_image, private_photo):
             path.write_bytes(b"artifact")
         config = SimpleNamespace(THUMBNAIL_CACHE_MAX_BYTES=0, IMAGE_COMPRESSION_CACHE_MAX_BYTES=0)
         runtime_paths = SimpleNamespace(UPLOAD_INFLIGHT_DIR=self.root / "inflight")
@@ -101,6 +104,13 @@ class MediaCacheRetentionTest(unittest.TestCase):
                     self.assertEqual(thumbnail.exists(), artifacts_left)
                     self.assertEqual(compressed_image.exists(), artifacts_left)
                     self.assertTrue(temp_file.exists())
+                    self.assertTrue(private_frame.exists())
+                    self.assertTrue(private_photo.exists())
+            artifact_cache.prune_media_artifacts(config, startup=True)
+            self.assertFalse(temp_file.exists())
+            self.assertFalse(private_frame.exists())
+            self.assertFalse(private_photo.exists())
+            self.assertTrue(unrelated.exists())
 
     def test_unsupported_atime_update_leaves_artifact_usable(self):
         path = self.root / "artifact.jpg"
@@ -108,3 +118,24 @@ class MediaCacheRetentionTest(unittest.TestCase):
         with patch.object(artifact_cache.os, "utime", side_effect=NotImplementedError):
             artifact_cache.record_cache_access(path, path.stat())
         self.assertTrue(path.is_file())
+
+    def test_staging_cleanup_only_removes_artifacts_in_their_own_shard(self):
+        from tdlib_media_uploader.upload.staging import cleanup_staging, ensure_managed_staging_dir
+
+        root = ensure_managed_staging_dir(self.staging_dir)
+        for directory in ("aa", "bb", "personal", "empty"):
+            (root / directory).mkdir()
+        filename = "a" * 64 + ".jpg"
+        owned = root / "aa" / filename
+        partial = owned.with_suffix(".jpg.tmp")
+        unrelated = (root / "personal" / filename, root / "bb" / filename, root / "aa" / "notes.tmp")
+        for path in (owned, partial, *unrelated):
+            path.write_bytes(b"keep")
+        cleanup_staging(root, max_age_seconds=86400)
+        self.assertTrue(owned.exists())
+        self.assertFalse(partial.exists())
+        cleanup_staging(root, remove_empty=True)
+        self.assertFalse(owned.exists())
+        self.assertTrue((root / "empty").is_dir())
+        for path in unrelated:
+            self.assertEqual(path.read_bytes(), b"keep")

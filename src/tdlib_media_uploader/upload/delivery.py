@@ -4,22 +4,20 @@ from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
 from typing import Any
 from ..core.models import BatchStatus, UploadBatchResult
-from ..telegram.send_result import SendRequestRejected, is_file_reference_rejection
+from ..telegram.send_result import SendRequestRejected, _as_id, is_file_reference_rejection
 
-def _as_ids(values: Any) -> tuple[int, ...]:
+
+def _parse_ids(values: Any) -> tuple[tuple[int, ...], bool]:
     if values is None:
-        return ()
+        return (), True
     if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
         values = (values,)
-    result: list[int] = []
-    for value in values:
-        if isinstance(value, bool):
-            continue
-        try:
-            result.append(int(value))
-        except (TypeError, ValueError, OverflowError):
-            continue
-    return tuple(result)
+    ids = tuple(number for value in values if (number := _as_id(value)) is not None)
+    return ids, len(ids) == len(values) and 0 not in ids
+
+
+def _as_ids(values: Any) -> tuple[int, ...]:
+    return _parse_ids(values)[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,33 +120,44 @@ def _normalize_send_result(value: Any, expected_count: int) -> _ObservedSend:
     status: BatchStatus | None = None
     item_results = ()
 
+    malformed = False
+
+    def read_ids(values):
+        nonlocal malformed
+        ids, valid = _parse_ids(values)
+        # Keep valid IDs for reconciliation, but never let a discarded entry
+        # turn a partial result into complete success or definite failure.
+        if not valid:
+            malformed = True
+        return ids
+
     if isinstance(value, Mapping):
         item_results = tuple(value.get("item_results") or ())
         status = _normalize_status(value.get("status"))
-        succeeded = _as_ids(value.get("succeeded_ids", value.get("succeeded")))
-        failed = _as_ids(value.get("failed_ids", value.get("failed")))
-        pending = _as_ids(value.get("pending_ids", value.get("pending")))
-        message_ids = _as_ids(value.get("message_ids"))
+        succeeded = read_ids(value.get("succeeded_ids", value.get("succeeded")))
+        failed = read_ids(value.get("failed_ids", value.get("failed")))
+        pending = read_ids(value.get("pending_ids", value.get("pending")))
+        message_ids = read_ids(value.get("message_ids"))
         error_value = value.get("error", value.get("message"))
         error = str(error_value) if error_value else None
     elif isinstance(value, UploadBatchResult):
         status = _normalize_status(value.status)
-        message_ids = _as_ids(value.message_ids)
+        message_ids = read_ids(value.message_ids)
         succeeded = message_ids
         error = value.error
     elif value is not None and not isinstance(value, (str, bytes)):
         item_results = tuple(getattr(value, "item_results", ()) or ())
         status = _normalize_status(getattr(value, "status", None))
-        succeeded = _as_ids(
+        succeeded = read_ids(
             getattr(value, "succeeded_ids", getattr(value, "confirmed_ids", getattr(value, "succeeded", ())))
         )
-        failed = _as_ids(getattr(value, "failed_ids", getattr(value, "failed", ())))
-        pending = _as_ids(getattr(value, "pending_ids", getattr(value, "pending", ())))
-        message_ids = _as_ids(getattr(value, "message_ids", ()))
+        failed = read_ids(getattr(value, "failed_ids", getattr(value, "failed", ())))
+        pending = read_ids(getattr(value, "pending_ids", getattr(value, "pending", ())))
+        message_ids = read_ids(getattr(value, "message_ids", ()))
         error_value = getattr(value, "error", None)
         error = str(error_value) if error_value else None
         if status is None and isinstance(value, Sequence):
-            message_ids = _as_ids(value)
+            message_ids = read_ids(value)
             succeeded = message_ids
     elif isinstance(value, (str, bytes)):
         error = str(value)
@@ -169,11 +178,14 @@ def _normalize_send_result(value: Any, expected_count: int) -> _ObservedSend:
     if status is BatchStatus.CONFIRMED and len(succeeded or message_ids) != expected_count:
         status = BatchStatus.UNKNOWN
         error = error or "发送器确认的消息数量少于 Album 项数"
+    if malformed:
+        status = BatchStatus.UNKNOWN
+        error = error or "发送器确认结果包含无效消息 ID"
     if status is BatchStatus.CONFIRMED and len(set(succeeded or message_ids)) != expected_count:
         status = BatchStatus.UNKNOWN
         error = error or "发送器确认结果包含重复消息 ID"
     if status is BatchStatus.FAILED and (succeeded or pending or (
-        failed and (len(failed) != expected_count or len(set(failed)) != expected_count or not all(failed))
+        failed and (len(failed) != expected_count or len(set(failed)) != expected_count)
     )):
         status = BatchStatus.UNKNOWN
         error = error or "发送结果同时包含成功或待确认消息"

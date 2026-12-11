@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Overview page: live transfer first, then launch tiles, then ambient status."""
+"""Overview page: media shortcuts, live transfer status and upload history."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -13,7 +14,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -24,10 +24,12 @@ from ..components.primitives import (
     ElidedLabel,
     EmptyState,
     PageHeader,
+    Hairline,
     Panel,
     ProgressRail,
-    StatusDot,
+    StatusPill,
 )
+from ..icons import get_svg_icon
 from ..theme import SPACE
 from ..tools import format_size, kind_label
 
@@ -69,11 +71,17 @@ class HomePage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
+        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["md"])
         layout.setSpacing(SPACE["md"])
 
-        layout.addWidget(self._build_header())
-        layout.addWidget(self._build_task_panel())
+        header = PageHeader("工作区", "工作概览", "选择媒体类型，开始新的上传。")
+        self.task_open_button = QPushButton("查看任务中心")
+        self.task_open_button.setObjectName("secondaryButton")
+        self.task_open_button.setIcon(get_svg_icon("task", size=16))
+        self.task_open_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.task_open_button.clicked.connect(self.open_task_center)
+        header.actions.addWidget(self.task_open_button)
+        layout.addWidget(header)
         layout.addWidget(self._build_launch_section())
         layout.addWidget(self._build_status_row())
         layout.addWidget(self._build_recent_panel(), 1)
@@ -83,117 +91,67 @@ class HomePage(QWidget):
         self.set_recent(None)
 
     # -- construction --------------------------------------------------
-    def _build_header(self) -> PageHeader:
-        return PageHeader(
-            "工作区",
-            "概览",
-            "本地媒体文件自动化编排 → Telegram 超级群组 Topic / Channel 频道",
-        )
-
-    def _build_task_panel(self) -> Panel:
-        panel = Panel("当前任务")
-        self.task_open_button = QPushButton("查看任务中心")
-        self.task_open_button.setObjectName("secondaryButton")
-        self.task_open_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.task_open_button.clicked.connect(self.open_task_center)
-        panel.add_header_widget(self.task_open_button)
-
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(SPACE["sm"])
-        self.task_dot = StatusDot("neutral", 9)
-        row.addWidget(self.task_dot, 0, Qt.AlignmentFlag.AlignTop)
-
-        text = QVBoxLayout()
-        text.setContentsMargins(0, 0, 0, 0)
-        text.setSpacing(2)
-        self.task_value = QLabel("无正在运行的上传任务")
-        self.task_value.setObjectName("valueLabel")
-        self.task_hint = QLabel("在下方选择媒体类型即可进入上传工作台")
-        self.task_hint.setObjectName("mutedLabel")
-        self.task_hint.setWordWrap(True)
-        text.addWidget(self.task_value)
-        text.addWidget(self.task_hint)
-        row.addLayout(text, 1)
-        panel.body.addLayout(row)
-
-        self.task_progress = ProgressRail()
-        self.task_progress.setRange(0, 1000)
-        self.task_progress.setValue(0)
-        self.task_progress.setVisible(False)
-        panel.body.addWidget(self.task_progress)
-
-        self.task_metrics = QLabel()
-        self.task_metrics.setObjectName("monoLabel")
-        self.task_metrics.setVisible(False)
-        panel.body.addWidget(self.task_metrics)
-        return panel
-
     def _build_launch_section(self) -> QWidget:
         container = QWidget()
-        section = QVBoxLayout(container)
-        section.setContentsMargins(0, 0, 0, 0)
-        section.setSpacing(SPACE["xs"])
-
-        title = QLabel("开始上传")
-        title.setObjectName("sectionTitle")
-        section.addWidget(title)
-
-        grid = QGridLayout()
+        grid = QGridLayout(container)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(SPACE["sm"])
-
-        self.video_card = ActionCard(
-            "视频上传",
-            "按拍摄月份或固定数量智能分批为 Album，支持 EXIF 日期解析与缩略图提取。",
-            icon_name="video",
-            badge_text="最大 4 GB",
-        )
+        grid.setSpacing(SPACE["md"])
+        self.video_card = ActionCard("视频上传", "按月份或数量分组", icon_name="video")
+        self.image_card = ActionCard("图片上传", "按名称或时间排序", icon_name="image")
+        self.mixed_card = ActionCard("混合上传", "按文件夹混合编组", icon_name="mixed")
         self.video_card.clicked.connect(lambda: self.start_upload.emit("video"))
-
-        self.image_card = ActionCard(
-            "图片上传",
-            "按自然顺序或修改时间分批打包，超限自动高质量压缩，保持原生画质。",
-            icon_name="image",
-            badge_text="最大 10 MB",
-        )
         self.image_card.clicked.connect(lambda: self.start_upload.emit("image"))
-
-        self.mixed_card = ActionCard(
-            "混合上传",
-            "以同级文件夹为单元，同组内照片与视频严格保序混编发送为 Album。",
-            icon_name="mixed",
-            badge_text="图片 + 视频",
-        )
         self.mixed_card.clicked.connect(lambda: self.start_upload.emit("mixed"))
 
         for column, card in enumerate((self.video_card, self.image_card, self.mixed_card)):
             grid.addWidget(card, 0, column)
             grid.setColumnStretch(column, 1)
-        section.addLayout(grid)
         return container
 
     def _build_status_row(self) -> QWidget:
-        container = QWidget()
-        row = QHBoxLayout(container)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(SPACE["sm"])
-
+        panel = QFrame()
+        panel.setObjectName("surfaceCard")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+        row = QHBoxLayout()
+        row.setSpacing(0)
+        layout.addLayout(row)
+        self.task_card = StatCard("当前任务", icon_name="task", value_object_name="statusValue")
+        self.task_value = self.task_card.value_label
         self.connection_card = StatCard(
-            "Telegram 连接状态", "未连接", "TDLib 原生会话 · 点击前往设置",
+            "Telegram 连接状态", "未连接", "前往设置检查连接",
             clickable=True, icon_name="telegram", value_object_name="statusValue",
         )
         self.connection_value = self.connection_card.value_label
         self.connection_card.clicked.connect(self.open_settings)
-
         self.today_card = StatCard(
-            "本次扫描统计", "—", "最近一次媒体扫描", icon_name="search",
+            "最近扫描", "尚未扫描", "扫描后显示文件数和大小", icon_name="search",
+            value_object_name="statusValue",
         )
         self.today_value = self.today_card.value_label
+        for index, card in enumerate((self.task_card, self.connection_card, self.today_card)):
+            if index:
+                row.addWidget(Hairline(vertical=True))
+            card.setObjectName("summaryColumn")
+            row.addWidget(card, 1)
 
-        row.addWidget(self.connection_card, 1)
-        row.addWidget(self.today_card, 1)
-        return container
+        self.progress_row = QWidget()
+        self.progress_row.setObjectName("cardContent")
+        progress = QHBoxLayout(self.progress_row)
+        progress.setContentsMargins(16, 0, 16, 14)
+        progress.setSpacing(16)
+        self.task_progress = ProgressRail()
+        self.task_progress.setAccessibleName("当前上传进度")
+        self.task_progress.setRange(0, 1000)
+        self.task_progress.setValue(0)
+        self.task_metrics = QLabel()
+        self.task_metrics.setTextFormat(Qt.TextFormat.PlainText)
+        self.task_metrics.setObjectName("monoLabel")
+        progress.addWidget(self.task_progress, 1)
+        progress.addWidget(self.task_metrics)
+        layout.addWidget(self.progress_row)
+        return panel
 
     def _build_recent_panel(self) -> Panel:
         panel = Panel("最近上传")
@@ -204,17 +162,18 @@ class HomePage(QWidget):
         panel.add_header_widget(self.recent_open_button)
 
         self.recent_empty = EmptyState(
-            "history", "还没有上传记录", "完成一次上传后，这里会显示最近几次任务的结果。"
+            "history", "还没有上传记录", "上传完成后，最近的任务会显示在这里。"
         )
-        panel.body.addWidget(self.recent_empty)
+        panel.body.addWidget(self.recent_empty, 1)
 
         self.recent_rows = QWidget()
+        self.recent_rows.setObjectName("cardContent")
         rows_layout = QVBoxLayout(self.recent_rows)
         rows_layout.setContentsMargins(0, 0, 0, 0)
         rows_layout.setSpacing(0)
         self._recent_layout = rows_layout
         panel.body.addWidget(self.recent_rows)
-        panel.body.addStretch(1)
+        rows_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         return panel
 
     # -- recent history ------------------------------------------------
@@ -223,7 +182,7 @@ class HomePage(QWidget):
         if records is None:
             self.recent_empty.set_text("上传记录不可用", "可在历史记录页刷新并查看读取状态。")
         else:
-            self.recent_empty.set_text("还没有上传记录", "完成一次上传后，这里会显示最近几次任务的结果。")
+            self.recent_empty.set_text("还没有上传记录", "上传完成后，最近的任务会显示在这里。")
         recent = list(reversed(records or []))[:4]
 
         while self._recent_layout.count():
@@ -241,16 +200,14 @@ class HomePage(QWidget):
     def _recent_row(self, record: dict) -> QWidget:
         success = bool(record.get("success"))
         skipped = str(record.get("status", "")) == "SKIPPED"
-        tone = "muted" if skipped else ("success" if success else "warning")
+        tone = "neutral" if skipped else ("success" if success else "warning")
         label = "已跳过" if skipped else ("成功" if success else "未完成")
 
-        row = QWidget()
+        row = QFrame()
+        row.setObjectName("recentEntry")
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 7, 0, 7)
+        layout.setContentsMargins(0, 11, 0, 11)
         layout.setSpacing(SPACE["sm"])
-
-        dot = StatusDot(tone, 7)
-        layout.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
 
         kind = QLabel(kind_label(record.get("kind", "")))
         kind.setObjectName("valueLabel")
@@ -267,21 +224,33 @@ class HomePage(QWidget):
         detail.setObjectName("mutedLabel")
         layout.addWidget(detail)
 
-        state = QLabel(label)
-        state.setObjectName("mutedLabel")
-        state.setFixedWidth(52)
-        state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(state)
+        when = record.get("finished_at") or record.get("started_at")
+        if when:
+            try:
+                local = datetime.fromisoformat(str(when)).astimezone()
+                display = local.strftime("%Y-%m-%d %H:%M")
+            except (ValueError, OverflowError, OSError):
+                display = "—"
+            timestamp = QLabel(display)
+            timestamp.setToolTip(str(when))
+            timestamp.setObjectName("mutedLabel")
+            timestamp.setTextFormat(Qt.TextFormat.PlainText)
+            layout.addWidget(timestamp)
+        result = StatusPill(label, tone)
+        result.setFixedWidth(72)
+        layout.addWidget(result)
         return row
 
     # -- state ---------------------------------------------------------
     def update_scan(self, result: dict):
+        self.today_card.set_subtitle("最近扫描的文件总量")
         self.today_value.setText(
             f"{result['total_files']} 个文件 · {self._size_formatter(result['total_bytes'])}"
         )
 
     def clear_scan(self):
-        self.today_value.setText("—")
+        self.today_value.setText("尚未扫描")
+        self.today_card.set_subtitle("扫描后显示文件数和大小")
 
     def set_connection(self, text: str, good: bool = False):
         self.connection_card.set_value(text)
@@ -301,23 +270,22 @@ class HomePage(QWidget):
         self.connection_value.style().unpolish(self.connection_value)
         self.connection_value.style().polish(self.connection_value)
         self.connection_card.set_subtitle(
-            "TDLib 原生会话已就绪" if good else "TDLib 原生会话 · 点击前往设置"
+            "可以发送到 Telegram" if good else "前往设置检查连接"
         )
 
     def _set_task_state(self, tone: str, title: str, hint: str):
-        self.task_dot.set_tone(tone)
-        self.task_value.setText(title)
-        self.task_hint.setText(hint)
+        self.task_card.icon.set_glyph("inflight" if tone == "warning" else "task", tone)
+        self.task_card.set_value(title)
+        self.task_card.set_subtitle(hint)
 
     def set_task_running(self, kind: str, summary: str = ""):
         self._set_task_state(
             "accent",
             f"{kind_label(kind)}上传中",
-            summary or "正在向 Telegram 发送媒体，请在任务中心查看详情",
+            summary or "正在向 Telegram 发送媒体",
         )
         self.task_progress.setValue(0)
-        self.task_progress.setVisible(True)
-        self.task_metrics.setVisible(True)
+        self.progress_row.show()
         self.task_metrics.setText("等待首个进度回报…")
 
     def set_task_progress(self, current: int, total: int, speed: str = "", eta: str = ""):
@@ -326,27 +294,25 @@ class HomePage(QWidget):
             parts.append(speed)
         if eta:
             parts.append(f"剩余 {eta}")
-        self.task_metrics.setText("  ·  ".join(parts))
-        self.task_hint.setText("正在向 Telegram 发送媒体，请在任务中心查看详情")
+        self.task_metrics.setText("   ·   ".join(parts))
+        self.task_card.set_subtitle("正在向 Telegram 发送媒体")
         if total > 0:
             self.task_progress.setValue(int(round(max(0.0, min(1.0, current / total)) * 1000)))
-        self.task_progress.setVisible(True)
-        self.task_metrics.setVisible(True)
+        self.progress_row.show()
 
     def set_task_idle(self, *, queued_count: int = 0, blocked: bool = False):
-        self.task_progress.setVisible(False)
-        self.task_metrics.setVisible(False)
+        self.progress_row.hide()
         self.task_progress.setValue(0)
         if blocked:
             self._set_task_state(
-                "warning", "队列需要人工确认或恢复", "存在待核对或中断任务，点击前往任务中心处理"
+                "warning", "队列需要处理", "前往任务中心处理待核对任务"
             )
         elif queued_count > 0:
             self._set_task_state(
-                "accent", f"队列中有 {queued_count} 个待上传任务", "队列当前已暂停或待调度，点击查看队列并继续"
+                "accent", f"{queued_count} 个任务等待上传", "前往任务中心查看队列"
             )
         else:
-            self._set_task_state("neutral", "无正在运行的上传任务", "在下方选择媒体类型即可进入上传工作台")
+            self._set_task_state("neutral", "队列空闲", "暂无正在上传的文件")
 
     def refresh_theme(self):
         """Re-polish connection and dynamic values on theme change."""
@@ -356,6 +322,8 @@ class HomePage(QWidget):
                      self.connection_card, self.today_card):
             card.refresh_theme()
         self.recent_empty.refresh_theme()
+        self.task_card.refresh_theme()
+        self.task_open_button.setIcon(get_svg_icon("task", size=16))
         self.task_progress.update()
 
 

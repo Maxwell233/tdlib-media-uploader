@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from PIL import Image
 
 import pytest
-from PySide6.QtCore import QDir, QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QDir, QEvent, QObject, QRect, Qt
 from PySide6.QtGui import QAccessible, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -597,3 +597,65 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
             scoped.setattr(QDialog, "exec", verify_details)
             window.inflight_page.detail_button.click()
         assert details_opened
+
+
+def test_task_navigation_keeps_settings_actions_in_view(window, qt_app):
+    window.sidebar.setCurrentRow(window.sidebar_rows["task"])
+    qt_app.processEvents()
+    window.task_page.queue_empty.action_button.click()
+    assert window.stack.currentWidget() is window.upload_hub
+    window.sidebar.setCurrentRow(window.sidebar_rows["settings"])
+    qt_app.processEvents()
+    view = window.workspace_scroll.viewport()
+    save = window.settings_page.btn_save
+    assert view.rect().contains(save.mapTo(view, save.rect().bottomRight()))
+    days = window.settings_page.general_panel.staging_cleanup_days
+    assert days.lineEdit().width() >= days.fontMetrics().horizontalAdvance(days.text())
+
+
+def test_overview_shortcuts_and_live_metrics_fit_at_minimum_size(window, qt_app):
+    page = window.home
+    page.set_task_running("video")
+    page.set_task_progress(16, 32, "9.8 MB/s", "02:16")
+    qt_app.processEvents()
+    assert page.task_progress.isVisible() and page.task_progress.value() == 500
+    assert page.task_metrics.width() >= page.task_metrics.fontMetrics().horizontalAdvance(page.task_metrics.text())
+    for card in (page.video_card, page.image_card, page.mixed_card):
+        label = card.desc_label
+        assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
+    page.set_task_idle()
+    assert not page.task_progress.isVisible()
+    page.mixed_card.focusProxy().click()
+    assert window.upload_hub.current_kind() == "mixed"
+    assert window.stack.currentWidget() is window.upload_hub
+
+
+def test_scan_highlight_yields_to_available_upload(qt_app, tmp_path):
+    page = ImagePage()
+    assert page.scan_button.property("highlight")
+    page.set_scanning(True)
+    assert not page.scan_button.property("highlight")
+    page.set_scanning(False)
+    task = task_for(tmp_path / "source")
+    plan = plan_dict(task.plans[0], "image")
+    page.set_result({
+        "source_dir": str(task.source_root), "total_files": 1,
+        "groups": [{"label": "sample", "items": plan["items"], "album_plans": [plan]}],
+    })
+    assert page.start_button.isEnabled() and not page.scan_button.property("highlight")
+    page.clear_scan_result()
+    assert page.scan_button.property("highlight") and not page.start_button.isEnabled()
+
+
+def test_recent_upload_keeps_time_and_result_separate(window, qt_app):
+    page = window.home
+    page.set_recent([{
+        "finished_at": "2026-12-11T12:15:00+00:00", "kind": "video",
+        "source_dir": "/Media" * 100, "success": True, "total_bytes": 2048, "total_files": 2,
+    }])
+    qt_app.processEvents()
+    row = page._recent_layout.itemAt(0).widget()
+    fields = [row.layout().itemAt(i).widget() for i in range(row.layout().count())]
+    assert fields[-2].text().startswith("2026-12-")
+    assert fields[-1].accessibleName() == "成功"
+    assert all(a.geometry().right() < b.geometry().left() for a, b in zip(fields, fields[1:]))

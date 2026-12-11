@@ -150,6 +150,7 @@ class StatusPill(QWidget):
     def __init__(self, text: str = "", tone: str = "neutral", parent=None):
         super().__init__(parent)
         self._text = str(text)
+        self.setAccessibleName(self._text)
         self._tone = tone
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -158,8 +159,8 @@ class StatusPill(QWidget):
         if (str(text), tone) == (self._text, self._tone):
             return
         self._text = str(text)
-        self._tone = tone
         self.setAccessibleName(self._text)
+        self._tone = tone
         self.updateGeometry()
         self.update()
 
@@ -303,7 +304,7 @@ class Panel(QFrame):
 
 
 class PageHeader(QWidget):
-    """Shared page chrome: eyebrow, title, description and right-aligned actions."""
+    """Shared page title with an accessible section name and optional actions."""
 
     def __init__(self, eyebrow: str, title: str, subtitle: str = "", parent=None):
         super().__init__(parent)
@@ -313,13 +314,8 @@ class PageHeader(QWidget):
 
         text_column = QVBoxLayout()
         text_column.setContentsMargins(0, 0, 0, 0)
-        text_column.setSpacing(2)
-        if eyebrow:
-            self.eyebrow = QLabel(eyebrow)
-            self.eyebrow.setObjectName("pageEyebrow")
-            text_column.addWidget(self.eyebrow)
-        else:
-            self.eyebrow = None
+        text_column.setSpacing(5)
+        self.setAccessibleDescription(eyebrow)
         self.title = QLabel(title)
         self.title.setObjectName("pageTitle")
         text_column.addWidget(self.title)
@@ -374,12 +370,14 @@ class EmptyState(QWidget):
                  action_text: str = "", parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["lg"], SPACE["2xl"], SPACE["lg"], SPACE["2xl"])
+        layout.setContentsMargins(SPACE["xs"], SPACE["sm"], SPACE["xs"], SPACE["sm"])
         layout.setSpacing(SPACE["xs"])
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         self.icon_name = icon
-        self.icon_label = GlyphLabel(icon, 34, stroke_width=1.6)
+        self.icon_label = GlyphLabel(icon, 23, tone="accent", stroke_width=1.7)
+        self.icon_label.setFixedSize(44, 44)
+        self.icon_label.setObjectName("emptyIcon")
         layout.addWidget(self.icon_label, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         self.title_label = QLabel(title)
@@ -392,7 +390,6 @@ class EmptyState(QWidget):
         self.hint_label.setObjectName("mutedLabel")
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
-        self.hint_label.setMaximumWidth(360)
         self.hint_label.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         view = QAction("查看全文", self.hint_label)
         view.triggered.connect(lambda: show_text_details(self, "状态详情", self._hint))
@@ -557,7 +554,7 @@ class NavItem(QAbstractButton):
         self.setAccessibleName(label)
         self.setToolTip(label)
         self.setMouseTracking(True)
-        self._row_height = 36
+        self._row_height = 42
 
     # -- state ---------------------------------------------------------
     def set_badge(self, count: int | None, tone: str = "accent"):
@@ -582,7 +579,7 @@ class NavItem(QAbstractButton):
         if self._collapsed:
             return QSize(44, self._row_height)
         font = QFont()
-        font.setPixelSize(TYPE["body"])
+        font.setPixelSize(TYPE["body-lg"])
         width = 12 + 18 + 10 + _text_width(font, self.label_text) + 12 + 34
         return QSize(max(width, 168), self._row_height)
 
@@ -623,7 +620,7 @@ class NavItem(QAbstractButton):
             painter.setPen(QPen(pen, 1.25))
             painter.drawRoundedRect(rect.adjusted(1.5, 2.5, -1.5, -2.5), RADIUS["md"], RADIUS["md"])
 
-        icon_colour = THEME.text_primary if checked else (THEME.text_secondary if hovered else THEME.text_muted)
+        icon_colour = THEME.accent_on_surface if checked else (THEME.text_primary if hovered else THEME.text_secondary)
         icon_size = 18
         has_badge = self._badge_set and self._count != 0
         if self._collapsed:
@@ -638,11 +635,11 @@ class NavItem(QAbstractButton):
         painter.drawPixmap(icon_rect, icon_pixmap, QRectF(icon_pixmap.rect()))
 
         font = QFont()
-        font.setPixelSize(TYPE["body"])
+        font.setPixelSize(TYPE["body-lg"])
         font.setBold(checked)
         painter.setFont(font)
         if not self._collapsed:
-            painter.setPen(QColor(THEME.text_primary if checked else (THEME.text_secondary if hovered else THEME.text_muted)))
+            painter.setPen(QColor(icon_colour))
             text_rect = QRectF(icon_rect.right() + 10, rect.top(), rect.width() - icon_rect.width() - 46, rect.height())
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.label_text)
 
@@ -692,7 +689,7 @@ class NavList(QWidget):
         if title:
             label = QLabel(title)
             label.setObjectName("sidebarGroupLabel")
-            self._layout.addSpacing(SPACE["xs"])
+            self._layout.addSpacing(SPACE["sm"])
             self._layout.addWidget(label)
             self._group_labels.append(label)
         return self

@@ -1,14 +1,30 @@
 """Keep generated media caches within their configured budgets."""
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 from stat import S_ISREG
 from time import time_ns
+from uuid import uuid4
 
 from ..config.paths import IMAGE_COMPRESSION_CACHE_DIR, THUMBNAIL_CACHE_DIR
 from ..core.filesystem import is_link_or_junction
 from ..core.uploader_database import prune_media_metadata
+
+
+@contextmanager
+def atomic_artifact(destination: Path, *, suffix: str):
+    """Publish only a complete media file, even when workers share a cache key."""
+    temporary = destination.with_name(f"{destination.stem}.{uuid4().hex}.tmp{suffix}")
+    try:
+        yield temporary
+        temporary.replace(destination)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def record_cache_access(path, stat):
@@ -50,10 +66,15 @@ def prune_media_artifacts(config, *, startup=False):
     """Enforce artifact budgets at startup and after a settled upload."""
     if startup:
         prune_media_metadata(config)
-    thumbnail_pattern = r"[0-9a-f]{40}(?:\.tmp)?\.jpg" if startup else r"[0-9a-f]{40}\.jpg"
+    thumbnail = r"[0-9a-f]{40}"
+    photo = r"[0-9a-f]{64}"
+    if startup:
+        # Only thumbnails used the old, unsuffixed temporary name.
+        thumbnail += r"(?:(?:\.[0-9a-f]{32})?\.tmp)?"
+        photo += r"(?:\.[0-9a-f]{32}\.tmp)?"
     for directory, limit, pattern in (
-        (THUMBNAIL_CACHE_DIR, getattr(config, "THUMBNAIL_CACHE_MAX_BYTES", None), thumbnail_pattern),
-        (IMAGE_COMPRESSION_CACHE_DIR, getattr(config, "IMAGE_COMPRESSION_CACHE_MAX_BYTES", None), r"[0-9a-f]{64}\.jpg"),
+        (THUMBNAIL_CACHE_DIR, getattr(config, "THUMBNAIL_CACHE_MAX_BYTES", None), thumbnail),
+        (IMAGE_COMPRESSION_CACHE_DIR, getattr(config, "IMAGE_COMPRESSION_CACHE_MAX_BYTES", None), photo),
     ):
         if limit is not None:
-            prune_artifact_cache(directory, limit, pattern)
+            prune_artifact_cache(directory, limit, pattern + r"\.jpg")

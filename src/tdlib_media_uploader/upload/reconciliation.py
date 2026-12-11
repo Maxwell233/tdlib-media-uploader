@@ -82,12 +82,6 @@ class ReconciliationService:
             for key in ("target_mode", "chat_id", "forum_topic_id", "channel_chat_id")})
 
     @staticmethod
-    def _journal_target(record: dict) -> dict:
-        # Keep journal record parsing in one place so legacy v2 records and
-        # current canonical targets use identical mode-aware semantics.
-        return _record_target(record)
-
-    @staticmethod
     def _journal_items(record: dict) -> list[dict]:
         """Convert both v1 path-only and v2 snapshot records to state items."""
 
@@ -173,7 +167,7 @@ class ReconciliationService:
         """
 
         from ..config import loader as cfg
-        target = self._journal_target(record)
+        target = _record_target(record)
         if not target and fallback_target is not None:
             target = normalize_target(fallback_target)
         if not target:
@@ -220,7 +214,7 @@ class ReconciliationService:
         verified_source_root: Path | None = None,
         fallback_reason: str = "",
     ) -> ReconciledAlbum:
-        recorded_target = self._journal_target(record)
+        recorded_target = _record_target(record)
         target = dict(recorded_target) if recorded_target else {}
         confirmed_snaps = self._to_snapshots(confirmed_items)
         reupload_snaps = self._to_snapshots(reupload_items)
@@ -394,7 +388,7 @@ class ReconciliationService:
             raise RuntimeError(f"损坏的上传记录：{current.get('journal_path')}")
         if current.get("status") != CONFIRMED:
             return False
-        recorded_target = self._journal_target(current)
+        recorded_target = _record_target(current)
         if requested_target and recorded_target and requested_target != recorded_target:
             raise RuntimeError("CONFIRMED 上传记录的 Telegram 目标与当前目标不一致")
         effective_target = recorded_target or requested_target

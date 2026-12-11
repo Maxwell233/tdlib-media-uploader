@@ -476,6 +476,7 @@ def test_strict_preflight_failure_retries_complete_unconfirmed_album_end_to_end(
     retrying = store.retry_album(finished.task_id, p1.key)
     reopened = UploadQueue(store.path, runtime_paths=runtime_paths)
     restored = reopened.tasks[0]
+    assert restored.task_id == retrying.task_id == finished.task_id
     exec_plans = restored.execution_plans()
     assert len(exec_plans) == 1
     assert exec_plans[0].items == task.plans[0].items

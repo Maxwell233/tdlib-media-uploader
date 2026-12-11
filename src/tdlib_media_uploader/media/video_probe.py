@@ -16,7 +16,7 @@ from typing import Any
 
 from ..core.filesystem import display_path, file_snapshot, stable_path
 from ..core.uploader_database import load_media_metadata, store_media_metadata
-from ..processes.media_tools import find_ffmpeg as _find_ffmpeg, find_ffprobe as _find_ffprobe
+from ..processes.media_tools import find_ffprobe as _find_ffprobe
 from ..processes.media_tools import hidden_subprocess_kwargs as _hidden_subprocess_kwargs
 from ..processes.runner import run_cancellable_process
 from .runtime import pipeline_config
@@ -399,13 +399,10 @@ def _fallback_probe_without_ffprobe(
 
     try:
         import imageio_ffmpeg
-        reader = imageio_ffmpeg.read_frames(display_path(file_path))
         from .video_pipeline import _next_frame_metadata
-        metadata = (
-            _next_frame_metadata(reader, timeout=timeout)
-            if cancel_event is None
-            else _next_frame_metadata(reader, timeout=timeout, cancel_event=cancel_event)
-        )
+
+        reader = imageio_ffmpeg.read_frames(display_path(file_path))
+        metadata = _next_frame_metadata(reader, timeout=timeout, cancel_event=cancel_event)
     except TimeoutError:
         raise
     except Exception:
@@ -422,12 +419,6 @@ def _fallback_probe_without_ffprobe(
             compatibility="invalid",
             recommended_action="error",
         )
-    finally:
-        if "reader" in locals() and reader is not None:
-            try:
-                reader.close()
-            except Exception:
-                pass
 
     size = metadata.get("size") or metadata.get("source_size")
     duration = _parse_duration(metadata.get("duration"))

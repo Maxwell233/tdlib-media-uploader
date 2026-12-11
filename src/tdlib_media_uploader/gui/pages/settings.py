@@ -60,7 +60,7 @@ class SettingsPage(QWidget):
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["md"])
 
-        header = PageHeader("系统", "设置与诊断", "所有更改在点击“保存更改”后写入 config.toml。")
+        header = PageHeader("系统", "设置与诊断", "点击「保存更改」后，设置将写入 config.toml。")
         layout.addWidget(header)
 
         self.config_status = ElidedLabel()
@@ -75,7 +75,7 @@ class SettingsPage(QWidget):
         # Left sub-navigation
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("settingsNav")
-        self.nav_list.setFixedWidth(168)
+        self.nav_list.setFixedWidth(148)
         self.nav_list.setAccessibleName("设置分类")
         self.nav_list.setIconSize(QSize(16, 16))
 

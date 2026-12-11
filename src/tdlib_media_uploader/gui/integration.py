@@ -741,7 +741,7 @@ def _premium_checker(strategy: Any, client: Any):
     return check
 
 
-def _cleanup_for(legacy: Any, kind: str) -> Callable[[Sequence[Any]], None] | None:
+def _cleanup_for(legacy: Any) -> Callable[[Sequence[Any]], None] | None:
     cleanup = getattr(legacy, "cleanup_confirmed_staging", None)
     if not callable(cleanup):
         return None
@@ -844,7 +844,7 @@ def _run_v2_upload(
     sink = GuiEventSink(ui, kind=normalized)
 
     state = _new_state(legacy, target, state_dir, create=False)
-    state_adapter = _ConfirmedStateAdapter(state, _cleanup_for(legacy, normalized))
+    state_adapter = _ConfirmedStateAdapter(state, _cleanup_for(legacy))
     captured_scan, captured_plans = _confirmed_preview(preview_result, strategy, root, target, state_adapter)
     if (preview_result or {}).get("queued"):
         from ..core.source_snapshot import SourceChanged
@@ -1024,21 +1024,9 @@ def _run_v2_upload(
             close = getattr(client, "close", None)
             if callable(close):
                 cleanup_call("关闭 Telegram 数据库", close)
-        for method_name in ("cleanup_staging_cache", "cleanup_compressed_images"):
-            method = getattr(legacy, method_name, None)
-            if callable(method):
-                try:
-                    method()
-                except Exception:
-                    pass
-        if normalized == "mixed":
-            try:
-                image_legacy = importlib.import_module("tdlib_media_uploader.media.image_pipeline")
-                cleanup_compressed = getattr(image_legacy, "cleanup_compressed_images", None)
-                if callable(cleanup_compressed):
-                    cleanup_compressed()
-            except Exception:
-                pass
+        cleanup = getattr(legacy, "cleanup_staging_cache", None)
+        if callable(cleanup):
+            cleanup_call("清理暂存缓存", cleanup)
 
 
 __all__ = [

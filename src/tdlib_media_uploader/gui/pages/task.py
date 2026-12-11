@@ -48,6 +48,7 @@ _ALBUM_STATUS_LABELS = {
 class TaskPage(QWidget):
     """Display the live transfer independently of the selected queue task."""
 
+    open_upload = Signal()
     safe_stop_requested = Signal()
     immediate_stop_requested = Signal()
     disconnect_requested = Signal()
@@ -87,10 +88,10 @@ class TaskPage(QWidget):
         self._has_transfer = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
+        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["sm"])
 
-        header = PageHeader("工作区", "任务中心", "队列顺序、当前传输与 Album 明细。")
+        header = PageHeader("工作区", "任务中心", "查看上传进度，调整队列顺序或核对媒体组。")
         self.title = header.title
         self.stop_button = QPushButton("安全停止")
         self.stop_button.setObjectName("secondaryButton")
@@ -198,9 +199,9 @@ class TaskPage(QWidget):
         self.album_views = QStackedWidget()
         self.album_views.addWidget(self.albums)
         self.album_empty = EmptyState(
-            "task",
-            "没有可显示的 Album",
-            "在左侧选择一个任务，或等待队列开始执行。",
+            "mixed",
+            "尚未选择任务",
+            "选择左侧任务，查看媒体组和文件。",
         )
         self.album_empty.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.album_views.addWidget(self.album_empty)
@@ -384,8 +385,10 @@ class TaskPage(QWidget):
         self.queue_empty = EmptyState(
             "task",
             "队列是空的",
-            "在“媒体上传”扫描目录并加入队列后，任务会出现在这里。",
+            "扫描媒体目录后，将任务加入队列。",
+            "前往媒体上传",
         )
+        self.queue_empty.action_button.clicked.connect(self.open_upload)
         self.queue_views = QStackedWidget()
         self.queue_views.addWidget(self.queue_empty)
         self.queue_views.addWidget(self.queue_list)

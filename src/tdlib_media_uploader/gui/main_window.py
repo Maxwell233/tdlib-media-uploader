@@ -113,6 +113,17 @@ from .theme import initialize_theme
 from .preferences import UiPreferences
 
 
+class _WorkspaceLayout(QHBoxLayout):
+    """Let the viewport use the pages' minimum sizes on short screens.
+
+    The hidden task tabs contain wrapping labels. Using their preferred height
+    here pushes the footer of every other page below the viewport.
+    """
+
+    def hasHeightForWidth(self):
+        return False
+
+
 class MainWindow(QMainWindow):
     telegram_connection_changed = Signal(str)
 
@@ -187,7 +198,7 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self, preferences=None):
         central = QWidget()
-        root = QHBoxLayout(central)
+        root = _WorkspaceLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.workspace_scroll = QScrollArea()
@@ -234,6 +245,7 @@ class MainWindow(QMainWindow):
         self.sidebar.setCurrentRow(0)
         self.setStatusBar(AppStatusBar(self))
         self._sync_sidebar_density()
+        self.task_page.open_upload.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["upload"]))
         self.home.start_upload.connect(self._open_upload)
         self.home.open_settings.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["settings"]))
         self.home.open_task_center.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["task"]))

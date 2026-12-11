@@ -21,3 +21,19 @@ def test_mapping_checker_classifies_boolean_and_enum_decisions(tmp_path):
     assert result.deferred_items == (items[1],)
     assert result.failed_items == (items[2],)
     assert result.reasons == tuple((str(path), value["reason"]) for path, value in choices.items())
+
+
+def test_checker_cancellation_does_not_classify_source_as_busy_or_failed(tmp_path):
+    from tdlib_media_uploader.upload.engine import UploadCancelled
+
+    path = tmp_path / "source.jpg"
+    path.write_bytes(b"photo")
+    item = media(path, tmp_path, "image")
+
+    def cancel_during_check(item):
+        raise UploadCancelled("cancel during preflight")
+
+    result = preflight_items((item,), cancel_during_check)
+    assert result.cancelled
+    assert result.original_items == (item,)
+    assert not (result.ready_items or result.failed_items or result.deferred_items or result.reasons)

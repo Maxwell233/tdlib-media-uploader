@@ -135,7 +135,7 @@ def _safe_child(root: Path, candidate: Path) -> bool:
     # The generated layout is root/<two-hex-shard>/<64-hex-artifact>.
     # Reject ``..`` and every other parent spelling before touching the path;
     # this keeps remove_staged_file safe even when handed an untrusted path.
-    if not _SHARD_RE.fullmatch(parent) or name == MARKER_NAME:
+    if not _SHARD_RE.fullmatch(parent) or not name.startswith(parent):
         return False
     if _linked_component(root) or _linked_component(root / parent) or _linked_component(candidate):
         return False
@@ -284,10 +284,7 @@ def cleanup_staging(
         if cancel_event is not None and cancel_event.is_set():
             return
         try:
-            if (
-                directory.name == MARKER_NAME
-                or not directory.is_dir()
-            ):
+            if not _SHARD_RE.fullmatch(directory.name) or not directory.is_dir():
                 continue
             if _linked_component(directory):
                 _log_staging_warning(f"跳过链接暂存分片目录：{directory}")
@@ -302,10 +299,7 @@ def cleanup_staging(
                     continue
                 if not item.is_file():
                     continue
-                if not (
-                    _TEMP_ARTIFACT_RE.fullmatch(item.name)
-                    or _ARTIFACT_RE.fullmatch(item.name)
-                ):
+                if not item.name.startswith(directory.name) or not _ARTIFACT_RE.fullmatch(item.name):
                     continue
                 try:
                     if (

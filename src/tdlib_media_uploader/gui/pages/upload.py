@@ -139,20 +139,6 @@ class UploadPage(QWidget):
         layout.setContentsMargins(SPACE["xl"], 0, SPACE["xl"], SPACE["md"])
         layout.setSpacing(SPACE["md"])
 
-        # Page header
-        desc_map = {
-            "video": "自动按拍摄月份或固定数量智能分组分发到多个 Album 媒体组；支持 EXIF 与封面提取。",
-            "image": "按自然顺序或修改时间分批分组；支持超限自动高质量压缩，确保原生画质发送。",
-            "mixed": "以一级子文件夹为分组单元，同组内照片与视频严格保序混合发送为 Album。",
-        }
-        layout.addWidget(
-            PageHeader(
-                "工作区",
-                f"{accent}上传工作台",
-                desc_map.get(self.kind, "配置媒体来源与目标，一键执行扫描与分批上传。"),
-            )
-        )
-
         # 1. Source & target
         st_card = Panel("来源与目标")
         source_row = QHBoxLayout()
@@ -325,14 +311,13 @@ class UploadPage(QWidget):
         self.status_label.setObjectName("valueLabel")
 
         self.scan_button = QPushButton("扫描目录")
-        self.scan_button.setObjectName("secondaryButton")
-        self.scan_button.setIcon(get_svg_icon("search", 14, 14))
+        self.scan_button.setObjectName("scanButton")
         self.scan_button.clicked.connect(self._scan_button_clicked)
 
         self.start_button = QPushButton("加入上传队列")
         self.start_button.setObjectName("primaryButton")
-        self.start_button.setIcon(get_svg_icon("upload", size=14, color=THEME.accent_text))
         self.start_button.setEnabled(False)
+        self._refresh_scan_action()
         self.start_button.clicked.connect(lambda: self.start_requested.emit(self.kind))
 
         bottom.addWidget(self.reset_state_button)
@@ -448,6 +433,7 @@ class UploadPage(QWidget):
     def set_scanning(self, active: bool):
         self._scanning = active
         self.scan_button.setText("停止扫描" if active else "扫描目录")
+        self._refresh_scan_action()
         self.reset_state_button.setEnabled(not active and not self._running)
         if active:
             self.clear_scan_result()
@@ -570,6 +556,19 @@ class UploadPage(QWidget):
                 and not result.get("cancelled")
             )
         )
+        self._refresh_scan_action()
+
+    def _refresh_scan_action(self):
+        """Draw attention to scanning until an upload can be started."""
+        highlight = not self._scanning and not self.start_button.isEnabled()
+        if self.scan_button.property("highlight") != highlight:
+            self.scan_button.setProperty("highlight", highlight)
+            self.scan_button.style().unpolish(self.scan_button)
+            self.scan_button.style().polish(self.scan_button)
+        color = THEME.accent_text if highlight else THEME.text_primary
+        self.scan_button.setIcon(get_svg_icon("search", size=14, color=color))
+        upload_color = THEME.accent_text if self.start_button.isEnabled() else THEME.text_muted
+        self.start_button.setIcon(get_svg_icon("upload", size=14, color=upload_color))
 
     @staticmethod
     def _display_path(path: Path, source_root: Path | None) -> str:
@@ -1195,6 +1194,7 @@ class UploadPage(QWidget):
         self.summary_label.setText("扫描已取消；请重新扫描以获取完整列表")
         self.status_label.setText("扫描已取消")
         self.start_button.setEnabled(False)
+        self._refresh_scan_action()
         self._update_edit_button()
         self._sync_preview_empty_state()
 
@@ -1364,6 +1364,7 @@ class UploadPage(QWidget):
         self.summary_label.setText("尚未扫描")
         self.status_label.setText("准备扫描")
         self.start_button.setEnabled(False)
+        self._refresh_scan_action()
         self._update_edit_button()
         self._sync_preview_empty_state()
 
@@ -1379,8 +1380,7 @@ class UploadPage(QWidget):
         self.browse_button.setIcon(get_svg_icon("folder", size=14))
         self.edit_caption_button.setIcon(get_svg_icon("edit", 14, 14))
         self.edit_params_button.setIcon(get_svg_icon("sliders", 14, 14))
-        self.scan_button.setIcon(get_svg_icon("search", 14, 14))
-        self.start_button.setIcon(get_svg_icon("upload", size=14, color=THEME.accent_text))
+        self._refresh_scan_action()
         self._search_action.setIcon(get_svg_icon("search", 15, 15))
         self.preview_empty.refresh_theme()
         self.tree.viewport().update()
@@ -1425,12 +1425,8 @@ class UploadHubPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Mode bar: the three media routes, aligned to the page padding.
-        top_bar = QWidget()
-        top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(SPACE["xl"], SPACE["md"], SPACE["xl"], SPACE["sm"])
-        top_layout.setSpacing(SPACE["sm"])
-
+        self.header = PageHeader("工作区", "媒体上传")
+        self.header.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["md"])
         seg_frame = QFrame()
         seg_frame.setObjectName("segmentedFrame")
         seg_layout = QHBoxLayout(seg_frame)
@@ -1453,10 +1449,8 @@ class UploadHubPage(QWidget):
             seg_layout.addWidget(btn)
             self.buttons[kind] = btn
 
-        top_layout.addWidget(seg_frame)
-        top_layout.addStretch(1)
-        layout.addWidget(top_bar)
-        layout.addWidget(Hairline())
+        self.header.actions.addWidget(seg_frame)
+        layout.addWidget(self.header)
 
         self.stack = QStackedWidget()
         for page in self.pages.values():
@@ -1469,6 +1463,11 @@ class UploadHubPage(QWidget):
         if kind not in self.pages:
             return
         idx = {"video": 0, "image": 1, "mixed": 2}[kind]
+        self.header.set_subtitle({
+            "video": "按拍摄月份或指定数量分组，可自动提取封面。",
+            "image": "按文件名或修改时间排序，超出限制的图片会自动压缩。",
+            "mixed": "按子文件夹分组，保留照片和视频的排列顺序。",
+        }[kind])
         self.stack.setCurrentIndex(idx)
         for k, btn in self.buttons.items():
             active = (k == kind)

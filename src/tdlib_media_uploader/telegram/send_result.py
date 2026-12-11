@@ -159,7 +159,7 @@ def _failure_options(value):
 
 
 def _as_id(value: Any) -> int | None:
-    if isinstance(value, bool) or value is None:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
         return None
     try:
         return int(value)
@@ -204,14 +204,10 @@ def message_state(message: Any) -> str:
     if not isinstance(message, Mapping):
         return "pending"
     sending_state = message.get("sending_state")
-    if not sending_state:
+    if sending_state is None:
         return "succeeded"
-    if isinstance(sending_state, Mapping):
-        value_type = str(sending_state.get("@type", ""))
-        if value_type == "messageSendingStateFailed":
-            return "failed"
-        if value_type.startswith("messageSendingState"):
-            return "pending"
+    if isinstance(sending_state, Mapping) and sending_state.get("@type") == "messageSendingStateFailed":
+        return "failed"
     # An unfamiliar sending state is not evidence of delivery.  Keep it
     # unresolved so a retry cannot create a duplicate.
     return "pending"
@@ -221,7 +217,9 @@ def _records(messages: Iterable[Any]) -> list[_MessageRecord]:
     values: list[_MessageRecord] = []
     for message in messages:
         message_id = _as_id(message.get("id")) if isinstance(message, Mapping) else None
-        state = message_state(message)
+        # Zero is not a message ID. Never attribute a receipt to an invalid ID.
+        message_id = message_id or None
+        state = message_state(message) if message_id is not None else "pending"
         values.append(
             _MessageRecord(
                 old_id=message_id,
@@ -250,8 +248,11 @@ def _apply_updates(records: list[_MessageRecord], updates: Iterable[Any]) -> Non
         if update_type == "updateMessageSendSucceeded":
             message = update.get("message")
             new_id = _as_id(message.get("id")) if isinstance(message, Mapping) else None
+            if not new_id:
+                # The temporary ID only correlates the update, not final delivery.
+                continue
             record.state = "succeeded"
-            record.resolved_id = new_id if new_id is not None else old_id
+            record.resolved_id = new_id
         elif update_type == "updateMessageSendFailed":
             record.state = "failed"
             record.resolved_id = _as_id((update.get("message") or {}).get("id")) or old_id

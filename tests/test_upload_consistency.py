@@ -245,3 +245,58 @@ class UploadConsistencyTest(unittest.TestCase):
         with patch.object(td.time, 'monotonic', side_effect=[0, 121]):
             with self.assertRaisesRegex(TimeoutError, '授权状态超时'):
                 client.login()
+
+    def test_zero_confirmation_does_not_complete_or_permit_a_resend(self):
+        preview = self.preview()
+        with patch.object(OfflineClient, 'wait_for_send_results',
+                          return_value={'succeeded': [0], 'failed': [], 'pending': []}):
+            self.assertEqual(self.run_upload(preview).status, 'UNKNOWN')
+        journal = InflightJournal(self.runtime.UPLOAD_INFLIGHT_DIR)
+        self.assertEqual(journal.list_unresolved()[0]['status'], 'UNKNOWN')
+        state = UploadState(kind='image', source_root=self.source, target=TARGET,
+                            state_dir=self.runtime.IMAGE_STATE_DIR)
+        self.assertFalse(state.is_completed(self.photo))
+        self.assertEqual(self.run_upload(preview).status, 'UNKNOWN')
+        self.assertEqual(len(OfflineClient.sent), 1)
+
+    def test_normalized_photo_survives_unknown_and_respects_budget_after_settlement(self):
+        from tdlib_media_uploader.media import artifact_cache, image_prepare
+
+        cache = self.root / 'jpeg-cache'
+        self.photo = self.source / 'alpha.png'
+        Image.new('RGBA', (40, 20), (12, 34, 56, 128)).save(self.photo)
+        original = self.photo.read_bytes()
+        preview = self.preview()
+        with patch.object(image_prepare, 'IMAGE_COMPRESSION_CACHE_DIR', cache), \
+             patch.object(artifact_cache, 'IMAGE_COMPRESSION_CACHE_DIR', cache):
+            self.config.IMAGE_COMPRESSION_CACHE_MAX_BYTES = 0
+            OfflineClient.outcome = td.SendResultUnknown('timeout', {'pending': [100, 101]})
+            self.assertEqual(self.run_upload(preview).status, 'UNKNOWN')
+            generated, = cache.glob('*.jpg')
+            self.assertTrue(generated.is_file())
+            journal = InflightJournal(self.runtime.UPLOAD_INFLIGHT_DIR)
+            journal.mark_not_sent('image', preview['plans'][0].key, target=TARGET)
+            OfflineClient.outcome = None
+            self.config.IMAGE_COMPRESSION_CACHE_MAX_BYTES = 1024 * 1024
+            with patch.object(image_prepare, 'encode_jpeg_under_limit', side_effect=AssertionError('cache miss')):
+                self.assertEqual(self.run_upload(preview).status, 'COMPLETED')
+            self.assertTrue(generated.is_file())
+            self.assertEqual(self.photo.read_bytes(), original)
+
+    def test_invalid_failure_id_cannot_permit_a_resend(self):
+        preview = self.preview()
+        with patch.object(OfflineClient, 'wait_for_send_results',
+                          return_value={'status': 'FAILED', 'failed': [0]}):
+            self.assertEqual(self.run_upload(preview).status, 'UNKNOWN')
+        self.assertEqual(self.run_upload(preview).status, 'UNKNOWN')
+        self.assertEqual(len(OfflineClient.sent), 1)
+
+    def test_native_client_keeps_invalid_failure_receipt_unresolved_without_engine(self):
+        client = OfflineClient(None, None, config=self.config)
+        client.inflight_journal = InflightJournal(self.runtime.UPLOAD_INFLIGHT_DIR)
+        content = {'@type': 'inputMessagePhoto', 'photo': {
+            '@type': 'inputPhoto', 'photo': {'@type': 'inputFileId', 'id': 1}}}
+        with patch.object(client, 'wait_for_send_results', return_value={'status': 'FAILED', 'failed': [0]}), \
+             patch.object(client, '_safe_diagnose_upload_failure'), self.assertRaises(td.SendResultUnknown):
+            client.send_contents([content], album_key='album', kind='image', target=TARGET)
+        self.assertEqual(client.inflight_journal.get('image', 'album', TARGET)['status'], 'UNKNOWN')

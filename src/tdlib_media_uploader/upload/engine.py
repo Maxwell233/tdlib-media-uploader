@@ -25,7 +25,6 @@ from ..core.concurrency import CancellationRequested, cancelable_sleep
 from ..core.compat import call_supported as _call_supported
 from ..telegram.send_result import SendRequestRejected
 from .delivery import _as_ids, _ObservedSend, _normalize_send_result
-from ..config.paths import VIDEO_PROCESSED_CACHE_DIR
 from ..contracts import CancelToken, EventSink, MediaStrategy, UploadContext
 from ..core.identity import canonical_target
 from ..core.filesystem import stable_path
@@ -977,31 +976,15 @@ class UploadEngine:
             return _PreparedBatch(plan=plan, cancelled=True, errors=errors)
 
         managed_paths: list[Path] = []
-        try:
-            from ..media.video_prepare import safe_group_key
-            root = VIDEO_PROCESSED_CACHE_DIR.resolve()
-            group_dir = (VIDEO_PROCESSED_CACHE_DIR / safe_group_key(plan.key)).resolve()
-            try:
-                group_dir.relative_to(root)
-                if group_dir != root and group_dir.is_dir():
-                    for p in group_dir.iterdir():
-                        if p.is_file() and not p.name.startswith("."):
-                            managed_paths.append(p)
-            except ValueError:
-                pass
-            for c in contents:
-                if isinstance(c, Mapping) and c.get("@type") == "inputMessageVideo":
-                    raw_vp = c.get("video", {}).get("video", {}).get("path")
-                    if raw_vp:
-                        vp = Path(str(raw_vp)).resolve()
-                        try:
-                            vp.relative_to(root)
-                            if vp != root and vp.is_file() and vp not in managed_paths:
-                                managed_paths.append(vp)
-                        except ValueError:
-                            pass
-        except Exception:
-            pass
+        for item, content in zip(ready_items, contents):
+            if not isinstance(content, Mapping) or content.get("@type") != "inputMessageVideo":
+                continue
+            video = content.get("video")
+            local = video.get("video") if isinstance(video, Mapping) else None
+            if isinstance(local, Mapping) and local.get("@type") == "inputFileLocal":
+                path = local.get("path")
+                if path and stable_path(path) != stable_path(item.path):
+                    managed_paths.append(Path(path))
 
         prepared_media = None
         if getattr(strategy, "validate_source_snapshots", False):

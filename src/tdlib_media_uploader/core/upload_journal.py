@@ -18,7 +18,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .identity import canonical_target
+from .identity import canonical_target, target_identity
 from .filesystem import file_snapshot, stable_path
 from .persistence import atomic_write_json, durable_unlink, ensure_private_directory
 from .uploader_database import database_for, encode_record
@@ -96,6 +96,15 @@ def _target_matches(record: dict, target=None) -> bool:
     return recorded == requested
 
 
+def _record_items(record):
+    """Expose legacy path-only items without inventing a current file snapshot."""
+    for item in record.get("items", ()):
+        if isinstance(item, str) and item:
+            yield {"path": item}
+        elif isinstance(item, dict) and item.get("path"):
+            yield item
+
+
 class InflightJournal:
     """Durable Album records with indexed lookups in the application database."""
 
@@ -115,6 +124,17 @@ class InflightJournal:
         if database is not None:
             self._root_key = database.key(self.root)
             database.migrate("inflight", self._root_key, self._import_legacy)
+            database.migrate("inflight_paths_v2", self._root_key, self._backfill_paths)
+
+    def _backfill_paths(self, connection):
+        # Older imports skipped string paths. Only consult live database rows:
+        # the JSON backups may also contain Albums already settled since import.
+        rows = connection.execute(
+            "SELECT filename, metadata FROM inflight WHERE journal_root=? AND status<>?",
+            (self._root_key, FAILED),
+        )
+        for name, metadata in rows:
+            self._index_items(connection, name, json.loads(metadata))
 
     def _import_legacy(self, connection):
         for path in sorted(self.root.glob("*.json")):
@@ -129,9 +149,8 @@ class InflightJournal:
 
     @staticmethod
     def _key_hash(kind: str, album_key: str, target=None) -> str:
-        normalized_target = normalize_target(target)
-        if normalized_target:
-            identity = json.dumps(normalized_target, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        identity = target_identity(target)
+        if identity:
             raw = f"{str(kind).strip().lower()}\n{album_key}\n{identity}"
         else:
             # Preserve the original filename scheme for old integrations and
@@ -163,10 +182,12 @@ class InflightJournal:
              record.get("album_key"), record["status"], encode_record(record)),
         )
         connection.execute("DELETE FROM inflight_items WHERE journal_root=? AND filename=?", identity)
+        self._index_items(connection, path.name, record)
+
+    def _index_items(self, connection, name, record):
         connection.executemany(
             "INSERT OR IGNORE INTO inflight_items VALUES (?, ?, ?)",
-            ((*identity, stable_path(item["path"])) for item in record.get("items", ())
-             if isinstance(item, dict) and item.get("path")),
+            ((self._root_key, name, stable_path(item["path"])) for item in _record_items(record)),
         )
 
     def _read_path(self, path, **expected):
@@ -364,15 +385,13 @@ class InflightJournal:
             for _path, record in candidates:
                 if (record.get("kind") == kind and record.get("status") in UNRESOLVED
                         and _target_matches(record, target)):
-                    for item in record.get("items", ()):
-                        if not (isinstance(item, dict) and item.get("path")):
-                            continue
+                    for item in _record_items(record):
                         item_ident = identity(item)
-                        candidates = requested_by_path.get(item_ident[0])
-                        if candidates and any(
+                        matches = requested_by_path.get(item_ident[0], ())
+                        if any(
                                 all(left is None or right is None or left == right
                                     for left, right in zip(item_ident[1:], candidate[1:]))
-                                for candidate in candidates):
+                                for candidate in matches):
                             return copy.deepcopy(record)
         return None
 

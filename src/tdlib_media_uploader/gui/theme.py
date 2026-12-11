@@ -1,16 +1,7 @@
 # -*- coding: utf-8 -*-
 """Design tokens and stylesheet for TDLib Media Uploader.
 
-The system keeps the project's established sky-blue identity and original icon
-set, and builds the rest of the interface around them:
-
-* **Blue-tinted slate surfaces** -- the original dark and light steps, extended
-  with two derived insets so depth reads without stacking cards.
-* **One accent** -- the original ``#0284c7`` sky blue marks everything the
-  application itself does: actions, progress, selection, focus.
-* **Hairlines over boxes** -- depth comes from surface steps and 1px
-  low-contrast borders rather than from nested cards.
-
+Slate backgrounds, a blue action colour and bright, high-contrast status text.
 Foreground tokens are chosen for the surfaces and interactive states on which they appear.
 
 Public names (``THEME``, ``Palette``, ``DARK_PALETTE``, ``LIGHT_PALETTE``,
@@ -59,40 +50,40 @@ def mix(first: str, second: str, amount: float) -> str:
 # --------------------------------------------------------------------------
 class Palette(NamedTuple):
     # Surfaces -- the original blue-tinted slate steps, plus two derived insets.
-    bg_base: str = "#0b0f17"
-    bg_sidebar: str = "#080c12"
-    bg_surface: str = "#111722"
-    bg_card: str = "#161f2e"
-    bg_card_hover: str = "#1c283c"
-    bg_input: str = "#0d131d"
-    bg_selection: str = "#1a365d"
-    bg_alt_row: str = "#121926"
-    bg_raised: str = "#1c283c"
-    bg_inset: str = "#080c12"
+    bg_base: str = "#10121a"
+    bg_sidebar: str = "#141722"
+    bg_surface: str = "#191d29"
+    bg_card: str = "#1b202e"
+    bg_card_hover: str = "#22293a"
+    bg_input: str = "#121621"
+    bg_selection: str = "#233454"
+    bg_alt_row: str = "#181d2b"
+    bg_raised: str = "#22293a"
+    bg_inset: str = "#141722"
 
     # Borders -- hairline steps, never heavier than 1px.
-    border_subtle: str = "#1e293b"
-    border_card: str = "#243247"
-    border_hover: str = "#33455e"
+    border_subtle: str = "#2b3141"
+    border_card: str = "#343d52"
+    border_hover: str = "#465572"
     border_strong: str = "#475569"
-    border_focus: str = "#38bdf8"
+    border_focus: str = "#8abaff"
 
     # Text
-    text_primary: str = "#f8fafc"
-    text_secondary: str = "#cbd5e1"
+    text_primary: str = "#f5f7fc"
+    text_secondary: str = "#cbd4e4"
     text_muted: str = "#a0b0c2"
     text_dim: str = "#475569"
 
-    # Accent -- the project's original sky blue.
-    accent: str = "#0284c7"
-    accent_hover: str = "#0ea5e9"
-    accent_active: str = "#0369a1"
-    accent_soft: str = "#1a365d"
+    # Accent -- action blue.
+    accent: str = "#458bff"
+    accent_hover: str = "#649eff"
+    accent_active: str = "#204fc1"
+    accent_soft: str = "#233454"
     accent_text: str = "#ffffff"
-    accent_on_surface: str = "#38bdf8"
-    accent_fill: str = "#0369a1"
+    accent_on_surface: str = "#8abaff"
+    accent_fill: str = "#285fe0"
 
-    text_selection: str = "#f8fafc"
+    text_selection: str = "#f5f7fc"
 
     # Semantics -- ``*_text`` variants are tuned for >=4.5:1 on surfaces,
     # ``*_fill`` variants carry their label text on buttons.
@@ -107,7 +98,7 @@ class Palette(NamedTuple):
     warning_bg: str = "#78350f"
     warning_text: str = "#fbbf24"
     warning_fill: str = "#f59e0b"
-    warning_on_fill: str = "#0b0f17"
+    warning_on_fill: str = "#10121a"
 
     danger: str = "#ef4444"
     danger_hover: str = "#dc2626"
@@ -127,33 +118,33 @@ class Palette(NamedTuple):
 DARK_PALETTE = Palette()
 
 LIGHT_PALETTE = Palette(
-    bg_base="#f8fafc",
-    bg_sidebar="#f1f5f9",
+    bg_base="#f5f7fc",
+    bg_sidebar="#ffffff",
     bg_surface="#ffffff",
     bg_card="#ffffff",
-    bg_card_hover="#f8fafc",
+    bg_card_hover="#f5f7fc",
     bg_input="#ffffff",
-    bg_selection="#bae6fd",
-    bg_alt_row="#f8fafc",
+    bg_selection="#deeaff",
+    bg_alt_row="#f5f7fc",
     bg_raised="#ffffff",
-    bg_inset="#f1f5f9",
-    border_subtle="#e2e8f0",
-    border_card="#cbd5e1",
+    bg_inset="#edf1f8",
+    border_subtle="#dfe5ef",
+    border_card="#cbd4e4",
     border_hover="#94a3b8",
     border_strong="#94a3b8",
-    border_focus="#075985",
+    border_focus="#214fba",
     text_primary="#0f172a",
     text_secondary="#334155",
-    text_muted="#526279",
+    text_muted="#505f76",
     text_dim="#94a3b8",
-    accent="#0284c7",
-    accent_hover="#0ea5e9",
-    accent_active="#0369a1",
-    accent_soft="#bae6fd",
+    accent="#458bff",
+    accent_hover="#649eff",
+    accent_active="#204fc1",
+    accent_soft="#deeaff",
     accent_text="#ffffff",
-    accent_on_surface="#075985",
-    accent_fill="#0369a1",
-    text_selection="#075985",
+    accent_on_surface="#214fba",
+    accent_fill="#285fe0",
+    text_selection="#214fba",
     success="#10b981",
     success_hover="#066c4d",
     success_bg="#dcfce7",
@@ -256,7 +247,7 @@ TYPE = {
     "body-lg": 14,
     "subhead": 15,
     "title": 18,
-    "display": 22,
+    "display": 25,
     "hero": 26,
 }
 
@@ -291,7 +282,7 @@ QMainWindow, QWidget {{
     font-size: {TYPE['body']}px;
 }}
 QWidget:disabled {{ color: {p.text_dim}; }}
-QLabel {{ background: transparent; }}
+QLabel, QCheckBox, QRadioButton {{ background: transparent; }}
 QStackedWidget {{ background: transparent; }}
 QFrame {{ border: 0; }}
 QAbstractScrollArea::corner {{ background: transparent; border: 0; }}
@@ -302,12 +293,6 @@ QScrollArea {{ border: 0; background: transparent; }}
 def _typography(p: Palette) -> str:
     return f"""
 /* ================= Typography ================= */
-QLabel#pageEyebrow {{
-    color: {p.text_muted};
-    font-size: {TYPE['micro']}px;
-    font-weight: 600;
-    letter-spacing: 1px;
-}}
 QLabel#pageTitle {{
     color: {p.text_primary};
     font-size: {TYPE['display']}px;
@@ -317,9 +302,20 @@ QLabel#pageSubtitle {{
     color: {p.text_muted};
     font-size: {TYPE['body']}px;
 }}
+QLabel#launchIcon {{
+    background-color: {p.accent_soft};
+    border-radius: 11px;
+}}
+QLabel#launchIcon[tone="success"] {{ background-color: {p.success_bg}; }}
+QLabel#launchIcon[tone="info"] {{ background-color: {p.info_bg}; }}
+QLabel#launchTitle {{
+    color: {p.text_primary};
+    font-size: 16px;
+    font-weight: 700;
+}}
 QLabel#sectionTitle {{
     color: {p.text_primary};
-    font-size: {TYPE['body-lg']}px;
+    font-size: {TYPE['subhead']}px;
     font-weight: 600;
 }}
 QLabel#cardTitle {{
@@ -405,7 +401,12 @@ QFrame#statCard[clickable="true"]:hover {{
     border-color: {rgba(p.accent, 0.55)};
     background-color: {p.bg_card_hover};
 }}
-QWidget#cardContent {{ background: transparent; }}
+QLabel#emptyIcon {{
+    background-color: {p.accent_soft};
+    border-radius: 22px;
+}}
+QWidget#cardContent, QFrame#summaryColumn {{ background: transparent; border: 0; }}
+QFrame#summaryColumn[clickable="true"]:hover {{ background-color: {p.bg_card_hover}; }}
 QPushButton#cardAction {{
     background: transparent;
     border: 2px solid transparent;
@@ -413,14 +414,20 @@ QPushButton#cardAction {{
     min-height: 0;
     padding: 0;
 }}
+QPushButton#cardAction:hover {{ border-color: {p.accent}; }}
+QPushButton#cardAction:pressed {{ background-color: {rgba(p.accent, 0.1)}; }}
 QPushButton#cardAction:focus {{ border-color: {p.border_focus}; }}
 QFrame#insetFrame {{
     background-color: {p.bg_inset};
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['md']}px;
 }}
+QFrame#recentEntry {{
+    border-top: 1px solid {p.border_subtle};
+    background-color: transparent;
+}}
 QFrame#metricChip {{
-    background-color: {p.bg_inset};
+    background-color: {p.bg_surface};
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['md']}px;
 }}
@@ -514,7 +521,7 @@ QLabel#sidebarGroupLabel {{
     font-weight: 600;
     color: {p.text_muted};
     letter-spacing: 1px;
-    padding: 0 4px;
+    padding: 5px 12px;
 }}
 QFrame#sidebarStatusBox {{
     background-color: {p.bg_surface};
@@ -598,10 +605,18 @@ QPushButton#primaryButton:pressed {{
 }}
 QPushButton#primaryButton:focus {{ border-color: {p.border_focus}; }}
 QPushButton#primaryButton:disabled {{
-    background-color: {p.bg_surface};
+    background-color: {p.bg_inset};
     border-color: {p.border_subtle};
-    color: {p.text_dim};
+    color: {p.text_muted};
 }}
+QPushButton#scanButton[highlight="true"] {{
+    background-color: {p.accent_fill};
+    border-color: {p.accent_fill};
+    color: {p.accent_text};
+    font-weight: 600;
+}}
+QPushButton#scanButton[highlight="true"]:hover {{ background-color: {p.accent_active}; }}
+QPushButton#scanButton[highlight="true"]:focus {{ border-color: {p.border_focus}; }}
 QPushButton#secondaryButton {{
     background-color: {p.bg_card};
     border: 1px solid {p.border_card};
@@ -814,6 +829,8 @@ QLineEdit[readOnly="true"], QPlainTextEdit[readOnly="true"] {{
     background-color: {p.bg_inset};
     color: {p.text_secondary};
 }}
+/* Let Fusion lay out the native stepper and its embedded editor. */
+QAbstractSpinBox {{ min-height: 30px; }}
 QLineEdit#searchField {{
     padding-left: 32px;
     border-radius: {RADIUS['md']}px;

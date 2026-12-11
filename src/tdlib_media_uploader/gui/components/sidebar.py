@@ -38,7 +38,7 @@ NAV_GROUPS = (
     ("系统", (("settings", "设置与诊断", "settings"),)),
 )
 
-EXPANDED_WIDTH = 236
+EXPANDED_WIDTH = 210
 COLLAPSED_WIDTH = 64
 
 _BUSY_KEYWORDS = ("等待", "正在", "需要登录", "连接", "同步", "关闭")
@@ -87,14 +87,14 @@ class NavigationSidebar(QFrame):
     def _build_brand(self) -> QWidget:
         brand = QWidget()
         brand_layout = QVBoxLayout(brand)
-        brand_layout.setContentsMargins(16, 18, 16, 12)
+        brand_layout.setContentsMargins(14, 21, 14, 14)
         brand_layout.setSpacing(2)
 
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(10)
 
-        self.brand_mark = BrandMark(30)
+        self.brand_mark = BrandMark(34)
         title_row.addWidget(self.brand_mark)
 
         text_column = QVBoxLayout()
@@ -103,7 +103,7 @@ class NavigationSidebar(QFrame):
         self.app_title = QLabel("TDLib Uploader")
         self.app_title.setObjectName("sidebarAppTitle")
         text_column.addWidget(self.app_title)
-        self.subtitle = QLabel("TG 媒体批量上传")
+        self.subtitle = QLabel("Telegram 媒体上传")
         self.subtitle.setObjectName("sidebarSubtitle")
         text_column.addWidget(self.subtitle)
         self._brand_text = QWidget()
@@ -137,7 +137,7 @@ class NavigationSidebar(QFrame):
         self._status_layout.setContentsMargins(10, 7, 10, 7)
         self._status_layout.setSpacing(8)
         self.status_dot = StatusDot("neutral", 8)
-        self.status_text = ElidedLabel("TG 未连接")
+        self.status_text = ElidedLabel("Telegram 未连接")
         self.status_text.setObjectName("sidebarStatusText")
         self.status_text.setWordWrap(False)
         self._status_layout.addWidget(self.status_dot)
@@ -147,7 +147,7 @@ class NavigationSidebar(QFrame):
         version_row = QHBoxLayout()
         version_row.setContentsMargins(2, 0, 2, 0)
         version_row.setSpacing(6)
-        self.version_label = QLabel(f"Version {self.version}")
+        self.version_label = QLabel(f"v{self.version}")
         self.version_label.setObjectName("sidebarVersionLabel")
         version_row.addWidget(self.version_label)
         version_row.addStretch(1)
@@ -229,7 +229,7 @@ class NavigationSidebar(QFrame):
         self.status_dot.update()
 
     def set_connection_status(self, connected: bool, text: str = ""):
-        label = text or ("TG 已连接" if connected else "TG 未连接")
+        label = text or ("Telegram 已连接" if connected else "Telegram 未连接")
         self.status_dot.set_tone(_connection_tone(label, connected))
         self.status_text.setText(label)
         self.status_box.setAccessibleName(label)

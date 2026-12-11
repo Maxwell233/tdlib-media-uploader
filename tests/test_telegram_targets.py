@@ -13,7 +13,7 @@ from tdlib_media_uploader.gui.dialogs import target_dialog
 from tdlib_media_uploader.gui.dialogs.target_picker import TargetPicker
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram.targets import TargetDirectory, TargetRejected
-from tdlib_media_uploader.telegram.tdlib_common import TDJsonClient, TDLibCancelled, TDLibError
+from tdlib_media_uploader.telegram.tdlib_common import TDJsonClient, TDLibCancelled, TDLibError, TDLibSessionClosed
 from tdlib_media_uploader.upload.queue import UploadTask
 
 
@@ -342,6 +342,8 @@ def test_create_topic_uses_one_request_and_checks_identity():
     (TDLibError(400, "Not enough rights to create a topic"), "没有权限"),
     (TimeoutError(), "无法确认话题是否已创建"),
     (TDLibCancelled(), "无法确认话题是否已创建"),
+    (TDLibSessionClosed(submitted=True), "无法确认话题是否已创建"),
+    (TDLibSessionClosed(submitted=False), "会话当前不可用"),
     (TDLibError(429, "Too Many Requests: retry after 10"), "未能创建话题"),
 ])
 def test_create_topic_reports_error_without_retry(error, message):

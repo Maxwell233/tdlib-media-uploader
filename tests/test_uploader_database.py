@@ -242,3 +242,40 @@ def test_restart_selected_retry_after_delivery_receipt(tmp_path, runtime_paths, 
         assert restored.retry_album_key == plan.key
         assert restored.execution_plans()[0].pending_items == failed[confirmed_count:]
     assert reopen().tasks == (restored,)
+
+
+@pytest.mark.parametrize("storage", ["json", "fresh_sqlite", "existing_sqlite"])
+def test_regrouped_legacy_path_only_items_remain_protected(tmp_path, storage):
+    from tdlib_media_uploader.upload.queue_recovery import review_matches_task
+
+    task = task_for(tmp_path / "source")
+    item = task.items[0]
+    target = dict(task.target)
+    record = {"kind": "image", "album_key": "old-key", "status": "UNKNOWN",
+              "items": [str(item.path)], "target": target}
+    root = tmp_path / "journal"
+    root.mkdir()
+    original = encode_record(record)
+    path = root / "legacy.json"
+    path.write_text(original, encoding="utf-8")
+    database = None if storage == "json" else UploaderDatabase(tmp_path / "uploader.db")
+    if storage == "existing_sqlite":
+        # Earlier versions imported the record but never indexed string paths.
+        key = database.key(root)
+        with database.write() as conn:
+            conn.execute("INSERT INTO legacy_imports VALUES ('inflight', ?)", (key,))
+            conn.execute("INSERT INTO inflight VALUES (?, ?, 'image', 'old-key', 'UNKNOWN', ?)",
+                         (key, path.name, original))
+
+    journal = InflightJournal(root, database=database)
+    snapshot = {"path": item.path, "size": item.snapshot.size, "mtime_ns": item.snapshot.mtime_ns}
+    assert journal.unresolved_for_items("image", [snapshot], target=target) == record
+    assert review_matches_task(record, task)
+    assert journal.unresolved_for_items("image", [snapshot], target={"target_mode": "channel", "chat_id": 123}) is None
+    with pytest.raises(RuntimeError, match="未确认"):
+        journal.prepare("image", "regrouped", [snapshot], target=target)
+    journal.mark_not_sent("image", "old-key", target=target)
+    if database:
+        assert path.read_text(encoding="utf-8") == original
+    reopened = InflightJournal(root, database=database)
+    assert reopened.unresolved_for_items("image", [snapshot], target=target) is None

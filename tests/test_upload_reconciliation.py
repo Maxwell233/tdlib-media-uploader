@@ -392,7 +392,7 @@ class UploadReconciliationTest(unittest.TestCase):
                 )
                 self.assertEqual(state.target, target_a)
 
-    def test_engine_repairs_confirmed_checkpoint_without_resending(self):
+    def _run_confirmed_recovery(self, state):
         root = Path("/media")
         item = MediaItem(
             path=root / "confirmed.jpg",
@@ -442,73 +442,24 @@ class UploadReconciliationTest(unittest.TestCase):
         sender = Sender()
         result = UploadEngine(
             sender=sender,
-            state=MemoryStateStore(),
+            state=state,
             journal=journal,
         ).run(Strategy(), source_root=root, target={})
-        self.assertEqual(result.status, RUN_COMPLETED)
         self.assertEqual(sender.calls, 0)
+        return result, journal
+
+    def test_engine_repairs_confirmed_checkpoint_without_resending(self):
+        result, journal = self._run_confirmed_recovery(MemoryStateStore())
+        self.assertEqual(result.status, RUN_COMPLETED)
         self.assertEqual(journal.records, {})
 
     def test_engine_reports_confirmed_recovery_as_partial_and_keeps_protection(self):
-        root = Path("/media")
-        item = MediaItem(
-            path=root / "confirmed.jpg",
-            source_root=root,
-            media_kind="image",
-            snapshot=FileSnapshot(str(root / "confirmed.jpg"), 12, 34),
-        )
-
-        class Strategy:
-            kind = "image"
-
-            def scan(self, source_root, *, cancel_token, event_sink, context=None):
-                return ScanResult((item,))
-
-            def build_plans(self, scan_result, *, target, state=None, context=None):
-                return (
-                    AlbumPlan(
-                        key="album",
-                        kind="image",
-                        source_root=root,
-                        group_label="group",
-                        number=1,
-                        items=(item,),
-                        pending_items=(item,),
-                        caption="",
-                        target=target,
-                    ),
-                )
-
-            def build_contents(self, plan, *, cancel_token, event_sink, context=None):
-                raise AssertionError("CONFIRMED recovery must not build or resend contents")
-
         class FailingState(MemoryStateStore):
             def mark_album_completed(self, items, message_ids=None):
                 raise OSError("disk full")
 
-        class Sender:
-            calls = 0
-
-            def send_contents(self, contents, **kwargs):
-                self.calls += 1
-                return {"status": BatchStatus.CONFIRMED.value, "succeeded_ids": [99]}
-
-        journal = MemoryJournalStore()
-        journal.prepare(
-            "image",
-            "album",
-            [{"path": item.path, "scan_size": 12, "scan_mtime_ns": 34, "media_kind": "image"}],
-        )
-        journal.mark_confirmed("image", "album", [88])
-        sender = Sender()
-        result = UploadEngine(
-            sender=sender,
-            state=FailingState(),
-            journal=journal,
-        ).run(Strategy(), source_root=root, target={})
-
+        result, journal = self._run_confirmed_recovery(FailingState())
         self.assertEqual(result.status, RUN_PARTIAL)
-        self.assertEqual(sender.calls, 0)
         self.assertEqual(result.batches[0].status, BatchStatus.CONFIRMED)
         self.assertIn("CONFIRMED 断点恢复失败", result.error)
         self.assertEqual(journal.unresolved("image", "album")["status"], CONFIRMED)

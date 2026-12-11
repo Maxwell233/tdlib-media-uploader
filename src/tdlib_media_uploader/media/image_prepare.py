@@ -11,7 +11,6 @@ from dataclasses import dataclass
 import hashlib
 import io
 import math
-import os
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -19,7 +18,7 @@ from PIL import Image, ImageOps
 from ..core.source_snapshot import capture_snapshot, validate_snapshots
 from ..config.paths import IMAGE_COMPRESSION_CACHE_DIR
 from ..core.filesystem import stable_path
-from .artifact_cache import record_cache_access
+from .artifact_cache import atomic_artifact, record_cache_access
 from .image_probe import (
     PHOTO_TARGET_MAX_SIDE,
     TELEGRAM_PHOTO_MAX_ASPECT_RATIO,
@@ -251,8 +250,9 @@ def prepare_image_for_telegram(
                 )
             except TimeoutError:
                 raise
-            except Exception:
-                cache_path.unlink(missing_ok=True)
+            except (OSError, ValueError, SyntaxError):
+                # A concurrent worker may already have replaced the bad file.
+                pass
 
     # Transform image
     if cancel_event is not None and cancel_event.is_set():
@@ -320,12 +320,8 @@ def prepare_image_for_telegram(
     # Step 5: Atomically write to cache
     if cancel_event is not None and cancel_event.is_set():
         raise TimeoutError("图片准备已取消")
-    temp_path = cache_path.with_name(f"{cache_path.name}.tmp.{os.getpid()}")
-    try:
+    with atomic_artifact(cache_path, suffix=".jpg") as temp_path:
         temp_path.write_bytes(encoded_bytes)
-        temp_path.replace(cache_path)
-    finally:
-        temp_path.unlink(missing_ok=True)
 
     return PreparedImage(
         source_path=source_path,

@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict, defaultdict
-from concurrent.futures import FIRST_COMPLETED, TimeoutError as FutureTimeoutError, wait
+from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -32,7 +32,7 @@ from ..processes.media_tools import find_ffmpeg
 from ..processes.media_tools import hidden_subprocess_kwargs as _hidden_subprocess_kwargs
 from ..processes.runner import run_cancellable_process
 from ..core.readiness import raise_for_file_readiness, wait_for_file_ready
-from .artifact_cache import record_cache_access
+from .artifact_cache import atomic_artifact, record_cache_access
 from .common import (
     cleanup_confirmed_staging as _cleanup_confirmed_staging,
     format_size,
@@ -43,7 +43,7 @@ from .common import (
     revalidate_ready_source,
 )
 from ..config import loader as cfg
-from ..core.concurrency import ContextExecutor
+from ..core.concurrency import ContextExecutor, UploadPreparationExecutor
 from .runtime import pipeline_config, pipeline_locals, pipeline_paths_lock
 from ..telegram.tdlib_common import HeadlessUI, formatted_text
 from ..config.paths import VIDEO_STATE_DIR, THUMBNAIL_CACHE_DIR
@@ -629,8 +629,7 @@ def _valid_media_datetime(value):
 
 def _read_media_creation_metadata(
     path_text: str,
-    size: int,
-    mtime_ns: int,
+    *,
     cancel_event=None,
 ):
     """Read media creation metadata with one FFmpeg process.
@@ -730,9 +729,7 @@ def _media_creation_metadata(path_text: str, size: int, mtime_ns: int, cancel_ev
         if cache_key in _media_metadata_cache:
             return _media_metadata_cache[cache_key]
 
-    result = _read_media_creation_metadata(
-        path_text, size, mtime_ns, cancel_event=cancel_event
-    )
+    result = _read_media_creation_metadata(path_text, cancel_event=cancel_event)
     if _cancel_requested(cancel_event) or result is None:
         return None
 
@@ -758,10 +755,6 @@ def read_media_creation_time(path: Path, cancel_event=None):
         if not readiness.ready:
             return None
         info = readiness.snapshot
-        if cancel_event is None:
-            return _media_creation_metadata(
-                display_path(path), info.size, info.mtime_ns
-            )
         return _media_creation_metadata(
             display_path(path),
             info.size,
@@ -1085,41 +1078,32 @@ _VIDEO_INFO_CACHE_LOCK = threading.Lock()
 
 
 def _next_frame_metadata(reader, *, timeout: float, cancel_event=None):
-    """Read imageio's header with a timeout and close its child process."""
+    """Bound the header wait without closing a generator while next() runs."""
+    def read_header():
+        try:
+            return next(reader)
+        finally:
+            try:
+                reader.close()
+            except Exception:
+                pass
 
-    executor = ContextExecutor(max_workers=1, thread_name_prefix="tdlib-video-header")
-    future = executor.submit(next, reader)
+    executor = UploadPreparationExecutor(max_workers=1, thread_name_prefix="tdlib-video-header")
     try:
-        limit = max(1.0, float(timeout))
-        if cancel_event is None:
-            return future.result(timeout=limit)
-        deadline = time.monotonic() + limit
-        while True:
+        future = executor.submit(read_header)
+        deadline = time.monotonic() + max(1.0, float(timeout))
+        while not future.done():
             if _cancel_requested(cancel_event):
-                try:
-                    reader.close()
-                except Exception:
-                    pass
                 raise TimeoutError("读取视频媒体信息已取消")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                try:
-                    reader.close()
-                except Exception:
-                    pass
                 raise TimeoutError("读取视频媒体信息超时")
-            try:
-                return future.result(timeout=min(0.1, remaining))
-            except FutureTimeoutError:
-                continue
-    except FutureTimeoutError as exc:
-        try:
-            reader.close()
-        except Exception:
-            pass
-        raise TimeoutError("读取视频媒体信息超时") from exc
+            wait((future,), timeout=min(0.1, remaining))
+        if _cancel_requested(cancel_event):
+            raise TimeoutError("读取视频媒体信息已取消")
+        return future.result()
     finally:
-        executor.shutdown(wait=False, cancel_futures=True)
+        executor.shutdown(wait=False)
 
 
 def video_info(path: Path, cancel_event=None):
@@ -1225,29 +1209,21 @@ def build_thumbnail(
     )
     cache_key = hashlib.sha1(cache_identity.encode("utf-8")).hexdigest()
     final_path = THUMB_CACHE_DIR / f"{cache_key}.jpg"
-    temp_path = THUMB_CACHE_DIR / f"{cache_key}.tmp.jpg"
-    if final_path.exists() and final_path.stat().st_size > 0:
-        try:
-            with Image.open(final_path) as image:
-                image.verify()
-            with Image.open(final_path) as image:
-                record_cache_access(final_path, final_path.stat())
-                return final_path, image.width, image.height
-        except (OSError, ValueError):
-            # A killed process can leave a zero-byte or partially written
-            # thumbnail.  Remove it and regenerate instead of treating the
-            # cache corruption as a bad source video.
-            try:
-                final_path.unlink()
-            except OSError:
-                pass
+    try:
+        with Image.open(final_path) as image:
+            image.load()
+            record_cache_access(final_path, final_path.stat())
+            return final_path, image.width, image.height
+    except (OSError, ValueError):
+        # A missing or corrupt cached frame is replaced only after encoding succeeds.
+        pass
 
     ffmpeg = _FFMPEG_OVERRIDE or imageio_ffmpeg.get_ffmpeg_exe()
     process_kwargs = _hidden_subprocess_kwargs()
 
     last_error = ""
 
-    def extract(second: float):
+    def extract(second: float, temp_path: Path):
         nonlocal last_error
         if _cancel_requested(cancel_event):
             last_error = "FFmpeg 缩略图处理已取消"
@@ -1286,37 +1262,21 @@ def build_thumbnail(
     attempts = [timestamp]
     if timestamp != 0.0:
         attempts.append(0.0)
-    extracted = False
-    for second in attempts:
-        if extract(second):
-            extracted = True
-            break
-        if _cancel_requested(cancel_event):
-            break
+    with atomic_artifact(final_path, suffix=".jpg") as temp_path:
+        for second in attempts:
+            if extract(second, temp_path):
+                break
+        else:
+            raise RuntimeError(f"无法生成视频预览图：{path}；FFmpeg：{last_error[:500]}")
 
-    if not extracted:
-        detail = f"；FFmpeg：{last_error[:500]}" if last_error else ""
-        try:
-            temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise RuntimeError(f"无法生成视频预览图：{path}{detail}")
-
-    try:
-        with Image.open(temp_path) as image:
-            image = image.convert("RGB")
-            image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-            for quality in (85, 75, 65, 55, 45, 35, 25):
-                image.save(final_path, "JPEG", quality=quality, optimize=True)
-                if final_path.stat().st_size <= target_bytes:
-                    break
-            width, height = image.width, image.height
-    finally:
-        try:
-            temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-    return final_path, width, height
+        with Image.open(temp_path) as extracted:
+            image = extracted.convert("RGB")
+        image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        for quality in (85, 75, 65, 55, 45, 35, 25):
+            image.save(temp_path, "JPEG", quality=quality, optimize=True)
+            if temp_path.stat().st_size <= target_bytes:
+                break
+    return final_path, image.width, image.height
 
 
 def prepare_video(path: Path, cancel_event=None):

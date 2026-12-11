@@ -30,6 +30,7 @@ class SimulatedTDLib(TDJsonClient):
         self.request_waits = []
         self.pending_lock = threading.Lock()
         self.pending = {}
+        self.closed_event = threading.Event()
         self.snapshots = []
         self.captions = []
         self.file_types = []
@@ -504,3 +505,31 @@ def test_single_message_requests_share_the_same_budget(harness):
     result, client, _, _ = run([TDLibError(429, "retry after 0"), "ok", "ok"], single=True)
     assert result.status == "COMPLETED"
     assert client.requests == ["sendMessage", "sendMessage", "sendMessageAlbum"]
+
+
+@pytest.mark.parametrize("message_id", [0, "0", 3.5, True])
+def test_alternate_sender_cannot_confirm_an_invalid_message_id(message_id):
+    from tdlib_media_uploader.upload.delivery import _normalize_send_result
+
+    for raw in ([message_id], {"status": "CONFIRMED", "message_ids": [message_id]}):
+        assert _normalize_send_result(raw, 1).status.value == "UNKNOWN"
+
+
+def test_alternate_sender_duplicate_ids_cannot_confirm_album():
+    from tdlib_media_uploader.upload.delivery import _normalize_send_result
+
+    assert _normalize_send_result([71, 71], 2).status is BatchStatus.UNKNOWN
+
+
+@pytest.mark.parametrize("raw", [
+    [71, None],
+    {"status": "CONFIRMED", "succeeded": [71], "pending": ["invalid"]},
+    {"status": "CONFIRMED", "succeeded": [71], "message_ids": [0]},
+    {"status": "FAILED", "failed": [71], "succeeded": [True]},
+])
+def test_mixed_malformed_receipts_do_not_become_terminal(raw):
+    from tdlib_media_uploader.upload.delivery import _normalize_send_result
+
+    result = _normalize_send_result(raw, 1)
+    assert result.status is BatchStatus.UNKNOWN
+    assert 71 in result.succeeded_ids + result.failed_ids

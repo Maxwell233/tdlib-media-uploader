@@ -27,7 +27,7 @@ from .common import (
 from ..config import loader as cfg
 from .runtime import pipeline_config, pipeline_locals, pipeline_paths_lock
 from ..telegram.tdlib_common import HeadlessUI, formatted_text
-from ..config.paths import IMAGE_STATE_DIR, IMAGE_COMPRESSION_CACHE_DIR
+from ..config.paths import IMAGE_STATE_DIR
 from ..upload.staging import should_stage, stage_file
 from .image_probe import (
     TELEGRAM_PHOTO_MAX_ASPECT_RATIO,
@@ -41,10 +41,8 @@ STATE_DIR = IMAGE_STATE_DIR
 LAST_SCAN_ERRORS: list[str] = []
 LAST_SCAN_WARNINGS: list[str] = []
 LAST_SCAN_SIZE_SKIPS: list[dict] = []
-IMAGE_UPLOAD_PATHS: dict[str, Path] = {}
 STAGED_UPLOAD_PATHS: dict[str, Path] = {}
 IMAGE_SCAN_SNAPSHOTS: dict[str, tuple[int, int]] = {}
-COMPRESSED_IMAGE_DIR = IMAGE_COMPRESSION_CACHE_DIR
 READINESS_ATTEMPTS = int(getattr(cfg, "SCAN_READINESS_ATTEMPTS", 3))
 
 UI = HeadlessUI()
@@ -158,7 +156,7 @@ _IMAGE_INFO_CACHE_LOCK = threading.Lock()
 
 
 def compress_image(path: Path, cancel_event=None, *, source_info=None) -> Path:
-    """Create a temporary JPEG under the Telegram photo limit."""
+    """Prepare or reuse a cached JPEG under the Telegram photo limit."""
     config = pipeline_config(cfg)
     extreme_aspect_policy = getattr(config, "IMAGE_EXTREME_ASPECT_POLICY", "pad")
     transparency_background = getattr(config, "IMAGE_TRANSPARENCY_BACKGROUND", "#FFFFFF")
@@ -170,23 +168,6 @@ def compress_image(path: Path, cancel_event=None, *, source_info=None) -> Path:
         background=transparency_background,
     )
     return prepared.upload_path
-
-
-def cleanup_compressed_images() -> None:
-    tracked_paths = pipeline_locals(globals())["IMAGE_UPLOAD_PATHS"]
-    with pipeline_paths_lock:
-        paths = set(tracked_paths.values())
-        tracked_paths.clear()
-    for path in paths:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
-    try:
-        if COMPRESSED_IMAGE_DIR.is_dir() and not any(COMPRESSED_IMAGE_DIR.iterdir()):
-            COMPRESSED_IMAGE_DIR.rmdir()
-    except OSError:
-        pass
 
 
 def cached_image_probe(path: Path):
@@ -356,8 +337,6 @@ def input_photo(
             cancel_event,
             source_info=info,
         ) if cancel_event is not None else compress_image(source_path, source_info=info)
-        with pipeline_paths_lock:
-            runtime["IMAGE_UPLOAD_PATHS"][key] = source_path
         upload_size = source_path.stat().st_size
         if upload_size != snapshot.size:
             (ui or UI).info(

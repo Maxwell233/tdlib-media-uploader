@@ -19,7 +19,6 @@ _SCOPE_VALUES = {
     "LAST_SCAN_SNAPSHOTS": dict,
     "IMAGE_SCAN_SNAPSHOTS": dict,
     "STAGED_UPLOAD_PATHS": dict,
-    "IMAGE_UPLOAD_PATHS": dict,
 }
 
 
@@ -57,8 +56,7 @@ def media_scope(config, *, kind=None, root=None, items=()):
         name = f"{__package__}.{mode}_pipeline"
         values = {key: factory() for key, factory in _SCOPE_VALUES.items()}
         if parent is not None:
-            for key in ("STAGED_UPLOAD_PATHS", "IMAGE_UPLOAD_PATHS"):
-                values[key] = parent[name][key]
+            values["STAGED_UPLOAD_PATHS"] = parent[name]["STAGED_UPLOAD_PATHS"]
         data[name] = values
     for item in items:
         name = f"{__package__}.{item.media_kind}_pipeline"

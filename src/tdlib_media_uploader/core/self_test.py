@@ -113,10 +113,10 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
             failures.append(f"导入 {module_name} 失败：{type(exc).__name__}: {exc}")
     try:
         import subprocess
-        from ..media.video_probe import _find_ffmpeg, _find_ffprobe, _hidden_subprocess_kwargs
+        from ..processes.media_tools import find_ffmpeg, find_ffprobe, hidden_subprocess_kwargs
         from ..processes.runner import run_cancellable_process
 
-        for name, executable in (("FFmpeg", _find_ffmpeg()), ("FFprobe", _find_ffprobe())):
+        for name, executable in (("FFmpeg", find_ffmpeg()), ("FFprobe", find_ffprobe())):
             if not executable:
                 if IS_FROZEN:
                     failures.append(f"发布包缺少必需的 {name}，请重新安装完整发布包。")
@@ -134,7 +134,7 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
                     stderr=subprocess.DEVNULL,
                     timeout=10,
                     check=True,
-                    **_hidden_subprocess_kwargs(),
+                    **hidden_subprocess_kwargs(),
                 )
             except Exception as exc:
                 failures.append(f"{name} 检查失败：{exc}")

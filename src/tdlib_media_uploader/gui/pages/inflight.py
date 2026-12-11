@@ -64,9 +64,8 @@ class InflightPage(QWidget):
         banner_layout = QVBoxLayout(banner)
         banner_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         banner_text = QLabel(
-            "当网络波动、超时或强制中断时，TDLib 可能已成功向 Telegram 提交了媒体组，但尚未收到服务端的确认回复。"
-            "为了防止重复发送，系统会将批次转入“未确认状态”（UNKNOWN）。\n"
-            "请先在 Telegram 核对整组文件。整组已发送时选择“标记为已发送”，需要补传时选择“允许重新上传”。"
+            "未收到确认的媒体组可能已经送达。为避免重复发送，请先在 Telegram 核对整组文件。\n"
+            "整组已送达时选择「标记为已发送」，确认需要重发时选择「允许重新上传」。"
         )
         banner_text.setWordWrap(True)
         banner_text.setObjectName("mutedLabel")

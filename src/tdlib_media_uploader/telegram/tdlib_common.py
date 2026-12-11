@@ -50,6 +50,12 @@ class TDLibCancelled(RuntimeError):
     """Raised when a GUI or caller requests an immediate upload stop."""
 
 
+class TDLibSessionClosed(ConnectionError):
+    def __init__(self, *, submitted: bool):
+        super().__init__("Telegram 会话已关闭")
+        self.submitted = submitted
+
+
 class InvalidTDLibInputPayload(ValueError):
     """A generated InputMessageContent does not match TDLib's schema."""
 
@@ -609,14 +615,17 @@ class TDJsonClient:
         # is the supported way to abort the in-flight transfer; send it here
         # immediately instead of waiting for the worker's finally block.
         self._send_close_now()
+        self._wake_pending_requests()
+        with self.send_condition:
+            self.send_condition.notify_all()
+
+    def _wake_pending_requests(self):
         with self.pending_lock:
             for waiter in self.pending.values():
                 try:
                     waiter.put_nowait(None)
                 except queue.Full:
                     pass
-        with self.send_condition:
-            self.send_condition.notify_all()
 
     def cancel_upload_work(self):
         """Keep a ready session open when no message send has started."""
@@ -692,6 +701,8 @@ class TDJsonClient:
         try:
             displayed = None
             while (remaining := deadline - time.monotonic()) > 0:
+                if self.closed_event.is_set():
+                    return False
                 if self._safe_stop_before_retry() and not self.cancel_event.is_set():
                     return False
                 seconds_left = math.ceil(remaining)
@@ -702,7 +713,7 @@ class TDJsonClient:
                     error = TDLibCancelled("已取消限流等待")
                     error.submitted = False
                     raise error
-            return not self._safe_stop_before_retry()
+            return not self.closed_event.is_set() and not self._safe_stop_before_retry()
         finally:
             if callable(show):
                 show(0)
@@ -734,7 +745,7 @@ class TDJsonClient:
             }, timeout=30, cancel_token=self._target_session_unavailable, use_upload_stop=False)
         except TimeoutError as error:
             raise RuntimeError(unconfirmed) from error
-        except TDLibCancelled as error:
+        except (TDLibCancelled, TDLibSessionClosed) as error:
             if getattr(error, "submitted", None) is False:
                 raise RuntimeError("Telegram 会话当前不可用，请连接后再创建话题。") from error
             raise RuntimeError(unconfirmed) from error
@@ -781,6 +792,8 @@ class TDJsonClient:
         payload["@extra"] = extra
         waiter: queue.Queue = queue.Queue(maxsize=1)
         with self.pending_lock:
+            if self.closed_event.is_set():
+                raise TDLibSessionClosed(submitted=False)
             self.pending[extra] = waiter
         try:
             if preliminary_generation is None:
@@ -806,11 +819,13 @@ class TDJsonClient:
                     response = waiter.get(timeout=min(poll_interval, remaining))
                     if response is None:
                         check_cancelled()
+                        if self.closed_event.is_set():
+                            raise TDLibSessionClosed(submitted=True)
                         continue
                     break
                 except queue.Empty:
                     check_cancelled()
-        except (queue.Empty, TimeoutError, TDLibCancelled) as exc:
+        except (TimeoutError, TDLibCancelled, TDLibSessionClosed):
             late_response = None
             with self.pending_lock:
                 self.pending.pop(extra, None)
@@ -823,9 +838,7 @@ class TDJsonClient:
                         pass
             if late_response is not None:
                 self._cancel_preliminary_reply(extra, late_response)
-            if isinstance(exc, TDLibCancelled):
-                raise
-            raise TimeoutError(f"TDLib 请求超时：{query.get('@type')}") from exc
+            raise
         if response.get("@type") == "error":
             raise TDLibError(
                 response.get("code", 0), response.get("message", "unknown error"), response_received=True
@@ -890,6 +903,7 @@ class TDJsonClient:
                             with self.send_condition:
                                 self.closed_event.set()
                                 self.send_condition.notify_all()
+                            self._wake_pending_requests()
                 elif kind == "updateConnectionState":
                     self.connection_state = (obj.get("state") or {}).get("@type")
                 elif kind in {"updateMessageSendSucceeded", "updateMessageSendFailed"}:
@@ -1730,11 +1744,19 @@ class TDJsonClient:
             succeeded = list(result.get("succeeded", []))
             failed = list(result.get("failed", []))
             pending = list(result.get("pending", []))
-            if failed or pending or len(succeeded) != len(messages):
+            # A custom waiter can bypass the native result mapper.
+            def complete_ids(ids):
+                return (
+                    len(ids) == len(messages)
+                    and all(type(value) is int and value != 0 for value in ids)
+                    and len(set(ids)) == len(messages)
+                )
+
+            valid_confirmation = result.get("status", CONFIRMED) == CONFIRMED and complete_ids(succeeded)
+            if failed or pending or not valid_confirmation:
                 failure_detail = _send_failure_summary(result)
                 all_failed = (
-                    result.get("status") == FAILED and not succeeded and not pending
-                    and len(set(failed)) == len(messages) == len(failed)
+                    result.get("status") == FAILED and not succeeded and not pending and complete_ids(failed)
                 )
                 if journal_active:
                     status = FAILED if all_failed else UNKNOWN
@@ -1816,7 +1838,7 @@ class TDJsonClient:
                     exc.error_code, "当前账号没有在该频道发布内容的权限。", None
                 ) from exc
             raise
-        except (TimeoutError, TDLibCancelled) as exc:
+        except (TimeoutError, TDLibCancelled, TDLibSessionClosed) as exc:
             if journal_active:
                 # A request that was submitted but never fully observed is
                 # always UNKNOWN, including cancellation after submission.

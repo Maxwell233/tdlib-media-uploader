@@ -193,32 +193,28 @@ def ordered_bounded_map(
     next_output = 0
     next_index = 0
 
+    def check_cancelled() -> None:
+        if is_cancelled(cancel_token, cancel_event):
+            raise CancellationRequested("并发操作已取消")
+
     def submit_one() -> bool:
         nonlocal next_index
+        check_cancelled()
         try:
             item = next(iterator)
         except StopIteration:
             return False
+        check_cancelled()
         pending[executor.submit(worker, item)] = next_index
         next_index += 1
         return True
 
-    def cancel_pending() -> None:
-        for future in pending:
-            future.cancel()
-        for future in ready.values():
-            future.cancel()
-
     try:
-        if is_cancelled(cancel_token, cancel_event):
-            raise CancellationRequested("并发操作已取消")
         for _ in range(limit):
             if not submit_one():
                 break
         while pending:
-            if is_cancelled(cancel_token, cancel_event):
-                cancel_pending()
-                raise CancellationRequested("并发操作已取消")
+            check_cancelled()
 
             done, _ = wait(
                 tuple(pending),
@@ -232,9 +228,7 @@ def ordered_bounded_map(
                 ready[index] = future
 
             while next_output in ready:
-                if is_cancelled(cancel_token, cancel_event):
-                    cancel_pending()
-                    raise CancellationRequested("并发操作已取消")
+                check_cancelled()
                 future = ready.pop(next_output)
                 yield future.result()
                 next_output += 1
@@ -243,7 +237,8 @@ def ordered_bounded_map(
                 if not submit_one():
                     break
     except BaseException:
-        cancel_pending()
+        for future in pending:
+            future.cancel()
         raise
 
 
