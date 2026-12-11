@@ -11,13 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import threading
-import time
 from collections.abc import Mapping
 from typing import Any, Sequence
 import uuid
@@ -553,79 +551,9 @@ def cleanup_processed_group(group_key: str, managed_paths: Sequence[Path] | None
                 pass
 
 
-def clear_all_processed_videos() -> int:
-    """Clear all processed videos in VIDEO_PROCESSED_CACHE_DIR.
-
-    Returns the number of deleted files.
-    """
-    root = VIDEO_PROCESSED_CACHE_DIR.resolve()
-    if not root.is_dir():
-        return 0
-    count = 0
-    for dirpath, dirs, files in os.walk(root, topdown=False):
-        d_p = Path(dirpath).resolve()
-        try:
-            d_p.relative_to(root)
-        except ValueError:
-            continue
-        for f in files:
-            p = d_p / f
-            try:
-                p.relative_to(root)
-                if p != root:
-                    p.unlink(missing_ok=True)
-                    count += 1
-            except (ValueError, OSError):
-                pass
-        for d in dirs:
-            sub = d_p / d
-            try:
-                sub.relative_to(root)
-                if sub != root:
-                    sub.rmdir()
-            except (ValueError, OSError):
-                pass
-    return count
-
-
-def cleanup_stale_processed_videos(max_age_seconds: float = 86400 * 7) -> int:
-    """Remove orphaned processed video files older than max_age_seconds."""
-    root = VIDEO_PROCESSED_CACHE_DIR.resolve()
-    if not root.is_dir():
-        return 0
-    cutoff = time.time() - max_age_seconds
-    removed = 0
-    for dirpath, dirs, files in os.walk(root, topdown=False):
-        d_p = Path(dirpath).resolve()
-        try:
-            d_p.relative_to(root)
-        except ValueError:
-            continue
-        for f in files:
-            p = d_p / f
-            try:
-                p.relative_to(root)
-                if p != root and p.stat().st_mtime < cutoff:
-                    p.unlink(missing_ok=True)
-                    removed += 1
-            except (ValueError, OSError):
-                pass
-        for d in dirs:
-            sub = d_p / d
-            try:
-                sub.relative_to(root)
-                if sub != root:
-                    sub.rmdir()
-            except (ValueError, OSError):
-                pass
-    return removed
-
-
 __all__ = [
     "PreparedVideo",
     "cleanup_processed_group",
-    "cleanup_stale_processed_videos",
-    "clear_all_processed_videos",
     "get_video_process_cache_key",
     "prepare_video_for_telegram",
     "remux_video_lossless",

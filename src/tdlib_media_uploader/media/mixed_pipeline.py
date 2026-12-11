@@ -46,7 +46,6 @@ LAST_SCAN_WARNINGS: list[str] = []
 LAST_SCAN_SIZE_SKIPS: list[dict] = []
 LAST_SCAN_IGNORED_ROOT_MEDIA: list[Path] = []
 UI = HeadlessUI()
-MEDIA_DATE_MAX_WORKERS = 4
 READINESS_ATTEMPTS = 3
 
 

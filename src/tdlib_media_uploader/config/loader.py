@@ -13,13 +13,10 @@ from ..core.persistence import atomic_write_text
 from ..core.uploader_database import DEFAULT_MEDIA_METADATA_CACHE_MAX_ENTRIES
 
 from .paths import (
-    APP_DATA_DIR,
     CONFIG_PATH,
     DATA_DIR,
     RESOURCE_DIR,
     TEMPLATE_CONFIG_PATH,
-    TDLIB_DATABASE_DIR,
-    TDLIB_FILES_DIR,
     read_version,
 )
 
@@ -597,15 +594,6 @@ IMAGE_VERIFY_ALL_IMAGES = bool(
     image.get(
         "verify_all_images_before_upload",
         image.get("validate_media", False),
-    )
-)
-
-# Deprecated compatibility option.
-# Image normalization is now automatic for supported static image formats.
-IMAGE_COMPRESS_OVERSIZE = bool(
-    image.get(
-        "compress_oversize",
-        True,
     )
 )
 

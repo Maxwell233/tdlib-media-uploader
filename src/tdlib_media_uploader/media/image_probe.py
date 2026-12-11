@@ -18,7 +18,6 @@ from ..core.source_snapshot import validate_snapshots
 from ..core.uploader_database import load_media_metadata, store_media_metadata
 from .runtime import pipeline_config
 
-TELEGRAM_PHOTO_MAX_BYTES = 10 * 1024**2
 TELEGRAM_PHOTO_TARGET_BYTES = int(9.5 * 1024**2)
 
 TELEGRAM_PHOTO_MAX_DIMENSION_SUM = 10000

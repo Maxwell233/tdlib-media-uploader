@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
-from .identity import canonical_target, media_file_signature, relative_media_path, target_identity
+from .identity import canonical_target, media_file_signature, relative_media_path
 from .filesystem import file_snapshot, stable_path
 from .persistence import atomic_write_json, ensure_private_directory
 from .uploader_database import database_for, encode_record

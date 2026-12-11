@@ -15,6 +15,29 @@ if str(SRC_ROOT) not in sys.path:
 
 
 class ImprovementsTest(unittest.TestCase):
+    def test_account_limits_are_cleared_when_a_later_refresh_cannot_read_them(self):
+        from tdlib_media_uploader.telegram import tdlib_common
+
+        client = tdlib_common.TDJsonClient.__new__(tdlib_common.TDJsonClient)
+        options = {
+            "is_premium": {"@type": "optionValueBoolean", "value": True},
+            "message_caption_length_max": {"@type": "optionValueInteger", "value": "2048"},
+        }
+
+        def request(query, *, timeout):
+            return options.get(query["name"], {"@type": "optionValueEmpty"})
+
+        client.request = request
+        self.assertEqual(client.refresh_account_limits(), (True, 2048))
+        options.clear()
+        self.assertEqual(client.refresh_account_limits(), (None, None))
+
+        options.update({
+            "is_premium": {"@type": "optionValueBoolean", "value": False},
+            "message_caption_length_maximum": {"@type": "optionValueInteger", "value": "1024"},
+        })
+        self.assertEqual(client.refresh_account_limits(), (False, 1024))
+
     def test_immediate_tdlib_send_failure_is_recorded_as_failed(self):
         from tdlib_media_uploader.telegram import tdlib_common
         from tdlib_media_uploader.core.upload_journal import FAILED, InflightJournal

@@ -21,14 +21,7 @@ from .concurrency import (
 )
 from .models import FileSnapshot
 from ..processes.runner import run_cancellable_process
-from .sorting import (
-    media_path_sort,
-    natural_compare,
-    natural_sort,
-    natural_sort_key,
-    relative_name,
-    relative_path_compare,
-)
+from .sorting import media_path_sort, relative_name
 
 
 DISCOVERY_ATTEMPTS = 3
@@ -567,12 +560,8 @@ __all__ = [
     "iter_directory_entries_with_retry",
     "iter_files",
     "media_path_sort",
-    "natural_compare",
-    "natural_sort",
-    "natural_sort_key",
     "revalidate_file",
     "relative_name",
-    "relative_path_compare",
     "retry_fs_operation",
     "snapshot_file",
     "snapshot_file_with_code",

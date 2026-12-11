@@ -73,7 +73,6 @@ class UploadConsistencyTest(unittest.TestCase):
         self.config = snapshot_config(cfg, 'image', TARGET)
         self.config.IMAGE_DIR = self.source
         self.config.STAGING_MODE = 'off'; self.config.STAGING_ENABLED = False
-        self.config.IMAGE_COMPRESS_OVERSIZE = False
         self.config.IMAGE_ALBUM_SIZE = 10
         self.config.SCAN_STABILITY_CHECKS_LOCAL = 1
         self.config.SCAN_STABILITY_INTERVAL_LOCAL_SECONDS = 0
@@ -95,15 +94,22 @@ class UploadConsistencyTest(unittest.TestCase):
             target=target, config=self.config, runtime_paths=self.runtime,
             preview_result=preview, client_factory=OfflineClient)
 
-    def test_confirmed_preview_does_not_discover_added_files_and_keeps_caption_edit(self):
+    def test_confirmed_preview_keeps_original_files_target_and_edited_caption(self):
         preview = self.preview()
         Image.new('RGB', (12, 12), 'blue').save(self.source/'new.jpg')
         preview['caption_overrides'] = {preview['plans'][0].key: 'edited title'}
-        with patch.object(image_pipeline, 'scan_images', side_effect=AssertionError('must not rescan')):
+        with (
+            patch.object(image_pipeline, 'scan_images', side_effect=AssertionError('must not rescan')),
+            patch.object(td.cfg, 'CHAT_ID', -9999),
+            patch.object(td.cfg, 'TARGET_MODE', 'forum_topic'),
+        ):
             result = self.run_upload(preview)
         self.assertEqual(result.status, 'COMPLETED')
         self.assertEqual(len(OfflineClient.sent), 1)
-        content = OfflineClient.sent[0]['input_message_content']
+        sent = OfflineClient.sent[0]
+        self.assertEqual(sent['chat_id'], TARGET['chat_id'])
+        self.assertIsNone(sent['topic_id'])
+        content = sent['input_message_content']
         self.assertEqual(Path(content['photo']['photo']['path']), self.photo)
         self.assertEqual(content['caption']['text'], 'edited title')
         self.assertEqual(OfflineClient.submitted_records[0]['status'], 'SUBMITTED')
@@ -126,14 +132,6 @@ class UploadConsistencyTest(unittest.TestCase):
         self.assertIn('1024 字符', result.error)
         self.assertEqual(OfflineClient.sent, [])
         self.assertEqual(InflightJournal(self.runtime.UPLOAD_INFLIGHT_DIR).list_unresolved(), [])
-
-    def test_target_is_explicit_even_if_global_configuration_changes(self):
-        preview = self.preview()
-        with patch.object(td.cfg, 'CHAT_ID', -9999), patch.object(td.cfg, 'TARGET_MODE', 'forum_topic'):
-            result = self.run_upload(preview)
-        self.assertEqual(result.status, 'COMPLETED')
-        self.assertEqual(OfflineClient.sent[0]['chat_id'], TARGET['chat_id'])
-        self.assertIsNone(OfflineClient.sent[0]['topic_id'])
 
     def test_queued_upload_revalidates_its_original_topic_before_preparing_media(self):
         target = {"target_mode": "forum_topic", "chat_id": -1000000000101, "forum_topic_id": 41}

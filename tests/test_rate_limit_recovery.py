@@ -1,4 +1,5 @@
 """Only a definite rejection or an explicitly retryable failed message is retried."""
+from concurrent.futures import ThreadPoolExecutor
 import threading
 from types import SimpleNamespace
 import unittest
@@ -112,6 +113,39 @@ class RateLimitRecoveryTests(unittest.TestCase):
         receive_receipt(-1002, 202)
         self.assertEqual(wait(-1001)["succeeded"], [101])
         self.assertEqual(wait(-1002)["succeeded"], [202])
+
+    def test_native_close_wakes_pending_send_without_discarding_confirmed_messages(self):
+        client = self.client()
+        waiting = threading.Event()
+
+        class ObservedCondition(threading.Condition):
+            def wait(self, timeout=None):
+                waiting.set()
+                return super().wait(timeout)
+
+        client.send_condition = ObservedCondition()
+        client.stop_event = threading.Event()
+        client.closed_event = threading.Event()
+        client.auth_queue = Mock()
+        client.update_callbacks = []
+        client.client_id = 1
+        messages = [{"id": 11}, {"id": -22, "sending_state": {"@type": "messageSendingStatePending"}}]
+        update = {"@type": "updateAuthorizationState", "authorization_state": {"@type": "authorizationStateClosed"}}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(client.wait_for_send_results, messages, 5, chat_id=-1001)
+            try:
+                self.assertTrue(waiting.wait(2))
+                with patch.object(td.tdjson, "td_receive", return_value=client._encode(update)):
+                    client._receiver_loop()
+                with self.assertRaisesRegex(td.SendResultUnknown, "会话.*关闭") as caught:
+                    result.result(timeout=0.5)
+                self.assertEqual(caught.exception.result["status"], "UNKNOWN")
+                self.assertEqual(caught.exception.result["succeeded"], [11])
+                self.assertEqual(caught.exception.result["pending"], [-22])
+            finally:
+                client.cancel_event.set()
+                with client.send_condition:
+                    client.send_condition.notify_all()
 
     def test_partial_or_pending_album_does_not_resend_its_failed_sibling(self):
         client = self.client()

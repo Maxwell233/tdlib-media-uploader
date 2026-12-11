@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from .concurrency import cancelable_sleep, is_cancelled
 from .models import FileSnapshot
