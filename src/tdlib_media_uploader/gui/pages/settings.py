@@ -3,9 +3,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -218,6 +217,7 @@ class SettingsPage(QWidget):
             p.mark_clean()
         self._on_dirty_changed(False)
         self._set_status("✓ 设置已保存", "success")
+        self.saved_fields = tuple(dirty_values)
         self.config_saved.emit()
         self.refresh()
 

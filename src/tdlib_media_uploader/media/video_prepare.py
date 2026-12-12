@@ -281,6 +281,7 @@ def remux_video_lossless(
         try:
             result = run_cancellable_process(
                 command,
+                max_output_bytes=8 * 1024 * 1024, require_complete_stdout=True,
                 cancel_event=cancel_event,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -508,9 +509,9 @@ def prepare_video_for_telegram(
     raise RuntimeError(format_unsupported_reason(orig_path, info))
 
 
-def cleanup_processed_group(group_key: str, managed_paths: Sequence[Path] | None = None) -> None:
+def cleanup_processed_group(group_key: str, managed_paths: Sequence[Path] | None = None, *, root=None) -> None:
     """Remove only manifest-owned MP4s in this group, optionally limited to a confirmed subset."""
-    root = VIDEO_PROCESSED_CACHE_DIR
+    root = root or VIDEO_PROCESSED_CACHE_DIR
     directory = root / safe_group_key(group_key)
     manifest_path = directory / MANIFEST_FILE_NAME
     selected = None if managed_paths is None else {stable_path(path) for path in managed_paths}

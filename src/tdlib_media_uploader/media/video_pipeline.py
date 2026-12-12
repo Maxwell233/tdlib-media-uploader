@@ -367,7 +367,8 @@ def _exiftool_rows_detailed(
         return [], None, True
     input_text = "\n".join(str(path) for path in batch) + "\n"
     last_error = ""
-    for attempt in range(EXIFTOOL_MAX_RETRIES + 1):
+    retries = int(getattr(pipeline_config(cfg), "EXIFTOOL_RETRIES", EXIFTOOL_MAX_RETRIES))
+    for attempt in range(retries + 1):
         if _cancel_requested(cancel_event):
             return [], "ExifTool 读取已取消", False
         try:
@@ -384,6 +385,7 @@ def _exiftool_rows_detailed(
             }
             result = run_cancellable_process(
                 command,
+                max_output_bytes=8 * 1024 * 1024, require_complete_stdout=True,
                 cancel_event=cancel_event,
                 **process_kwargs,
             )
@@ -393,36 +395,36 @@ def _exiftool_rows_detailed(
             if _cancel_requested(cancel_event):
                 return [], "ExifTool 读取已取消", False
             last_error = f"{type(exc).__name__}: {exc}"
-            if attempt < EXIFTOOL_MAX_RETRIES:
+            if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"
-            if attempt < EXIFTOOL_MAX_RETRIES:
+            if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         stdout = str(result.stdout or "").lstrip("\ufeff").strip()
         stderr = str(result.stderr or "").strip()
         if not stdout:
             last_error = stderr or "ExifTool 对非空文件批次没有返回 JSON"
-            if attempt < EXIFTOOL_MAX_RETRIES:
+            if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         if result.returncode not in (0, 1):
             last_error = stderr or f"退出码 {result.returncode}"
-            if attempt < EXIFTOOL_MAX_RETRIES:
+            if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         try:
             rows = json.loads(stdout)
         except (json.JSONDecodeError, TypeError) as exc:
             last_error = f"JSON 输出无法解析：{exc}"
-            if attempt < EXIFTOOL_MAX_RETRIES:
+            if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         if not isinstance(rows, list):
             last_error = "JSON 输出不是数组"
-            if attempt < EXIFTOOL_MAX_RETRIES:
+            if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         clean_rows = [row for row in rows if isinstance(row, dict)]
@@ -455,7 +457,7 @@ def _exiftool_rows_detailed(
         # files run through ExifTool again.
         if clean_rows:
             return clean_rows, last_error, False
-        if attempt < EXIFTOOL_MAX_RETRIES:
+        if attempt < retries:
             cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
     return [], last_error or "ExifTool 未返回有效结果", False
 
@@ -681,16 +683,19 @@ def _read_media_creation_metadata(
         }
         result = run_cancellable_process(
             command,
+            max_output_bytes=8 * 1024 * 1024, require_complete_stdout=True,
             cancel_event=cancel_event,
             **process_kwargs,
         )
         if result.returncode != 0:
             return None
         try:
-            stream_text = Path(stream_metadata_path).read_text(
-                encoding="utf-8",
-                errors="replace",
-            )
+            limit = 8 * 1024 * 1024
+            with Path(stream_metadata_path).open("rb") as metadata:
+                data = metadata.read(limit + 1)
+            if len(data) > limit:
+                raise subprocess.SubprocessError("视频流元数据超过 8 MiB")
+            stream_text = data.decode("utf-8", errors="replace")
         except OSError:
             stream_text = ""
 
@@ -1250,6 +1255,7 @@ def build_thumbnail(
             }
             result = run_cancellable_process(
                 command,
+                max_output_bytes=8 * 1024 * 1024, require_complete_stdout=True,
                 cancel_event=cancel_event,
                 **run_kwargs,
             )

@@ -102,6 +102,7 @@ class UploadPage(QWidget):
         self.services = services or UploadPageServices()
         self.kind = self.services.require_kind(kind)
         self.result = None
+        self.draft_revision = 0
         self.caption_limit = self.services.caption_limit
         self._running = False
         self._scanning = False
@@ -1006,6 +1007,7 @@ class UploadPage(QWidget):
         refresh_plans: bool = False,
     ):
         result = self.result
+        self.draft_revision += 1
         touched_groups: set[int] = set()
         touched_plan_indices: list[int] = []
         touched_album_rows: list[PreviewRow] = []
@@ -1293,6 +1295,7 @@ class UploadPage(QWidget):
                 QMessageBox.warning(self, "标题保存失败", str(exc))
                 return
             if self.result is not None:
+                self.draft_revision += 1
                 self.result.setdefault("caption_overrides", {})[plan["key"]] = caption
             plan["caption"] = {
                 "text": caption,
@@ -1354,6 +1357,7 @@ class UploadPage(QWidget):
 
     def clear_scan_result(self):
         self.result = None
+        self.draft_revision = 0
         self._scan_cancelled = False
         self._scan_error = None
         self._clear_preview_rows()

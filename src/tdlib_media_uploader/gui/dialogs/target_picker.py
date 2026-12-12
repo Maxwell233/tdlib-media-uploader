@@ -33,6 +33,8 @@ class TargetPicker(QDialog):
         self._creating_topic = False
         self._chat = None
         self._chat_query = ""
+        self._list_scroll = 0
+        self._pinned_query = ""
         self._chat_results = ()
         self._showing_pinned = False
         self._local_list = True
@@ -112,7 +114,7 @@ class TargetPicker(QDialog):
         self.pinned.clicked.connect(self._show_pinned)
         self.login.clicked.connect(self._login)
         self.search.clicked.connect(self._search)
-        self.query.returnPressed.connect(self.search.click)
+        self.query.returnPressed.connect(self._submit_query)
         self.query.textChanged.connect(self._query_changed)
         self.more.clicked.connect(self._load_more)
         self.create_topic.clicked.connect(self._create_topic)
@@ -134,6 +136,17 @@ class TargetPicker(QDialog):
             return True
         submitted = self._paged_query if self._chat else self._chat_query
         return submitted == self.query.text().strip()
+
+    def _submit_query(self):
+        if self._chat is not None or not self._local_list:
+            self.search.click()
+            return
+        matches = [i for i in range(self.results.count()) if not self.results.item(i).isHidden()]
+        if matches:
+            self.results.setCurrentRow(matches[0])
+            self.results.setFocus()
+        else:
+            self.status.setText("本地无匹配目标。连接后可点击“在线搜索”。")
 
     def _query_changed(self, text):
         if self._chat is None and self._local_list:
@@ -179,7 +192,9 @@ class TargetPicker(QDialog):
         for widget in (self.query, self.search, self.recent, self.pinned):
             widget.setEnabled(not busy)
         self.search.setEnabled(not busy and connected)
-        if not connected and self._local_list and self._chat is None:
+        local = self._local_list and self._chat is None
+        self.search.setText("在线搜索" if local else "搜索")
+        if local:
             self.query.setPlaceholderText("筛选常用群组" if self._showing_pinned else "按名称或 ID 筛选最近目标")
         else:
             self.query.setPlaceholderText("按话题名称搜索" if self._chat else f"按{self._chat_kind}名称或 Chat ID 搜索")
@@ -380,6 +395,8 @@ class TargetPicker(QDialog):
             message = "选择频道后，返回上传目标窗口核对名称和 ID。" if self._channel else "打开群组，再选择话题。"
         else:
             message = f"未找到匹配的{self._chat_kind}。"
+        if not self._local_list:
+            message += " 仅显示部分结果，可输入完整负数 Chat ID 精确查找。"
         self.status.setText(message)
         self._update_controls()
 
@@ -396,11 +413,14 @@ class TargetPicker(QDialog):
             self._worker.request_stop()
         if self._showing_pinned:
             self._show_pinned(selected_chat=chat_id)
+            self.query.setText(self._pinned_query)
+            self.results.verticalScrollBar().setValue(self._list_scroll)
             return
         self._leave_topics()
         self._local_list = False
         self.query.setText(self._chat_query)
         self._show_chats(self._chat_results, selected_chat=chat_id)
+        self.results.verticalScrollBar().setValue(self._list_scroll)
 
     def _show_all_chats(self):
         if self._worker is not None:
@@ -476,6 +496,8 @@ class TargetPicker(QDialog):
                 self.status.setText("请先登录并连接 Telegram。")
                 self._update_controls()
                 return
+            self._list_scroll = self.results.verticalScrollBar().value()
+            self._pinned_query = self.query.text()
             self._chat = first, second
             self.query.clear()
             self._search()

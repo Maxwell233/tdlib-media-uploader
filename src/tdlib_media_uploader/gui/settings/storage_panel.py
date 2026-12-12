@@ -6,7 +6,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -184,7 +183,8 @@ class StoragePanel(SettingsPanel):
         self._cache_worker.start()
 
     def _on_cache_stats_ready(self, text: str):
-        if not self._cleaning:
+        if (not self._cleaning and self._cache_worker is not None and self.sender() is self._cache_worker
+                and not self._cache_worker.cancel_event.is_set()):
             self.cache_status.setText(text)
 
     def load(self):

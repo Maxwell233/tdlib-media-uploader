@@ -11,8 +11,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -82,9 +80,9 @@ class HistoryPage(QWidget):
         metrics_layout = QHBoxLayout()
         metrics_layout.setContentsMargins(0, 0, 0, 0)
         metrics_layout.setSpacing(SPACE["sm"])
-        self.total_runs_card = StatCard("历史任务数", "0 次", "累计执行批次", icon_name="task")
-        self.total_files_card = StatCard("已上传文件数", "0 个", "累计处理文件", icon_name="image")
-        self.total_bytes_card = StatCard("累计数据量", "0 B", "总传输体积", icon_name="database")
+        self.total_runs_card = StatCard("历史任务数", "0 次", "最近 100 条记录", icon_name="task")
+        self.total_files_card = StatCard("已上传文件数", "0 个", "本次新增确认合计", icon_name="image")
+        self.total_bytes_card = StatCard("已确认源文件大小", "0 B", "仅统计有确认数据的记录", icon_name="database")
         for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
             metrics_layout.addWidget(card, 1)
         layout.addLayout(metrics_layout)
@@ -169,8 +167,13 @@ class HistoryPage(QWidget):
                 card.set_value("—")
             return
         total_runs = len(records)
-        total_files = sum(int(r.get("total_files", 0) or 0) for r in records)
-        total_bytes = sum(int(r.get("total_bytes", 0) or 0) for r in records)
+        if records and not any("confirmed_files" in r for r in records):
+            self.total_runs_card.set_value(f"{total_runs} 次")
+            self.total_files_card.set_value("—")
+            self.total_bytes_card.set_value("—")
+            return
+        total_files = sum(int(r.get("confirmed_files", 0) or 0) for r in records)
+        total_bytes = sum(int(r.get("confirmed_bytes", 0) or 0) for r in records)
 
         self.total_runs_card.set_value(f"{total_runs} 次")
         self.total_files_card.set_value(f"{total_files} 个")

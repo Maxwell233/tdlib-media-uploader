@@ -198,6 +198,7 @@ def test_scan_edit_enqueue_while_active_upload_keeps_media_and_theme_isolated(
 
         monkeypatch.setattr(main_window, "_write_config_values", save_draft)
         b_page.path_selected.emit(scan_kind, str(third))
+        pump(lambda: b_page.result is None)
         assert b_page.result is None
         assert getattr(win.settings_page.general_panel, f"{scan_kind}_dir").text() == str(third)
         assert win._scan(scan_kind)

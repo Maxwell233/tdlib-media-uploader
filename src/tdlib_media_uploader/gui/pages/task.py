@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QStackedWidget,
     QTabWidget,
@@ -758,7 +757,6 @@ class TaskPage(QWidget):
         self.queue_toggle.setText("继续队列" if store.paused else "暂停队列")
         self.queue_toggle.setEnabled(not (
             recovering or blocked or store.error
-            or store.paused and any(status in ACTIVE for status in self._queue_states.values())
         ))
         self.queue_cancel.setVisible(recovering)
         if not recovering and not blocked:

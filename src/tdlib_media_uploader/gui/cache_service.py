@@ -134,40 +134,36 @@ def cache_status_text(cancel_event=None) -> str:
     return "当前应用缓存：" + (" · ".join(rows) if rows else "无")
 
 
-def remove_cache_path(path: Path, *, cancel_event=None, progress=None) -> None:
-    """Clear a known cache path while keeping its directory structure."""
-    path = Path(path)
-    if cancel_event is not None and cancel_event.is_set():
-        return
-    if progress is not None:
-        progress(str(path))
+def remove_cache_path(path: Path, *, key=None, cancel_event=None, progress=None) -> None:
+    """Only purge recognized app outputs. Leave unrelated media and links intact."""
+    import re
+    from ..media.video_prepare import cleanup_processed_group, safe_group_key
+
     if is_link_or_junction(path):
-        if path.is_dir() and not path.is_symlink():
-            path.rmdir()
-        else:
+        raise RuntimeError(f"不清理链接目录 {path}")
+    if key == "gui_history" or key in {
+        "video_album_captions", "image_album_captions", "mixed_album_captions"
+    }:
+        if path.is_file():
             path.unlink()
-    elif path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        with os.scandir(path) as iterator:
-            entries = list(iterator)
-        for entry in entries:
-            if cancel_event is not None and cancel_event.is_set():
-                return
-            child = Path(entry.path)
-            junction = getattr(entry, "is_junction", None)
-            if entry.is_symlink() or (callable(junction) and junction()):
-                if entry.is_dir(follow_symlinks=False) and not entry.is_symlink():
-                    child.rmdir()
-                else:
-                    child.unlink(missing_ok=True)
-            elif entry.is_file(follow_symlinks=False):
-                child.unlink(missing_ok=True)
-            elif entry.is_dir(follow_symlinks=False):
-                remove_cache_path(child, cancel_event=cancel_event, progress=progress)
-                if cancel_event is not None and cancel_event.is_set():
-                    return
-                child.rmdir()
+        return
+    patterns = {
+        "thumb_cache": r"[0-9a-f]{40}(?:\.[0-9a-f]{32})?(?:\.tmp)?\.jpg",
+        "image_compression": r"[0-9a-f]{64}(?:\.[0-9a-f]{32}\.tmp)?\.jpg",
+        "logs": r"(?:app|tdlib)\.log(?:\.\d+)?",
+    }
+    for child in path.iterdir():
+        if cancel_event is not None and cancel_event.is_set():
+            return
+        if is_link_or_junction(child):
+            continue
+        if progress:
+            progress(str(child))
+        if key == "video_processed":
+            if child.is_dir() and safe_group_key(child.name) == child.name:
+                cleanup_processed_group(child.name, root=path)
+        elif key in patterns and re.fullmatch(patterns[key], child.name) and child.is_file():
+            child.unlink(missing_ok=True)
 
 
 def clear_cache(
@@ -179,6 +175,15 @@ def clear_cache(
     removed = []
     errors = []
     active_targets = targets if targets is not None else current_cache_targets()
+    from ..config.paths import check_media_source
+    for field in ("VIDEO_DIR", "IMAGE_DIR", "MIXED_DIR"):
+        source = get_cfg(field)
+        if source:
+            check_media_source(source, get_cfg("STAGING_DIR"), resolve=True)
+    if set(keys).intersection({"staging", "video_processed", "thumb_cache", "image_compression"}):
+        from ..core.upload_journal import InflightJournal
+        if InflightJournal().list_unresolved():
+            return [], ["存在未确认上传，请先核对后再清理媒体缓存。"]
     for key in keys:
         if cancel_event is not None and cancel_event.is_set():
             break
@@ -203,7 +208,7 @@ def clear_cache(
                 from ..upload.staging import cleanup_staging
                 cleanup_staging(path, remove_empty=True, cancel_event=cancel_event, progress=progress)
             else:
-                remove_cache_path(path, cancel_event=cancel_event, progress=progress)
+                remove_cache_path(path, key=key, cancel_event=cancel_event, progress=progress)
             if cancel_event is not None and cancel_event.is_set():
                 break
             removed.append(label)

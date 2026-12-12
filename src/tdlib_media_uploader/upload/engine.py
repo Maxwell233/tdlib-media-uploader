@@ -573,28 +573,8 @@ class UploadEngine:
             raise ValueError("策略生成的 Telegram 内容数量必须与 ready_items 数量一致")
         return contents, ready, deferred, failed, size_limited, errors
 
-    def _prepare_plan(
-        self,
-        strategy: Any,
-        plan: AlbumPlan,
-        run_context: UploadContext,
-        state: Any,
-        journal: Any,
-        token: CancelToken | None,
-        sink: EventSink | None,
-        kind: str,
-        recovered_items: list[MediaItem],
-    ) -> _PreparedBatch:
-        # Strategy adapters may emit through context.event_sink instead of the
-        # explicit event_sink argument. Keep both paths isolated for prefetch.
-        run_context = replace(
-            run_context,
-            cancel_token=token if token is not None else run_context.cancel_token,
-            event_sink=sink if sink is not None else run_context.event_sink,
-        )
-        if _stop_after_current_requested(token) or _is_cancel_requested(token):
-            return _PreparedBatch(plan=plan, cancelled=True)
-
+    def _resolve_protection(self, plan, run_context, state, journal, sink, kind, recovered_items):
+        """Resolve durable guards before media preparation or any new send."""
         plan_deferred: tuple[MediaItem, ...] = ()
         protected_items: tuple[MediaItem, ...] = ()
         try:
@@ -652,7 +632,14 @@ class UploadEngine:
                         recorded_root = ReconciliationService._resolve_record_source_root(
                             unresolved, require_explicit=False,
                         )
-                        if recorded_root is not None and str(recorded_root) != stable_path(run_context.source_root):
+                        from ..core.upload_journal import _record_target
+                        if recorded_root is None or not _record_target(unresolved):
+                            message = "已确认记录缺少目标或来源目录，请在未确认上传中人工核对"
+                            return _PreparedBatch(
+                                plan=plan, ambiguous=True, errors=[message],
+                                batch_result=UploadBatchResult(plan.key, BatchStatus.UNKNOWN, error=message),
+                            )
+                        if str(recorded_root) != stable_path(run_context.source_root):
                             raise ValueError("已确认的记录属于其他来源目录，请先在原目录核对上传断点")
                         saved = set(ReconciliationService._to_snapshots(
                             ReconciliationService._snapshot_items(unresolved)
@@ -730,6 +717,35 @@ class UploadEngine:
 
         if not current_plan.pending_items:
             return _PreparedBatch(plan=plan, skipped=True)
+
+        return plan, current_plan, plan_deferred, protected_items
+
+    def _prepare_plan(
+        self,
+        strategy: Any,
+        plan: AlbumPlan,
+        run_context: UploadContext,
+        state: Any,
+        journal: Any,
+        token: CancelToken | None,
+        sink: EventSink | None,
+        kind: str,
+        recovered_items: list[MediaItem],
+    ) -> _PreparedBatch:
+        # Strategy adapters may emit through context.event_sink instead of the
+        # explicit event_sink argument. Keep both paths isolated for prefetch.
+        run_context = replace(
+            run_context,
+            cancel_token=token if token is not None else run_context.cancel_token,
+            event_sink=sink if sink is not None else run_context.event_sink,
+        )
+        if _stop_after_current_requested(token) or _is_cancel_requested(token):
+            return _PreparedBatch(plan=plan, cancelled=True)
+
+        selection = self._resolve_protection(plan, run_context, state, journal, sink, kind, recovered_items)
+        if isinstance(selection, _PreparedBatch):
+            return selection
+        plan, current_plan, plan_deferred, protected_items = selection
 
         strict_order = _strict_sequential(run_context)
         errors: list[str] = []
@@ -1276,6 +1292,23 @@ class UploadEngine:
             except Exception as error:
                 errors.append(f"Album {prep.plan.key} 临时视频清理失败：{error}")
 
+    @staticmethod
+    def _final_status(ambiguous, confirmed_recovery_failed, confirmed_count,
+                      deferred_items, errors, failed_items):
+        if ambiguous:
+            status = RUN_UNKNOWN
+        elif confirmed_recovery_failed:
+            # Telegram already confirmed this Album.  A local checkpoint
+            # failure is actionable recovery work, not a failed send.
+            status = RUN_PARTIAL
+        elif confirmed_count == 0 and not deferred_items and (errors or failed_items):
+            status = RUN_FAILED
+        elif errors or deferred_items or failed_items:
+            status = RUN_PARTIAL
+        else:
+            status = RUN_COMPLETED
+        return status
+
     def run(
         self,
         strategy: MediaStrategy,
@@ -1785,18 +1818,8 @@ class UploadEngine:
                 confirmed_before_run=tuple(recovered_items),
             )
 
-        if ambiguous:
-            status = RUN_UNKNOWN
-        elif confirmed_recovery_failed:
-            # Telegram already confirmed this Album.  A local checkpoint
-            # failure is actionable recovery work, not a failed send.
-            status = RUN_PARTIAL
-        elif confirmed_count == 0 and not deferred_items and (errors or failed_items):
-            status = RUN_FAILED
-        elif errors or deferred_items or failed_items:
-            status = RUN_PARTIAL
-        else:
-            status = RUN_COMPLETED
+        status = self._final_status(ambiguous, confirmed_recovery_failed, confirmed_count,
+                                    deferred_items, errors, failed_items)
         return UploadRunResult(
             status,
             paused=paused,

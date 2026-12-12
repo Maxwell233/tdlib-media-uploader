@@ -9,6 +9,7 @@ the packaged self-test can use them directly.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -135,3 +136,31 @@ __all__ = [
     "IMAGE_COMPRESSION_CACHE_DIR", "STAGING_CACHE_DIR", "LOG_DIR",
     "HISTORY_PATH", "read_version", "ensure_data_dirs",
 ]
+
+
+def check_media_source(source, staging=None, *, resolve=False):
+    """Keep inputs separate from managed output and cleanup trees."""
+    def normalize(path):
+        return Path(path).resolve() if resolve else Path(os.path.abspath(path))
+
+    root = normalize(source)
+    for managed in (staging or STAGING_CACHE_DIR, CACHE_DIR, LOG_DIR, CAPTIONS_DIR, STATE_DIR):
+        cache = normalize(managed)
+        if root.is_relative_to(cache) or cache.is_relative_to(root):
+            raise RuntimeError(f"媒体来源 {root} 与受管目录 {cache} 重叠，请选择独立目录")
+
+
+def resolve_path(value, *, base=None):
+    text = str(value).strip()
+
+    if not text:
+        raise RuntimeError(
+            "config.toml 中存在空路径。"
+        )
+
+    path = Path(os.path.expandvars(os.path.expanduser(text)))
+
+    if path.is_absolute():
+        return path
+
+    return Path(base or DATA_DIR) / path

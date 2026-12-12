@@ -1145,9 +1145,9 @@ class TDJsonClient:
         chat_id, topic_id = target["chat_id"], target["forum_topic_id"]
         directory = TargetDirectory(lambda query: self.request_target_info(query, cancelled=cancelled))
         check = directory.check(target, media_kinds, chat=self.ensure_target_chat(chat_id))
-        self.ui.target(check.chat_title, check.topic_name, chat_id, topic_id or None)
         if not check.verified:
             raise TargetRejected("无法确认当前账号的 Telegram 发送权限，请核对账号权限后重新验证任务")
+        self.ui.target(check.chat_title, check.topic_name, chat_id, topic_id or None)
         return check
 
     def set_fast_options(self):
@@ -1596,6 +1596,23 @@ class TDJsonClient:
             "channel_chat_id": getattr(self.config, "CHANNEL_CHAT_ID", 0),
         })
 
+    def _validate_outgoing_media(self, contents, items, prepared_media):
+        self._validate_caption_length(contents)
+        # Validate the complete InputMessageContent shape before PREPARED is
+        # persisted.  Path validation remains separate so a disappearing
+        # temporary artifact keeps its actionable FileNotFoundError class.
+        try:
+            validate_input_message_contents(contents, items=items)
+            self._validate_local_input_paths(contents)
+            if prepared_media is not None:
+                prepared_media.validate()
+        except Exception as exc:
+            self._safe_diagnose_upload_failure(contents, items, exc)
+            raise
+        main_files = (content["photo"]["photo"] if content["@type"] == "inputMessagePhoto"
+                      else content["video"]["video"] for content in contents)
+        return any(file["@type"] == "inputFileId" for file in main_files)
+
     def _send_contents(
         self,
         contents,
@@ -1638,21 +1655,7 @@ class TDJsonClient:
                 if callable(warning):
                     warning(message)
                 raise UploadUnknownError(message)
-        self._validate_caption_length(contents)
-        # Validate the complete InputMessageContent shape before PREPARED is
-        # persisted.  Path validation remains separate so a disappearing
-        # temporary artifact keeps its actionable FileNotFoundError class.
-        try:
-            validate_input_message_contents(contents, items=items)
-            self._validate_local_input_paths(contents)
-            if prepared_media is not None:
-                prepared_media.validate()
-        except Exception as exc:
-            self._safe_diagnose_upload_failure(contents, items, exc)
-            raise
-        main_files = (content["photo"]["photo"] if content["@type"] == "inputMessagePhoto"
-                      else content["video"]["video"] for content in contents)
-        has_file_ids = any(file["@type"] == "inputFileId" for file in main_files)
+        has_file_ids = self._validate_outgoing_media(contents, items, prepared_media)
         if journal_active:
             journal.prepare(
                 selected_kind,

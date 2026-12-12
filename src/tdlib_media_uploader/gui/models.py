@@ -11,7 +11,6 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from functools import lru_cache
 import os
-from pathlib import Path
 from typing import Any
 
 from ..core.album import CaptionStore

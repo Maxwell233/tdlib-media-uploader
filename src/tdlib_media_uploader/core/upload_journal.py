@@ -353,7 +353,28 @@ class InflightJournal:
             return next((entry for _, entry in self._entries(kind, album_key, target)
                          if entry.get("status") in UNRESOLVED), None)
 
-    def unresolved_for_items(self, kind: str, items, *, target=None):
+    def protection_for_task(self, kind, keys, items, *, target, cancel_event=None):
+        """Check all groups and regrouped items against one consistent SQLite view."""
+        from .concurrency import raise_if_cancelled
+
+        with self._lock, self.database.read() as connection:
+            if not connection.in_transaction:
+                connection.execute("BEGIN")
+            rows = connection.execute(
+                "SELECT metadata FROM inflight WHERE journal_root=? AND status<>? "
+                "AND (kind=? OR status=?)", (self._root_key, FAILED, kind, CORRUPT)
+            )
+            for (raw,) in rows:
+                raise_if_cancelled(cancel_event=cancel_event)
+                record = json.loads(raw)
+                if (record.get("status") in UNRESOLVED and record.get("kind") in (kind, "", None)
+                        and (not record.get("album_key") or record["album_key"] in keys)
+                        and _target_matches(record, target)):
+                    return record
+            return self.unresolved_for_items(kind, items, target=target, connection=connection,
+                                             cancel_event=cancel_event)
+
+    def unresolved_for_items(self, kind: str, items, *, target=None, connection=None, cancel_event=None):
         """Find protected source snapshots even after their Album is regrouped."""
         def identity(item):
             return (stable_path(item["path"]),
@@ -372,14 +393,19 @@ class InflightJournal:
             else:
                 # Album-sized lookups keep the overlap guard independent of
                 # the number of older FAILED or unrelated unresolved records.
-                with self.database.read() as connection:
+                from contextlib import nullcontext
+                from .concurrency import raise_if_cancelled
+                from itertools import batched
+                with (self.database.read() if connection is None else nullcontext(connection)) as conn:
                     rows = {}
-                    for path in requested_by_path:
-                        rows.update(connection.execute(
+                    for chunk in batched(requested_by_path, 400):
+                        raise_if_cancelled(cancel_event=cancel_event)
+                        placeholders = ",".join("?" for _ in chunk)
+                        rows.update(conn.execute(
                             "SELECT i.filename, i.metadata FROM inflight_items s INNER JOIN inflight i "
-                            "USING (journal_root, filename) WHERE s.journal_root=? AND s.stable_path=? "
+                            f"USING (journal_root, filename) WHERE s.journal_root=? AND s.stable_path IN ({placeholders}) "
                             "AND i.kind=? AND i.status<>?",
-                            (self._root_key, path, kind, FAILED),
+                            (self._root_key, *chunk, kind, FAILED),
                         ))
                 candidates = ((name, json.loads(value)) for name, value in rows.items())
             for _path, record in candidates:

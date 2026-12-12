@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..config import paths as runtime_paths
+from ..config.paths import check_media_source
 from . import config_service
 from .config_service import get_config, source_root_for, target_for
 from .models import scan_result as preview_result
@@ -19,9 +20,11 @@ def scan_result(kind: str, progress_callback=None, cancel_event=None, *, config=
 
     from .integration import scan_v2
 
+    root = source_root_for(kind) if source_root is None else source_root
+    check_media_source(root, getattr(config, "STAGING_DIR", None), resolve=True)
     bundle = scan_v2(
         kind,
-        source_root=source_root_for(kind) if source_root is None else source_root,
+        source_root=root,
         target=target_for(kind) if target is None else target,
         cancel_event=cancel_event,
         progress_callback=progress_callback,

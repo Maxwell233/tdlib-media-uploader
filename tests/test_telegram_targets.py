@@ -417,11 +417,15 @@ def test_pinned_group_opens_on_restart_and_creates_a_topic_directly(qt_app, pump
     assert reopened.create_topic.isEnabled()
     assert client.queries == []
 
+    reopened.query.setText("摄影")
+    reopened.query.returnPressed.emit()
+    assert not client.queries and reopened.results.currentRow() == 0
     reopened.choose.click()
     pump(lambda: reopened._worker is None)
     assert client.queries[-1]["@type"] == "getForumTopics"
     assert client.queries[-1]["chat_id"] == GROUP
     reopened.back.click()
+    assert reopened.query.text() == "摄影"
     assert reopened.results.count() == 1
     assert reopened.choose.text() == "打开话题列表"
 

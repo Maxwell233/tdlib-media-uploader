@@ -17,7 +17,7 @@ from .paths import (
     DATA_DIR,
     RESOURCE_DIR,
     TEMPLATE_CONFIG_PATH,
-    read_version,
+    read_version, check_media_source, resolve_path as _resolve_path,
 )
 
 APP_VERSION = read_version()
@@ -108,22 +108,6 @@ def _required(section, key):
     return section[key]
 
 
-def _resolve_path(value, *, base=None):
-    text = str(value).strip()
-
-    if not text:
-        raise RuntimeError(
-            "config.toml 中存在空路径。"
-        )
-
-    path = Path(os.path.expandvars(os.path.expanduser(text)))
-
-    if path.is_absolute():
-        return path
-
-    return Path(base or DATA_DIR) / path
-
-
 def _resolve_resource_path(value):
     """Resolve a bundled tool before falling back to the writable data root."""
 
@@ -190,9 +174,28 @@ def _media_extensions(values, supported: frozenset[str]) -> set[str]:
     return result
 
 
+def _boolean(key, value):
+    if type(value) is not bool:
+        raise RuntimeError(f"config.toml 中的 {key} 必须使用 true 或 false，不能加引号")
+    return value
+
+
+def _integer(key, value):
+    if type(value) is int:
+        return value
+    if isinstance(value, str):
+        digits = value.strip().removeprefix("-").removeprefix("+")
+        if digits.isascii() and digits.isdecimal() and len(digits) <= 19:
+            try:
+                return int(value)
+            except ValueError:
+                pass
+    raise RuntimeError(f"config.toml 中的 {key} 必须是整数")
+
+
 def _bounded_int(section, key: str, default: int, minimum: int, maximum: int) -> int:
     try:
-        value = int(section.get(key, default))
+        value = _integer(key, section.get(key, default))
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"config.toml 中的 {key} 必须是整数。") from exc
     if not minimum <= value <= maximum:
@@ -265,7 +268,7 @@ upload = _optional_section("upload")
 
 
 # Telegram
-API_ID = int(_required(telegram, "api_id"))
+API_ID = _integer("API_ID", _required(telegram, "api_id"))
 API_HASH = str(_required(telegram, "api_hash")).strip()
 
 
@@ -280,7 +283,10 @@ def _target_section(name: str):
 
 def _int_target_value(source, fallback, key: str) -> int:
     try:
-        return int(source.get(key, fallback) or 0)
+        value = _integer(key, source.get(key, fallback))
+        if not -(2**63) <= value < 2**63 or (key == "forum_topic_id" and value < 0):
+            raise RuntimeError(f"Telegram 目标配置中的 {key} 超出范围")
+        return value
     except (TypeError, ValueError) as exc:
         raise RuntimeError(f"Telegram 目标配置中的 {key} 必须是整数。") from exc
 
@@ -386,9 +392,7 @@ if VIDEO_SORT_MODE not in {"mtime", "name"}:
 
 # 关闭后完全跳过 EXIF、媒体创建日期和文件修改时间读取。为了让“仅按
 # 文件名处理”保持确定性，实际排序和分组会固定为文件名/固定分组。
-VIDEO_READ_DATES = bool(
-    video.get(
-        "read_dates",
+VIDEO_READ_DATES = _boolean("video.read_dates", video.get("read_dates",
         True,
     )
 )
@@ -413,9 +417,7 @@ if VIDEO_MISSING_DATE_POLICY not in {
 # ExifTool 一次批量读取；缺少可用 EXIF 的视频才会使用 FFmpeg 回退。关闭后
 # 仍优先使用 EXIF 日期，但跳过媒体日期回退，扫描更快。read_dates 关闭时
 # 所有日期读取都会跳过。
-VIDEO_READ_MEDIA_CREATION_DATE = bool(
-    video.get(
-        "read_media_creation_date",
+VIDEO_READ_MEDIA_CREATION_DATE = _boolean("video.read_media_creation_date", video.get("read_media_creation_date",
         True,
     )
 )
@@ -433,7 +435,7 @@ VIDEO_QUICKTIME_UTC_TARGET_ZONE = (
     else None
 )
 
-VIDEO_ALBUM_SIZE = int(
+VIDEO_ALBUM_SIZE = _integer("VIDEO_ALBUM_SIZE",
     video.get(
         "album_size",
         10
@@ -447,7 +449,7 @@ if not (1 <= VIDEO_ALBUM_SIZE <= 10):
 
 # Video grouping keeps the historical date mode and adds a configurable
 # scan-order mode.  The legacy flag is accepted as a migration fallback.
-_legacy_force_ten = bool(video.get("force_ten_per_album", False))
+_legacy_force_ten = _boolean("video.force_ten_per_album", video.get("force_ten_per_album", False))
 VIDEO_GROUP_MODE = str(
     video.get(
         "group_mode",
@@ -463,16 +465,14 @@ if not VIDEO_READ_DATES:
     VIDEO_SORT_MODE = "name"
     VIDEO_GROUP_MODE = "fixed"
 
-VIDEO_CAPTION_YEAR_DIGITS = int(
+VIDEO_CAPTION_YEAR_DIGITS = _integer("VIDEO_CAPTION_YEAR_DIGITS",
     video.get(
         "caption_year_digits",
         2
     )
 )
 
-VIDEO_GENERATE_THUMBNAIL = bool(
-    video.get(
-        "generate_thumbnail",
+VIDEO_GENERATE_THUMBNAIL = _boolean("video.generate_thumbnail", video.get("generate_thumbnail",
         True
     )
 )
@@ -483,28 +483,26 @@ VIDEO_THUMBNAIL_TIMESTAMP_SECONDS = _thumbnail_timestamp_seconds(
     1.0,
 )
 
-VIDEO_THUMB_MAX_EDGE = int(
+VIDEO_THUMB_MAX_EDGE = _integer("VIDEO_THUMB_MAX_EDGE",
     video.get(
         "thumb_max_edge",
         320
     )
 )
 
-VIDEO_THUMB_TARGET_BYTES = int(
+VIDEO_THUMB_TARGET_BYTES = _integer("VIDEO_THUMB_TARGET_BYTES",
     video.get(
         "thumb_target_kib",
         80
     )
 ) * 1024
 
-VIDEO_VERIFY_ALL_METADATA = bool(
-    video.get(
-        "verify_all_metadata_before_upload",
+VIDEO_VERIFY_ALL_METADATA = _boolean("video.verify_all_metadata_before_upload", video.get("verify_all_metadata_before_upload",
         video.get("validate_media", False),
     )
 )
 
-PREFETCH_NEXT_ALBUM = bool(upload.get("prefetch_next_album", video.get("prefetch_next_album", True)))
+PREFETCH_NEXT_ALBUM = _boolean("upload.prefetch_next_album", upload.get("prefetch_next_album", video.get("prefetch_next_album", True)))
 PREFETCH_SLOTS = _bounded_int(upload, "prefetch_slots", 3, 1, 16)
 PREFETCH_MAX_BYTES = _bounded_int(upload, "prefetch_max_bytes", 8 * 1024 ** 3, 1, 1024 ** 4)
 VIDEO_PREFETCH_NEXT_ALBUM = PREFETCH_NEXT_ALBUM
@@ -531,7 +529,7 @@ IMAGE_EXTENSIONS = _media_extensions(
     SUPPORTED_IMAGE_EXTENSIONS,
 )
 
-IMAGE_ALBUM_SIZE = int(
+IMAGE_ALBUM_SIZE = _integer("IMAGE_ALBUM_SIZE",
     image.get(
         "album_size",
         10
@@ -549,8 +547,8 @@ if not (
         "[image].album_size 必须为 1~10。"
     )
 
-IMAGE_ALBUM_NUMBERING = bool(image.get("album_numbering", True))
-IMAGE_ALBUM_NUMBER_START = int(image.get("album_number_start", 1))
+IMAGE_ALBUM_NUMBERING = _boolean("image.album_numbering", image.get("album_numbering", True))
+IMAGE_ALBUM_NUMBER_START = _integer("IMAGE_ALBUM_NUMBER_START", image.get("album_number_start", 1))
 if IMAGE_ALBUM_NUMBER_START < 1:
     raise RuntimeError("[image].album_number_start 必须大于等于 1。")
 IMAGE_ALBUM_CAPTION_SEPARATOR = str(
@@ -560,17 +558,13 @@ IMAGE_ALBUM_CAPTION_SEPARATOR = str(
 VIDEO_ALBUM_CAPTION_SEPARATOR = str(
     video.get("album_caption_separator", " · ")
 )
-VIDEO_CAPTION_INCLUDE_FILENAMES = bool(
-    video.get("caption_include_filenames", False)
+VIDEO_CAPTION_INCLUDE_FILENAMES = _boolean("video.caption_include_filenames", video.get("caption_include_filenames", False)
 )
-VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS = bool(
-    video.get("caption_include_filename_numbers", True)
+VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS = _boolean("video.caption_include_filename_numbers", video.get("caption_include_filename_numbers", True)
 )
-VIDEO_CAPTION_INCLUDE_GROUP_TITLE = bool(
-    video.get("caption_include_group_title", True)
+VIDEO_CAPTION_INCLUDE_GROUP_TITLE = _boolean("video.caption_include_group_title", video.get("caption_include_group_title", True)
 )
-IMAGE_CAPTION_INCLUDE_FILENAMES = bool(
-    image.get("caption_include_filenames", False)
+IMAGE_CAPTION_INCLUDE_FILENAMES = _boolean("image.caption_include_filenames", image.get("caption_include_filenames", False)
 )
 
 IMAGE_SORT_MODE = str(
@@ -590,9 +584,7 @@ if IMAGE_SORT_MODE not in {"mtime", "name"}:
         '"mtime" 或 "name"。'
     )
 
-IMAGE_VERIFY_ALL_IMAGES = bool(
-    image.get(
-        "verify_all_images_before_upload",
+IMAGE_VERIFY_ALL_IMAGES = _boolean("image.verify_all_images_before_upload", image.get("verify_all_images_before_upload",
         image.get("validate_media", False),
     )
 )
@@ -680,41 +672,36 @@ MIXED_DIR = _resolve_path(paths.get("mixed_dir", "Mixed"))
 MIXED_IMAGE_EXTENSIONS = set(IMAGE_EXTENSIONS)
 MIXED_VIDEO_EXTENSIONS = set(VIDEO_EXTENSIONS)
 MIXED_EXTENSIONS = MIXED_IMAGE_EXTENSIONS | MIXED_VIDEO_EXTENSIONS
-MIXED_ALBUM_SIZE = int(mixed.get("album_size", 10))
+MIXED_ALBUM_SIZE = _integer("MIXED_ALBUM_SIZE", mixed.get("album_size", 10))
 if not 1 <= MIXED_ALBUM_SIZE <= 10:
     raise RuntimeError("[mixed].album_size 必须为 1~10。")
 MIXED_SORT_MODE = str(mixed.get("sort_mode", "name")).strip().lower()
 if MIXED_SORT_MODE not in {"name", "mtime"}:
     raise RuntimeError('[mixed].sort_mode 只能是 "name" 或 "mtime"。')
-MIXED_CAPTION_INCLUDE_GROUP_TITLE = bool(
-    mixed.get("caption_include_group_title", True)
+MIXED_CAPTION_INCLUDE_GROUP_TITLE = _boolean("mixed.caption_include_group_title", mixed.get("caption_include_group_title", True)
 )
-MIXED_CAPTION_INCLUDE_FILENAMES = bool(
-    mixed.get("caption_include_filenames", False)
+MIXED_CAPTION_INCLUDE_FILENAMES = _boolean("mixed.caption_include_filenames", mixed.get("caption_include_filenames", False)
 )
-MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS = bool(
-    mixed.get("caption_include_filename_numbers", True)
+MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS = _boolean("mixed.caption_include_filename_numbers", mixed.get("caption_include_filename_numbers", True)
 )
 MIXED_ALBUM_CAPTION_SEPARATOR = str(
     mixed.get("album_caption_separator", " · ")
 )
-MIXED_GENERATE_THUMBNAIL = bool(
-    mixed.get("generate_thumbnail", VIDEO_GENERATE_THUMBNAIL)
+MIXED_GENERATE_THUMBNAIL = _boolean("mixed.generate_thumbnail", mixed.get("generate_thumbnail", VIDEO_GENERATE_THUMBNAIL)
 )
 MIXED_THUMBNAIL_TIMESTAMP_SECONDS = _thumbnail_timestamp_seconds(
     mixed,
     "thumbnail_timestamp_seconds",
     VIDEO_THUMBNAIL_TIMESTAMP_SECONDS,
 )
-MIXED_VERIFY_MEDIA = bool(
-    mixed.get("verify_media_before_upload", mixed.get("validate_media", False))
+MIXED_VERIFY_MEDIA = _boolean("mixed.verify_media_before_upload", mixed.get("verify_media_before_upload", mixed.get("validate_media", False))
 )
 
 # 可选本地暂存：源文件仍以原路径参与断点和标题键，发送前才复制到本地
 # 缓存，适合不稳定的 SMB/NAS。旧配置没有此段时保持关闭。
 # ``enabled`` remains the legacy switch.  The new mode lets callers stage only
 # network paths while preserving the old true/false behavior exactly.
-_legacy_staging_enabled = bool(staging.get("enabled", False))
+_legacy_staging_enabled = _boolean("staging.enabled", staging.get("enabled", False))
 STAGING_MODE = str(
     staging.get("mode", "always" if _legacy_staging_enabled else "off")
 ).strip().lower()
@@ -732,9 +719,9 @@ if not STAGING_DIR.is_absolute():
 STAGING_BASE_DIR = STAGING_DIR
 if STAGING_DIR != DATA_DIR / "cache" / "staging" and STAGING_DIR.name != ".tdlib-media-uploader-staging":
     STAGING_DIR = STAGING_DIR / ".tdlib-media-uploader-staging"
-STAGING_CLEANUP_ON_START = bool(staging.get("cleanup_on_start", True))
+STAGING_CLEANUP_ON_START = _boolean("staging.cleanup_on_start", staging.get("cleanup_on_start", True))
 STAGING_CLEANUP_DAYS = _bounded_int(staging, "cleanup_days", 7, 0, 3650)
-STAGING_CLEANUP_AFTER_SUCCESS = bool(staging.get("cleanup_after_success", True))
+STAGING_CLEANUP_AFTER_SUCCESS = _boolean("staging.cleanup_after_success", staging.get("cleanup_after_success", True))
 
 cache = _optional_section("cache")
 THUMBNAIL_CACHE_MAX_BYTES = _bounded_int(cache, "thumbnail_max_mib", 512, 0, 1024 * 1024) * 1024**2
@@ -758,10 +745,7 @@ for _source_root_name, _source_root in (
     ("image_dir", IMAGE_DIR),
     ("mixed_dir", MIXED_DIR),
 ):
-    if _path_contains(_source_root, STAGING_DIR) or _path_contains(STAGING_DIR, _source_root):
-        raise RuntimeError(
-            f"staging.directory 不能与 {_source_root_name} 重叠，请选择独立的本地缓存目录。"
-        )
+    check_media_source(_source_root, STAGING_DIR)
 
 
 # [image] 与 [video] 的扩展名必须互斥，否则 mixed 无法确定媒体类型。
@@ -774,11 +758,11 @@ if EXTENSION_CONFLICTS:
 
 
 # 网络代理（由 TDLib 原生处理；默认关闭时明确使用直连）
-PROXY_ENABLED = bool(proxy.get("enabled", False))
+PROXY_ENABLED = _boolean("proxy.enabled", proxy.get("enabled", False))
 PROXY_TYPE = str(proxy.get("type", "socks5")).strip().lower()
 PROXY_SERVER = str(proxy.get("server", "")).strip()
 try:
-    PROXY_PORT = int(proxy.get("port", 1080))
+    PROXY_PORT = _integer("PROXY_PORT", proxy.get("port", 1080))
 except (TypeError, ValueError) as exc:
     if PROXY_ENABLED:
         raise RuntimeError("启用代理时 [proxy].port 必须是整数。") from exc
@@ -786,7 +770,7 @@ except (TypeError, ValueError) as exc:
 PROXY_USERNAME = str(proxy.get("username", ""))
 PROXY_PASSWORD = str(proxy.get("password", ""))
 PROXY_SECRET = str(proxy.get("secret", "")).strip()
-PROXY_HTTP_ONLY = bool(proxy.get("http_only", False))
+PROXY_HTTP_ONLY = _boolean("proxy.http_only", proxy.get("http_only", False))
 
 if PROXY_TYPE not in {"socks5", "http", "mtproto"}:
     if PROXY_ENABLED:
@@ -808,21 +792,21 @@ if PROXY_ENABLED:
 
 
 # TDLib
-TDLIB_LOG_VERBOSITY = int(
+TDLIB_LOG_VERBOSITY = _integer("TDLIB_LOG_VERBOSITY",
     tdlib.get(
         "log_verbosity",
         1
     )
 )
 
-TDLIB_REQUEST_TIMEOUT = int(
+TDLIB_REQUEST_TIMEOUT = _integer("TDLIB_REQUEST_TIMEOUT",
     tdlib.get(
         "request_timeout_seconds",
         120
     )
 )
 
-TDLIB_MESSAGE_SEND_TIMEOUT = int(
+TDLIB_MESSAGE_SEND_TIMEOUT = _integer("TDLIB_MESSAGE_SEND_TIMEOUT",
     tdlib.get(
         "message_send_timeout_seconds",
         86400
@@ -842,23 +826,17 @@ TDLIB_DATABASE_ENCRYPTION_KEY = str(
     )
 )
 
-TDLIB_USE_FILE_DATABASE = bool(
-    tdlib.get(
-        "use_file_database",
+TDLIB_USE_FILE_DATABASE = _boolean("tdlib.use_file_database", tdlib.get("use_file_database",
         True
     )
 )
 
-TDLIB_USE_CHAT_INFO_DATABASE = bool(
-    tdlib.get(
-        "use_chat_info_database",
+TDLIB_USE_CHAT_INFO_DATABASE = _boolean("tdlib.use_chat_info_database", tdlib.get("use_chat_info_database",
         True
     )
 )
 
-TDLIB_USE_MESSAGE_DATABASE = bool(
-    tdlib.get(
-        "use_message_database",
+TDLIB_USE_MESSAGE_DATABASE = _boolean("tdlib.use_message_database", tdlib.get("use_message_database",
         False
     )
 )

@@ -131,9 +131,13 @@ class TelegramTargetEditor(QWidget):
             return False, "Chat ID 和 Topic ID 都必须是整数。"
 
         if mode == "channel":
+            if channel_id > 0 or channel_id < -(2**63):
+                return False, "请输入完整的负数频道 Chat ID。"
             if channel_id == 0:
                 return False, "频道 Chat ID 不能为 0。"
         else:
+            if group_id > 0 or group_id < -(2**63) or topic_id >= 2**63:
+                return False, "请输入完整的负数群组 Chat ID 和有效的话题 ID。"
             if group_id == 0:
                 return False, "群组 Chat ID 不能为 0。"
             if topic_id <= 0:

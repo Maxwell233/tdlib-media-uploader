@@ -436,15 +436,16 @@ class UploadReconciliationTest(unittest.TestCase):
         journal.prepare(
             "image",
             "album",
-            [{"path": item.path, "scan_size": 12, "scan_mtime_ns": 34, "media_kind": "image"}],
+            [{"path": item.path, "source_root": root, "scan_size": 12, "scan_mtime_ns": 34, "media_kind": "image"}],
+            target=_target(),
         )
-        journal.mark_confirmed("image", "album", [88])
+        journal.mark_confirmed("image", "album", [88], target=_target())
         sender = Sender()
         result = UploadEngine(
             sender=sender,
             state=state,
             journal=journal,
-        ).run(Strategy(), source_root=root, target={})
+        ).run(Strategy(), source_root=root, target=_target())
         self.assertEqual(sender.calls, 0)
         return result, journal
 
@@ -462,7 +463,7 @@ class UploadReconciliationTest(unittest.TestCase):
         self.assertEqual(result.status, RUN_PARTIAL)
         self.assertEqual(result.batches[0].status, BatchStatus.CONFIRMED)
         self.assertIn("CONFIRMED 断点恢复失败", result.error)
-        self.assertEqual(journal.unresolved("image", "album")["status"], CONFIRMED)
+        self.assertEqual(journal.unresolved("image", "album", target=_target())["status"], CONFIRMED)
 
 
 if __name__ == "__main__":

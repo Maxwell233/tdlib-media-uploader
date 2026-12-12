@@ -134,6 +134,7 @@ class CacheClearWorker(QThread):
 
     def __init__(self, keys, targets, parent=None):
         super().__init__(parent)
+        self.protected_sources = ()
         self.keys = tuple(keys)
         self.targets = dict(targets)
         self.cancel_event = threading.Event()
@@ -153,6 +154,9 @@ class CacheClearWorker(QThread):
                 last_update = now
                 self.progress.emit(f"正在清理：{path}")
         try:
+            from ..config.paths import check_media_source
+            for source in self.protected_sources:
+                check_media_source(source, self.targets["staging"][1], resolve=True)
             self.result = clear_cache(self.keys, self.targets, cancel_event=self.cancel_event, progress=progress)
         except Exception as exc:
             self.result = ([], [str(exc)])
