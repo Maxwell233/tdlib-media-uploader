@@ -215,3 +215,27 @@ def test_staging_startup_setting_and_unresolved_protection(tmp_path, monkeypatch
     monkeypatch.setattr(InflightJournal, "list_unresolved", lambda self: [{}])
     main_window._maintain_startup_cache(config, store)
     cleanup.assert_called_once()
+
+
+def test_windows_reader_can_temporarily_block_cache_publish(tmp_path, monkeypatch):
+    from tdlib_media_uploader.media.artifact_cache import atomic_artifact
+
+    destination = tmp_path / "cache.jpg"
+    destination.write_bytes(b"old")
+    original = Path.replace
+    calls = []
+
+    def replace_once_locked(path, target):
+        calls.append(path)
+        if len(calls) == 1:
+            error = PermissionError("open reader")
+            error.winerror = 5
+            raise error
+        assert target.read_bytes() == b"old"
+        return original(path, target)
+
+    monkeypatch.setattr(Path, "replace", replace_once_locked)
+    with atomic_artifact(destination, suffix=".jpg") as temp:
+        temp.write_bytes(b"new")
+    assert len(calls) == 2 and not temp.exists()
+    assert destination.read_bytes() == b"new"
