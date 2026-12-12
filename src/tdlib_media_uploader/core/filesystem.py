@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import ntpath
 import os
+import posixpath
 import re
 import stat
 import subprocess
@@ -150,7 +151,7 @@ def is_network_path(path) -> bool:
     if not posix_value.startswith("/"):
         return False
     if sys.platform.startswith("linux"):
-        filesystem_type = _linux_filesystem_type(os.path.normpath(_text(path)))
+        filesystem_type = _linux_filesystem_type(posixpath.normpath(_text(path)))
         if filesystem_type in {"cifs", "smb3", "nfs", "nfs4", "9p", "ceph", "fuse.sshfs",
                                "fuse.gvfsd-fuse", "fuse.rclone", "davfs", "davfs2"}:
             return True
