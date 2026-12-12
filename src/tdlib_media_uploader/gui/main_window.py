@@ -1479,6 +1479,8 @@ def main() -> int:
     try:
         write_app_log("INFO", f"启动 TDLib Media Uploader V{APP_VERSION}", source="startup")
         app.setApplicationName("TDLib Media Uploader")
+        if sys.platform.startswith("linux"):
+            app.setDesktopFileName("tdlib-media-uploader")
         app.setApplicationVersion(APP_VERSION)
         app.setWindowIcon(_application_icon())
         app.setStyle("Fusion")

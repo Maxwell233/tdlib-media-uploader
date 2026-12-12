@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-"""PyInstaller one-folder build for the Windows and macOS PySide6 application."""
+"""PyInstaller one-folder build for the Windows, macOS and Linux PySide6 application."""
 
 import os
 import sys
@@ -165,7 +165,7 @@ else:
         upx=False,
         console=False,
         disable_windowed_traceback=False,
-        icon=str(PROJECT_DIR / "assets" / "tdlib_media_uploader_icon.ico"),
+        icon=str(PROJECT_DIR / "assets" / "tdlib_media_uploader_icon.ico") if os.name == "nt" else None,
     )
 
     coll = COLLECT(

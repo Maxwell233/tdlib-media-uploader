@@ -258,6 +258,8 @@ FONT_FAMILY = (
     '"SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", '
     '"Microsoft YaHei UI", sans-serif'
     if sys.platform == "darwin"
+    else '"Noto Sans", "Noto Sans CJK SC", "DejaVu Sans", sans-serif'
+    if sys.platform.startswith("linux")
     else '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif'
 )
 
@@ -266,6 +268,8 @@ FONT_FAMILY = (
 FONT_MONO = (
     '"SF Mono", "Menlo", "Consolas", "DejaVu Sans Mono", monospace'
     if sys.platform == "darwin"
+    else '"DejaVu Sans Mono", "Noto Sans Mono", monospace'
+    if sys.platform.startswith("linux")
     else '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace'
 )
 
@@ -1310,7 +1314,7 @@ def apply_theme(application):
 
 
 def _apply_base_font(application) -> None:
-    """Normalise the platform UI font so both desktop targets share one scale."""
+    """Normalise the platform UI font so all desktop targets share one scale."""
     from PySide6.QtGui import QFont
 
     font = QFont()

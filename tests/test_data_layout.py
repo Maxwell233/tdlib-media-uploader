@@ -115,6 +115,26 @@ class DataLayoutTest(unittest.TestCase):
             self.assertEqual(_canonical_path(result["files"]), _canonical_path(data / "telegram" / "files"))
             self.assertNotEqual(_canonical_path(result["database"]), _canonical_path(root / "_internal" / "tdlib_data"))
 
+    def test_frozen_linux_uses_absolute_xdg_or_home(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / "home"
+            default = home / ".local" / "share"
+            custom = root / "user data"
+            for value, base in (("", default), ("relative", default), (str(custom), custom)):
+                with self.subTest(xdg=value), patch.dict(os.environ, XDG_DATA_HOME=value):
+                    result = _probe_runtime_paths(
+                        platform="linux", frozen=True, executable=root / "opt" / "app",
+                        meipass=root / "opt" / "_internal", home=home,
+                    )
+                    data = base / "tdlib-media-uploader" / "data"
+                    self.assertEqual(Path(result["data"]), data)
+                    self.assertEqual(Path(result["database"]), data / "telegram" / "database")
+                    self.assertEqual(Path(result["files"]), data / "telegram" / "files")
+                    self.assertEqual(Path(result["resource"]), (root / "opt" / "_internal").resolve())
+
     def test_frozen_macos_uses_application_support_data_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory) / "home"

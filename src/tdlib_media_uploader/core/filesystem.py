@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import ntpath
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -28,6 +29,8 @@ DISCOVERY_ATTEMPTS = 3
 DISCOVERY_INITIAL_DELAY_SECONDS = 0.15
 DISCOVERY_MAX_DELAY_SECONDS = 1.0
 
+_LINUX_MOUNT_CACHE_LOCK = threading.Lock()
+_LINUX_MOUNT_CACHE: tuple[float, tuple[tuple[str, str], ...]] | None = None
 _MAC_MOUNT_CACHE_LOCK = threading.Lock()
 _MAC_MOUNT_CACHE: tuple[float, tuple[tuple[str, str], ...]] | None = None
 
@@ -146,6 +149,14 @@ def is_network_path(path) -> bool:
     posix_value = _text(path).replace("\\", "/")
     if not posix_value.startswith("/"):
         return False
+    if sys.platform.startswith("linux"):
+        filesystem_type = _linux_filesystem_type(os.path.normpath(_text(path)))
+        if filesystem_type in {"cifs", "smb3", "nfs", "nfs4", "9p", "ceph", "fuse.sshfs",
+                               "fuse.gvfsd-fuse", "fuse.rclone", "davfs", "davfs2"}:
+            return True
+        if filesystem_type in {"ext2", "ext3", "ext4", "xfs", "btrfs", "exfat", "vfat",
+                               "tmpfs", "zfs", "ntfs3", "f2fs"}:
+            return False
     if sys.platform == "darwin":
         filesystem_type = _macos_filesystem_type(posix_value)
         if filesystem_type:
@@ -182,6 +193,29 @@ def is_network_path(path) -> bool:
         posix_value == prefix or posix_value.startswith(prefix + "/")
         for prefix in prefixes
     )
+
+
+def _linux_filesystem_type(path: str) -> str | None:
+    """Read the process mount namespace without accessing remote directories."""
+    global _LINUX_MOUNT_CACHE
+    with _LINUX_MOUNT_CACHE_LOCK:
+        now = time.monotonic()
+        if _LINUX_MOUNT_CACHE is None or now - _LINUX_MOUNT_CACHE[0] >= 5.0:
+            mounts = []
+            try:
+                with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as stream:
+                    for line in stream:
+                        fields, _, tail = line.partition(" - ")
+                        parts, details = fields.split(), tail.split()
+                        if len(parts) < 5 or not details:
+                            continue
+                        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), parts[4])
+                        mounts.append((point, details[0]))
+            except OSError:
+                mounts = []
+            _LINUX_MOUNT_CACHE = (now, tuple(mounts))
+        mounts = _LINUX_MOUNT_CACHE[1]
+    return _matching_mount_type(path, mounts)
 
 
 def _macos_filesystem_type(path: str) -> str | None:
@@ -223,6 +257,10 @@ def _macos_filesystem_type(path: str) -> str | None:
             _MAC_MOUNT_CACHE = (now, tuple(mounts))
         mounts = _MAC_MOUNT_CACHE[1]
 
+    return _matching_mount_type(path, mounts)
+
+
+def _matching_mount_type(path, mounts):
     best_mount = ""
     best_type = None
     for mount_point, filesystem in mounts:

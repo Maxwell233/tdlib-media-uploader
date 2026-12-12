@@ -97,7 +97,7 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
         # Developer/CI checks intentionally place ``data`` below the
         # repository, so RESOURCE_DIR is an ancestor there. A frozen bundle must keep its
         # writable data beside the executable (Windows) or in Application
-        # Support (macOS), never inside the read-only _internal/resource tree.
+        # Support (macOS) or XDG data (Linux), never inside the read-only _internal/resource tree.
         if IS_FROZEN and (
             _is_within(TDLIB_DATABASE_DIR, RESOURCE_DIR)
             or _is_within(TDLIB_FILES_DIR, RESOURCE_DIR)

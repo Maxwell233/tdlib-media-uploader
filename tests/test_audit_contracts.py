@@ -169,13 +169,13 @@ def test_unknown_permissions_do_not_signal_success():
     client.ui.target.assert_not_called()
 
 
-def test_release_requires_both_platforms_and_upstream_hashes(tmp_path):
+def test_release_requires_all_platforms_and_upstream_hashes(tmp_path):
     root = Path(__file__).resolve().parents[1]
     verify = runpy.run_path(str(root / "tools" / "verify_release.py"))["verify"]
     version = (root / "VERSION").read_text().strip()
     with pytest.raises(ValueError):
         verify(root, "vwrong")
-    for suffix in ("windows-x64.zip", "macos-arm64.dmg"):
+    for suffix in ("windows-x64.zip", "macos-arm64.dmg", "linux-amd64.deb"):
         name = f"TDLib.Media.Uploader-v{version}-{suffix}"
         with pytest.raises(ValueError):
             verify(root, assets=tmp_path)
@@ -186,7 +186,7 @@ def test_release_requires_both_platforms_and_upstream_hashes(tmp_path):
         verify(root, assets=tmp_path)
     (tmp_path / name).write_bytes(b"sample")
     verify(root, assets=tmp_path)
-    assert len((tmp_path / "SHA256SUMS").read_text().splitlines()) == 2
+    assert len((tmp_path / "SHA256SUMS").read_text().splitlines()) == 3
 
 
 def test_staging_startup_setting_and_unresolved_protection(tmp_path, monkeypatch):

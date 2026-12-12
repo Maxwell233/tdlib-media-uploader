@@ -37,10 +37,15 @@ else:
     RESOURCE_DIR = _source_resource_dir()
     APP_ROOT = RESOURCE_DIR
 
-# Windows remains a portable folder build. A frozen macOS app must not write
-# into its read-only .app bundle.
+# Installed applications keep user state out of read-only bundles.
+# Windows remains a portable folder build.
 if sys.platform == "darwin" and IS_FROZEN:
     DATA_BASE_DIR = Path.home() / "Library" / "Application Support" / "TDLib Media Uploader"
+elif sys.platform.startswith("linux") and IS_FROZEN:
+    _xdg_home = Path(os.environ.get("XDG_DATA_HOME", ""))
+    if not _xdg_home.is_absolute():
+        _xdg_home = Path.home() / ".local" / "share"
+    DATA_BASE_DIR = _xdg_home / "tdlib-media-uploader"
 else:
     DATA_BASE_DIR = APP_ROOT
 

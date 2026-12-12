@@ -482,7 +482,7 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
     if capture:
         capture_dir = Path(capture)
         capture_dir.mkdir(parents=True, exist_ok=True)
-        assert qt_app.platformName() in {"windows", "cocoa"}
+        assert qt_app.platformName() in {"windows", "cocoa", "xcb"}
         actual = window.devicePixelRatioF()
         expected = float(os.environ["TDLIB_UI_EXPECTED_DPR"])
         assert actual == pytest.approx(expected, abs=0.01)

@@ -16,9 +16,9 @@ def verify(root, tag=None, assets=None):
         raise ValueError("发布说明或更新记录缺少对应版本")
     if assets is None:
         return
-    names = {f"TDLib.Media.Uploader-v{version}-{suffix}" for suffix in ("windows-x64.zip", "macos-arm64.dmg")}
+    names = {f"TDLib.Media.Uploader-v{version}-{suffix}" for suffix in ("windows-x64.zip", "macos-arm64.dmg", "linux-amd64.deb")}
     if {p.name for p in assets.iterdir()} != names | {name + ".sha256" for name in names}:
-        raise ValueError("需要当前版本的 Windows ZIP、macOS DMG 和两份校验文件")
+        raise ValueError("需要当前版本的 Windows ZIP、macOS DMG、Debian DEB 和三份校验文件")
     checksums = []
     for name in sorted(names):
         with (assets / name).open("rb") as stream:

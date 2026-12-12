@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=TDLib Media Uploader
+Comment=Upload photos and videos to Telegram
+Comment[zh_CN]=批量上传图片和视频到 Telegram
+Exec=tdlib-media-uploader
+Icon=tdlib-media-uploader
+Terminal=false
+Categories=Network;FileTransfer;

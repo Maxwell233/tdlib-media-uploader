@@ -1,4 +1,4 @@
-name: Build Windows and macOS
+name: Build Windows, macOS and Debian
 
 on:
   workflow_dispatch:
@@ -617,12 +617,63 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-debian:
+    name: Debian amd64 build and install tests
+    needs: verify-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Cache verified Debian FFmpeg tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: tools/ffmpeg
+          key: ffmpeg-bookworm-amd64-${{ hashFiles('packaging/debian/ffmpeg.sh') }}
+      - name: Build on Debian 12 and test Qt at four display scales
+        run: |
+          set -Eeuo pipefail
+          docker run --rm -v "$PWD:/project" -w /project \
+            python:3.13-slim-bookworm bash packaging/debian/build.sh
+      - name: Check installation, user data and removal on Debian 12 and 13
+        run: |
+          set -Eeuo pipefail
+          for suite in bookworm trixie; do
+            echo "Testing Debian $suite"
+            docker run --rm -v "$PWD/dist:/dist:ro" \
+              -v "$PWD/packaging/debian:/checks:ro" \
+              "debian:$suite-slim" bash /checks/smoke.sh
+          done
+      - name: Upload Debian UI previews
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: debian-ui-previews-${{ github.event.pull_request.number }}
+          path: build/ui-previews
+          if-no-files-found: error
+          retention-days: 7
+      - id: debian_artifact
+        env:
+          ARTIFACT_REF: ${{ github.event.pull_request.number || github.ref_name }}
+        run: echo "label=${ARTIFACT_REF//\//-}" >> "$GITHUB_OUTPUT"
+      - name: Upload Debian artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tdlib-media-uploader-${{ steps.debian_artifact.outputs.label }}-linux-amd64
+          path: |
+            dist/TDLib.Media.Uploader-v*-linux-amd64.deb
+            dist/TDLib.Media.Uploader-v*-linux-amd64.deb.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   publish-release:
     name: Publish combined release
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - build-windows
       - build-macos-arm64
+      - build-debian
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -653,6 +704,7 @@ jobs:
 
           - Windows：下载 x64 ZIP，解压后运行 `TDLib Media Uploader.exe`。
           - macOS：下载 Apple Silicon arm64 DMG，把 `TDLib Media Uploader.app` 拖到其中的 `Applications` 文件夹。
+          - Debian 12/13 amd64：下载 DEB，在下载目录执行 `sudo apt install ./TDLib.Media.Uploader-v*-linux-amd64.deb`。
           - 使用 `SHA256SUMS` 校验下载文件完整性；macOS 包未配置 Apple Developer 签名和公证。
           EOF
           } > release-notes.md
@@ -676,5 +728,5 @@ jobs:
             echo "Release $tag already exists; publish a new version instead of overwriting it" >&2
             exit 1
           fi
-          gh release create "$tag" release-assets/*.zip release-assets/*.dmg release-assets/SHA256SUMS \
+          gh release create "$tag" release-assets/*.zip release-assets/*.dmg release-assets/*.deb release-assets/SHA256SUMS \
             --verify-tag "${release_flags[@]}"

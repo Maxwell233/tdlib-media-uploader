@@ -23,7 +23,7 @@ from .theme import THEME
 #: Logical scales the icon cache is pre-rendered for.
 _SCALES = (1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
 
-_APP_ICON_NAME = "tdlib_media_uploader_icon.png" if sys.platform == "darwin" else "tdlib_media_uploader_icon.ico"
+_APP_ICON_NAME = "tdlib_media_uploader_icon.png" if sys.platform != "win32" else "tdlib_media_uploader_icon.ico"
 
 
 def _active_dpr() -> float:
