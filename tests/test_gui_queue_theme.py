@@ -614,3 +614,21 @@ def test_online_enqueue_validates_media_and_caches_names(window, tmp_path, pump,
     assert prefs.get_target_label(task.target)["chat_title"] == "摄影频道"
     assert prefs.recent_targets == [dict(task.target)]
     assert "摄影频道" in win.task_page._queue_rows[task.task_id].text(4)
+
+
+def test_optional_exiftool_absent_allows_other_advanced_edits(window, tmp_path, monkeypatch):
+    from tdlib_media_uploader.gui.settings import advanced_panel
+
+    win, _, _ = window
+    panel = win.settings_page.advanced_panel
+    missing = tmp_path / "absent-exiftool"
+    get = advanced_panel._cfg
+    monkeypatch.setattr(advanced_panel, "_cfg",
+                        lambda key, default: missing if key == "EXIFTOOL_PATH" else get(key, default))
+    panel.load()
+    panel.scan_workers_network.setValue(3)
+    assert panel.validate() == (True, "")
+    panel.exiftool_path.setText(str(tmp_path / "wrong"))
+    assert not panel.validate()[0]
+    panel.exiftool_path.clear()
+    assert not panel.validate()[0]

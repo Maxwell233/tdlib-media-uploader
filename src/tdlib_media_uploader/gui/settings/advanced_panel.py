@@ -353,6 +353,11 @@ class AdvancedPanel(SettingsPanel):
 
     def validate(self) -> tuple[bool, str]:
         path = self.exiftool_path.text().strip()
+        if path == self._initial_values["exiftool_path"]:
+            # An optional tool may be absent on a clean installation.
+            return True, ""
+        if not path:
+            return False, "ExifTool 路径不能为空。未安装时请保留默认路径。"
         err = tools.validate_exiftool_path(path)
         if err:
             return False, f"ExifTool 路径无效：{err}"

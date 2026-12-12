@@ -4,6 +4,7 @@ set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 cd /dist
 sha256sum -c ./*-linux-amd64.deb.sha256
+test "$(dpkg-deb -f ./*-linux-amd64.deb Architecture)" = amd64
 apt-get update -qq
 apt-get install -y --no-install-recommends ./*-linux-amd64.deb \
     desktop-file-utils xvfb xauth xdotool fonts-noto-cjk

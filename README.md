@@ -12,10 +12,22 @@
 | --- | --- |
 | Windows x64 | 下载 ZIP，完整解压到可写目录，运行 `TDLib Media Uploader.exe`。 |
 | macOS 14 及以上，Apple Silicon | 下载 arm64 DMG，把 `TDLib Media Uploader.app` 拖到“应用程序”。 |
+| Debian 12、13 桌面版，仅 amd64 | 下载 `linux-amd64.deb` 结尾的安装包，使用 APT 安装后从应用菜单启动。 |
 
 安装包内置运行环境、LGPL FFmpeg 和 FFprobe，无需另装 Python。用户运行入口是发布包，源码用于开发、离线测试和构建。macOS 包未配置 Apple Developer 签名和公证，首次启动可能出现 Gatekeeper 提示。发布包支持 `--self-test`，首次登录前即可检查资源、数据目录写权限、TDLib 路径和内置媒体工具。
 
-从本仓库的 Releases 下载文件并核对 `SHA256SUMS`。Windows 可用 PowerShell 的 `Get-FileHash <文件名> -Algorithm SHA256`，macOS 可用 `shasum -a 256 <文件名>`，将结果与清单中同名文件的摘要比较。两个安装包都下载时，可在 macOS 将它们与清单放在同一目录，执行 `shasum -a 256 -c SHA256SUMS`。
+从本仓库的 Releases 下载文件并核对 `SHA256SUMS`。Windows 可用 PowerShell 的 `Get-FileHash <文件名> -Algorithm SHA256`，macOS 可用 `shasum -a 256 <文件名>`，将结果与清单中同名文件的摘要比较。Debian 在下载目录执行 `sha256sum --ignore-missing -c SHA256SUMS`，确认所选 DEB 文件名后显示 `OK`。
+
+**Debian 安装**　首次包含 DEB 的正式版本发布前，可从 [Actions](https://github.com/Maxwell233/tdlib-media-uploader/actions/workflows/build-platforms.yml) 成功的 main 构建中下载 Linux artifact。解压到独立目录，确认只有一份 DEB 及对应的校验文件。在该目录执行以下命令，正式发布包可跳过第一行，使用上面的清单校验。
+
+```bash
+sha256sum -c ./*-linux-amd64.deb.sha256
+sudo apt install ./TDLib.Media.Uploader-v*-linux-amd64.deb
+tdlib-media-uploader --self-test
+tdlib-media-uploader
+```
+
+应用以普通用户身份运行。最小化桌面环境请安装 `fonts-noto-cjk` 以显示中文。可选安装 `libimage-exiftool-perl`，默认路径下没有本地副本时，程序会使用 `/usr/bin/exiftool`。卸载可执行 `sudo apt remove tdlib-media-uploader`，个人数据仍保留在用户目录。
 
 1. 在“设置与诊断 → Telegram”填写并保存 API ID 和 API Hash。凭据可从 [Telegram 开发者页面](https://my.telegram.org/) 获取。
 2. 打开“媒体上传”，选视频、图片或混合模式，再选择目录。三种模式可通过“修改目标”分别设置上传目标。
@@ -122,7 +134,7 @@ SOCKS5 和 HTTP 可填写用户名和密码。MTProto 使用十六进制 Secret�
 
 ### 本地暂存与预取
 
-- `[staging].mode` 可设为 `off`（默认，直接读取源文件）、`network`（仅暂存识别出的网络盘文件）或 `always`（暂存所有文件）。Windows 可使用 UNC 路径，例如 `\\server\share`。暂存副本默认放在 `data/cache/staging/`，断点以原始路径为准，程序只清理受管副本。启用启动清理时，若没有待恢复任务或未确认记录，会清理超过 7 天的受管暂存文件，成功后的清理可单独设置。
+- `[staging].mode` 可设为 `off`（默认，直接读取源文件）、`network`（仅暂存识别出的网络盘文件）或 `always`（暂存所有文件）。Windows 可使用 UNC 路径，例如 `\\server\share`。Debian 会读取当前挂载表识别 SMB、NFS 等共享目录和嵌套挂载。暂存副本默认放在 `data/cache/staging/`，断点以原始路径为准，程序只清理受管副本。启用启动清理时，若没有待恢复任务或未确认记录，会清理超过 7 天的受管暂存文件，成功后的清理可单独设置。
 - `[upload]` 默认启用预取，最多准备 3 个 Album，按源文件大小预留 8 GiB。字节预算包含正在发送的已准备组。超过整个预算的单组轮到时再准备。关闭预取后按组准备和发送。暂停或中断会回收尚未发送的预取暂存副本。
 - `[scan]` 分别设置本地和网络盘的稳定检查、间隔及 I/O 并发。默认本地并发 4、网络并发 2。扫描会跳过链接和 Windows junction，正在执行的系统文件调用返回后才会响应取消。
 - `[process]` 设置 ExifTool 批次、重试和媒体工具超时。ExifTool 默认批次 256 个，FFmpeg 封面提取默认超时 45 秒。
@@ -143,6 +155,7 @@ SOCKS5 和 HTTP 可填写用户名和密码。MTProto 使用十六进制 Secret�
 | --- | --- |
 | Windows | `TDLib Media Uploader.exe` 同目录下的 `data/` |
 | macOS | `~/Library/Application Support/TDLib Media Uploader/data/` |
+| Debian | `~/.local/share/tdlib-media-uploader/data/`，设置绝对路径 `XDG_DATA_HOME` 后使用 `$XDG_DATA_HOME/tdlib-media-uploader/data/` |
 
 升级或搬迁时先**完全退出应用**，再备份并复制整个 `data/` 到新安装的对应位置，避免形成 `data/data/`。2.0 通过 SQLite WAL 保存队列、上传断点、未确认记录和媒体探测缓存。首次读取时自动导入 V1.9 的 `upload_queue.json`、`state/` 和 `upload_inflight/`，原始 JSON 保留作备份。2.0.1 会自动迁移 2.0.0 的队列，保留任务顺序、标题和确认进度。迁移后的队列需要 2.0.1 或更新版本读取。登录数据库仍位于 `data/telegram/database/`。应用持有 `data/app.lock`，同一数据目录只能由一个实例使用。
 
@@ -180,9 +193,11 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests -q
 
 测试覆盖队列恢复、文件快照、模拟投递、Qt 界面和合成媒体的实际 FFmpeg 处理。离线测试和发布包的 `--self-test` 可在没有 Telegram 登录的环境运行。真实上传及对账可在打包应用中使用测试目标验证。
 
-[GitHub Actions](.github/workflows/build-platforms.yml) 在 Windows x64 和 macOS arm64 上先执行离线回归和源码自检，再通过 [PyInstaller 配置](tdlib_media_uploader.spec)打包并校验媒体工具、许可、图标和包内自检。macOS 的 FFmpeg 缓存键包含源码校验和、平台、架构及构建工作流摘要，未命中时会重新编译。发布包仅包含应用及所需资源，测试、个人配置、登录数据和本地断点都留在包外。
+[GitHub Actions](.github/workflows/build-platforms.yml) 在 Windows x64、macOS arm64 和 Debian amd64 上先执行离线回归和源码自检，再通过 [PyInstaller 配置](tdlib_media_uploader.spec)打包并校验媒体工具、许可、图标和包内自检。macOS 的 FFmpeg 缓存键包含源码校验和、平台、架构及构建工作流摘要，未命中时会重新编译。发布包仅包含应用及所需资源，测试、个人配置、登录数据和本地断点都留在包外。
 
-程序从 [`VERSION`](VERSION) 读取版本号。推送 `main` 会执行构建检查，推送与版本一致的 `v` 标签会发布 Windows ZIP、macOS DMG 和 `SHA256SUMS`。发布变化见[更新记录](CHANGELOG.md)。
+Debian 构建使用 `python:3.13-slim-bookworm`，在干净的 amd64 容器里运行 [构建脚本](packaging/debian/build.sh)，编译固定版本的 LGPL FFmpeg，并在 Xvfb 中检查 100%、125%、150%、200% 缩放。随后使用同一份 DEB 在 Debian 12 和 13 的独立容器中执行[安装检查](packaging/debian/smoke.sh)，覆盖普通用户启动、离线自检、桌面入口、卸载与配置保留。
+
+程序从 [`VERSION`](VERSION) 读取版本号。推送 `main` 会执行构建检查，推送与版本一致的 `v` 标签会发布 Windows ZIP、macOS DMG、Debian DEB 和 `SHA256SUMS`。发布变化见[更新记录](CHANGELOG.md)。
 
 ## 许可与署名
 

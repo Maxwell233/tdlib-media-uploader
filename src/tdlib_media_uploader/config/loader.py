@@ -120,7 +120,12 @@ def _resolve_resource_path(value):
     bundled = RESOURCE_DIR / path
     if bundled.exists():
         return bundled
-    return DATA_DIR / path
+    local = DATA_DIR / path
+    if sys.platform.startswith("linux") and path == Path("tools/exiftool") and not local.exists():
+        system_tool = Path("/usr/bin/exiftool")
+        if system_tool.is_file():
+            return system_tool
+    return local
 
 
 def _extensions(values):

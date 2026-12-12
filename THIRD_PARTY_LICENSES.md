@@ -1,10 +1,10 @@
 # 第三方许可清单
 
 审计基线：`requirements.txt`、`requirements-build.txt`、PyInstaller one-folder
-Windows x64 构建、PyInstaller macOS arm64 `.app` 构建，以及源码中实际导入的模块。
+Windows x64 构建、PyInstaller macOS arm64 `.app` 构建、Debian amd64 DEB 构建，以及源码中实际导入的模块。
 审计日期：2026-09-06。
 
-本文件是随源码和便携 ZIP 分发的许可索引，不替代各上游项目的完整许可文本。
+本文件是随源码和各平台安装包 分发的许可索引，不替代各上游项目的完整许可文本。
 第三方组件不受根目录 `LICENSE` 的 GPL-3.0-only 条件覆盖；下表中的组件仍按
 自己的许可证使用。发布新版本或升级依赖时，应重新核对对应版本的上游文本。
 
@@ -15,10 +15,10 @@ Windows x64 构建、PyInstaller macOS arm64 `.app` 构建，以及源码中实�
 - `PySide6/Qt` 和 FFmpeg 属于需要特别处理的弱传染性运行库：它们不会自动要求
   改变本项目已经采用的 GPL-3.0-only 许可；便携包必须保留许可说明，并且不能
   阻止用户替换 LGPL 运行库。
-- `imageio-ffmpeg` 的 Windows/macOS wheel 会附带一个 FFmpeg 可执行文件；该 wheel
+- `imageio-ffmpeg` 的 Windows、macOS 和 Linux wheel 会附带一个 FFmpeg 可执行文件；该 wheel
   的构建选项并不适合作为本项目的固定发布来源。因此平台构建 workflow 使用 `--no-binary`
-  只安装 Python wrapper，Windows 构建固定下载 BtbN 的 LGPL 版本，macOS 构建从
-  FFmpeg 官方源码编译 LGPL arm64 版本，并检查 SHA-256、`-version` 构建标志和
+  只安装 Python wrapper，Windows 构建固定下载 BtbN 的 LGPL 版本，macOS 和 Debian 构建从
+  FFmpeg 官方源码编译对应架构的 LGPL 版本，并检查 SHA-256、`-version` 构建标志和
   随包的 `LICENSE.txt`。
 - 代理功能没有新增 Python 运行时依赖。程序直接使用 TDLib 的 `addProxy`、
   `editProxy`、`enableProxy` / `disableProxy` 接口和 `proxyTypeSocks5`、
@@ -42,7 +42,7 @@ Windows x64 构建、PyInstaller macOS arm64 `.app` 构建，以及源码中实�
 | Pillow | `13.0.0` | MIT-CMU | 否 | 许可宽松，但分发时保留上游许可与署名说明。 |
 | `imageio-ffmpeg` | `0.8.1`；平台构建 workflow 使用 `--no-binary imageio-ffmpeg` | BSD 2-Clause | 否 | 仅使用 Python wrapper；不把其 wheel 内置的 FFmpeg 二进制放进发布包。 |
 | FFmpeg（Windows） | BtbN `autobuild-2026-10-31-12-59`，`ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip`；[构建来源清单](tools/ffmpeg-windows.json) | LGPLv3（随包 `tools/ffmpeg/LICENSE.txt`） | 否，LGPL 为弱传染 | 构建 SHA-256：`e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0`；构建标志不含 `--enable-gpl` / `--enable-nonfree`。本项目通过子进程调用可执行文件，不与 Python 源码静态合并；发布包保留许可证、固定资产来源和可替换/源码获取信息。 |
-| FFmpeg（macOS） | 官方源码 `9.0.2`，macOS 构建 workflow 编译 arm64 | LGPLv3（随包 `tools/ffmpeg/LICENSE.txt`） | 否，LGPL 为弱传染 | 使用 `--disable-gpl --disable-nonfree --enable-version3 --enable-static --disable-shared`；源码归档 SHA-256：`8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`；构建信息写入 macOS 包的 `FFMPEG_BUILD_INFO.txt`，并检查 `-version` 输出与 arm64 架构。 |
+| FFmpeg（macOS、Debian） | 官方源码 `9.0.2`，macOS 编译 arm64，Debian 编译 amd64 | LGPLv3（随包 `tools/ffmpeg/LICENSE.txt`） | 否，LGPL 为弱传染 | 使用 `--disable-gpl --disable-nonfree --enable-version3 --enable-static --disable-shared`；源码归档 SHA-256：`8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`；构建信息写入 macOS 包的 `FFMPEG_BUILD_INFO.txt`，Debian 包保留 `_internal/tools/ffmpeg/BUILD_INFO.txt`，均检查 `-version` 输出和架构。 |
 | PySide6 Essentials / Qt for Python | `6.12.0` | Community Edition：LGPLv3/GPLv3（另有商业版） | LGPL 为弱传染；GPL 模块为强传染 | 当前代码导入 `QtCore`、`QtGui`、`QtWidgets`、`QtSvg`；不要新增 GPL-only Qt 模块。便携包不能阻止替换 Qt DLL，并应保留许可入口。 |
 | PyInstaller | `6.22.3`，仅构建依赖 | GPL-2-or-later + Bootloader Exception；运行时 hook 为 Apache-2.0 | 例外覆盖嵌入 bootloader | one-folder EXE 可继续使用；不把 PyInstaller 的普通 GPL 源码当作项目代码分发。 |
 | Python | 3.13 运行时/构建环境 | PSF License 2.0 | 否 | PyInstaller 可能带入 Python 运行时；保留 Python 许可来源。 |

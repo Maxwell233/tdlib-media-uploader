@@ -239,3 +239,19 @@ def test_windows_reader_can_temporarily_block_cache_publish(tmp_path, monkeypatc
         temp.write_bytes(b"new")
     assert len(calls) == 2 and not temp.exists()
     assert destination.read_bytes() == b"new"
+
+
+def test_debian_exiftool_fallback_respects_config_and_user_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(loader, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(loader, "RESOURCE_DIR", tmp_path / "resources")
+    monkeypatch.setattr(sys, "platform", "linux")
+    system = Path("/usr/bin/exiftool")
+    original = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path: path == system or original(path))
+    assert loader._resolve_resource_path("tools/exiftool") == system
+    assert loader._resolve_resource_path("custom/exiftool") == loader.DATA_DIR / "custom/exiftool"
+    assert loader._resolve_resource_path(tmp_path / "custom") == tmp_path / "custom"
+    user_copy = loader.DATA_DIR / "tools/exiftool"
+    user_copy.parent.mkdir(parents=True)
+    user_copy.touch()
+    assert loader._resolve_resource_path("tools/exiftool") == user_copy

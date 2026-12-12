@@ -96,7 +96,7 @@ def validate_exiftool_path(value: str, runner=None) -> str:
             **hidden_subprocess_kwargs(),
         )
     except subprocess.TimeoutExpired:
-        return "ExifTool 版本检查超时（5 秒）。请确认使用的是可直接运行的 exiftool.exe。"
+        return "ExifTool 版本检查超时（5 秒）。请确认所选的 ExifTool 可以直接运行。"
     except (OSError, UnicodeError, subprocess.SubprocessError, TimeoutError) as exc:
         return f"ExifTool 无法运行：{exc}"
     if result.returncode != 0:

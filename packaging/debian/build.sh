@@ -6,9 +6,9 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 # Use the same Qt runtime dependencies for tests as for the installed package.
 mapfile -t libs < <(sed -n '/^Depends:/,/^Recommends:/p' packaging/debian/control |
-    sed -E 's/^[A-Za-z]+: //; s/ \([^)]*\)//g' | tr ', ' '\n' | sed '/^$/d')
+    sed -E 's/^Recommends:.*//; s/^Depends: //; s/ \([^)]*\)//g' | tr ', ' '\n' | sed '/^$/d')
 apt-get install -y --no-install-recommends build-essential pkg-config nasm xz-utils \
-    curl ca-certificates file xvfb xauth "${libs[@]}"
+    curl ca-certificates file xvfb xauth fonts-noto-cjk fonts-noto-core "${libs[@]}"
 python -m pip install --no-binary imageio-ffmpeg -r requirements-build-lock.txt -r requirements-test.txt
 python -m pip check
 bash packaging/debian/ffmpeg.sh
