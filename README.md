@@ -18,10 +18,9 @@
 
 从本仓库的 Releases 下载文件并核对 `SHA256SUMS`。Windows 可用 PowerShell 的 `Get-FileHash <文件名> -Algorithm SHA256`，macOS 可用 `shasum -a 256 <文件名>`，将结果与清单中同名文件的摘要比较。Debian 在下载目录执行 `sha256sum --ignore-missing -c SHA256SUMS`，确认所选 DEB 文件名后显示 `OK`。
 
-**Debian 安装**　首次包含 DEB 的正式版本发布前，可从 [Actions](https://github.com/Maxwell233/tdlib-media-uploader/actions/workflows/build-platforms.yml) 成功的 main 构建中下载 Linux artifact。解压到独立目录，确认只有一份 DEB 及对应的校验文件。在该目录执行以下命令，正式发布包可跳过第一行，使用上面的清单校验。
+**Debian 安装**　从同一版 [GitHub Release](https://github.com/Maxwell233/tdlib-media-uploader/releases/latest) 下载 DEB 和 `SHA256SUMS`，放在独立目录中。按上面的步骤核对 DEB 校验值，确认通过后执行以下命令。
 
 ```bash
-sha256sum -c ./*-linux-amd64.deb.sha256
 sudo apt install ./TDLib.Media.Uploader-v*-linux-amd64.deb
 tdlib-media-uploader --self-test
 tdlib-media-uploader
