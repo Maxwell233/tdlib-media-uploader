@@ -72,7 +72,7 @@ ACTION_REQUIRED = RECOVERABLE | {TaskStatus.NEEDS_REVIEW}
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _runtime_setting(name: str) -> bool:
@@ -336,7 +336,7 @@ class UploadTask:
             progress_items = tuple(item for plan in plans for item in plan.pending_items)
         return {
             "source_dir": str(self.source_root), "target": self.target, "items": progress_items,
-            "plans": plans, "scan_result": ScanResult(items, errors=self.scan_errors),
+            "plans": plans, "scan_result": ScanResult(items, warnings=self.scan_errors),
             "album_count": len(plans), "queued": True,
             "known_confirmed": self.known_confirmed,
         }
@@ -419,6 +419,7 @@ class UploadTask:
             for plan in plans
         }
         outcomes = []
+        seen_keys = set()
         for entry in raw.get("album_outcomes", ()):
             album_key = entry["album_key"]
             failed = tuple(entry.get("failed_paths", ()))
@@ -427,10 +428,11 @@ class UploadTask:
             if failure_stage is not None and failure_stage not in FAILURE_STAGES:
                 raise ValueError("Album 失败阶段无效")
             if (album_key not in pending_by_album
-                    or any(outcome.album_key == album_key for outcome in outcomes)
+                    or album_key in seen_keys
                     or not set((*failed, *deferred)).issubset(pending_by_album[album_key])
                     or set(failed).intersection(deferred)):
                 raise ValueError("Album 状态不属于任务的原始待上传清单")
+            seen_keys.add(album_key)
             outcomes.append(
                 AlbumOutcome(
                     album_key, AlbumStatus(entry["status"]), entry.get("error"),

@@ -772,7 +772,10 @@ def run_v2_upload(kind: str, **kwargs) -> UploadRunResult:
 
             journal_root = getattr(kwargs.get("runtime_paths"), "UPLOAD_INFLIGHT_DIR", None)
             if not InflightJournal(journal_root).list_unresolved():
+                from ..media.common import prune_staging_cache
                 prune_media_artifacts(frozen)
+                if result.status == "COMPLETED" and getattr(frozen, "STAGING_DIR", None):
+                    prune_staging_cache(frozen)
         except (OSError, RuntimeError):
             pass
     return result
@@ -812,6 +815,37 @@ def _confirmed_preview(preview, strategy, root, target, state):
     return scan, tuple(replace(plan, caption=captions.get(plan.key, plan.caption)) for plan in plans)
 
 
+def _verify_queued_sources(preview_result, captured_plans, captured_scan, token, state_adapter):
+    """Stop before login if a queued snapshot or its checkpoint is no longer valid."""
+    if (preview_result or {}).get("queued"):
+        from ..core.source_snapshot import SourceChanged
+
+        try:
+            def pending_snapshots():
+                for plan in captured_plans:
+                    for item in plan.pending_items:
+                        if token.is_cancelled() or token.stop_after_current():
+                            return
+                        yield item.path, item.snapshot.size, item.snapshot.mtime_ns
+
+            validate_snapshots(pending_snapshots())
+            if token.is_cancelled() or token.stop_after_current():
+                return UploadRunResult("CANCELLED", cancelled=True)
+            known = (preview_result or {}).get("known_confirmed")
+            if known is None:
+                known = {stable_path(item.path) for plan in captured_plans
+                         for item in plan.items if item not in plan.pending_items}
+            completed_paths = tuple(stable_path(item.path) for item in captured_scan.items
+                                    if state_adapter.is_completed(item))
+            if not set(known).issubset(completed_paths):
+                raise SourceChanged("已确认文件缺少上传断点，请先核对发送记录")
+        except SourceChanged as error:
+            return UploadRunResult("FAILED", error=str(error))
+    else:
+        completed_paths = tuple((preview_result or {}).get("completed_paths", ()) or ())
+    return completed_paths
+
+
 def _run_v2_upload(
     kind: str,
     *,
@@ -846,26 +880,9 @@ def _run_v2_upload(
     state = _new_state(legacy, target, state_dir, create=False)
     state_adapter = _ConfirmedStateAdapter(state, _cleanup_for(legacy))
     captured_scan, captured_plans = _confirmed_preview(preview_result, strategy, root, target, state_adapter)
-    if (preview_result or {}).get("queued"):
-        from ..core.source_snapshot import SourceChanged
-
-        try:
-            validate_snapshots(
-                (item.path, item.snapshot.size, item.snapshot.mtime_ns)
-                for plan in captured_plans for item in plan.pending_items
-            )
-            known = (preview_result or {}).get("known_confirmed")
-            if known is None:
-                known = {stable_path(item.path) for plan in captured_plans
-                         for item in plan.items if item not in plan.pending_items}
-            completed_paths = tuple(stable_path(item.path) for item in captured_scan.items
-                                    if state_adapter.is_completed(item))
-            if not set(known).issubset(completed_paths):
-                raise SourceChanged("已确认文件缺少上传断点，请先核对发送记录")
-        except SourceChanged as error:
-            return UploadRunResult("FAILED", error=str(error))
-    else:
-        completed_paths = tuple((preview_result or {}).get("completed_paths", ()) or ())
+    completed_paths = _verify_queued_sources(preview_result, captured_plans, captured_scan, token, state_adapter)
+    if isinstance(completed_paths, UploadRunResult):
+        return completed_paths
     raw_items = tuple((preview_result or {}).get("items", ()) or ())
     progress = GuiUploadProgress(normalized, raw_items, completed_paths, ui)
 
@@ -1024,9 +1041,6 @@ def _run_v2_upload(
             close = getattr(client, "close", None)
             if callable(close):
                 cleanup_call("关闭 Telegram 数据库", close)
-        cleanup = getattr(legacy, "cleanup_staging_cache", None)
-        if callable(cleanup):
-            cleanup_call("清理暂存缓存", cleanup)
 
 
 __all__ = [

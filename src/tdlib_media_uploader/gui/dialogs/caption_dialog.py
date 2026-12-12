@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -21,7 +20,6 @@ from ...core.album import (
     compose_caption,
     format_upload_caption,
 )
-from ..theme import THEME
 
 
 class CaptionEditDialog(QDialog):

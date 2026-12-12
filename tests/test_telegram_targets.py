@@ -417,11 +417,15 @@ def test_pinned_group_opens_on_restart_and_creates_a_topic_directly(qt_app, pump
     assert reopened.create_topic.isEnabled()
     assert client.queries == []
 
+    reopened.query.setText("摄影")
+    reopened.query.returnPressed.emit()
+    assert not client.queries and reopened.results.currentRow() == 0
     reopened.choose.click()
     pump(lambda: reopened._worker is None)
     assert client.queries[-1]["@type"] == "getForumTopics"
     assert client.queries[-1]["chat_id"] == GROUP
     reopened.back.click()
+    assert reopened.query.text() == "摄影"
     assert reopened.results.count() == 1
     assert reopened.choose.text() == "打开话题列表"
 
@@ -459,3 +463,181 @@ def test_legacy_task_records_wait_for_validation_without_changing_their_digest(t
     verified = replace(task, target_verified=True)
     assert verified.manifest_digest == task.manifest_digest
     assert UploadTask.from_record(verified.to_record()) == verified
+
+
+def test_channel_mode_does_not_copy_channel_into_blank_group(qt_app, monkeypatch):
+    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
+
+    monkeypatch.setattr(editor, "_target_for", lambda _: {**CHANNEL_TARGET, "group_chat_id": 0})
+    form = editor.TelegramTargetEditor()
+    form.target_mode.setCurrentIndex(form.target_mode.findData("forum_topic"))
+    assert not form.chat_id.text()
+    assert form.channel_chat_id.text() == str(CHANNEL)
+
+
+def test_editing_channel_query_cannot_commit_previous_search(qt_app, tmp_path, pump):
+    session = SimpleNamespace(target_client=lambda _: TelegramDirectory())
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "prefs.json"), lambda: False,
+                          target_mode="channel")
+    pump(lambda: picker._worker is None)
+    picker.results.setCurrentRow(0)
+    picker.query.setText("另一个频道")
+    assert not picker.choose.isEnabled()
+    picker._select()
+    assert picker.selection is None
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    assert picker.selection[0] == CHANNEL_TARGET
+
+
+def test_channel_lookup_by_exact_id_never_offers_forums():
+    client = TelegramDirectory()
+    directory = TargetDirectory(client.request_target_info)
+    assert directory.chats(str(CHANNEL), target_mode="channel") == [(CHANNEL, "照片频道")]
+    assert directory.chats(str(GROUP), target_mode="channel") == []
+    assert [query["@type"] for query in client.queries] == ["getChat", "getChat"]
+
+
+def test_topic_actions_fit_narrow_picker_without_hiding_confirmation(qt_app, tmp_path, pump):
+    from tdlib_media_uploader.gui.theme import initialize_theme
+
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    initialize_theme(qt_app, prefs)
+    session = SimpleNamespace(target_client=lambda _: TelegramDirectory())
+    picker = TargetPicker(session, None, prefs, lambda: False)
+    picker.show()
+    pump(lambda: picker._worker is None)
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    pump(lambda: picker._worker is None)
+    picker.resize(480, 420)
+    qt_app.processEvents()
+    buttons = (picker.more, picker.create_topic, picker.pin_group, picker.choose, picker.cancel)
+    bounds = []
+    for button in buttons:
+        assert button.isVisible()
+        rect = button.rect().translated(button.mapTo(picker, button.rect().topLeft()))
+        assert picker.rect().contains(rect)
+        assert not any(rect.intersects(other) for other in bounds)
+        bounds.append(rect)
+    picker.close()
+
+
+def test_recent_target_preview_disambiguates_names_and_only_saves_active_ids(qt_app, tmp_path, monkeypatch):
+    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
+
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    other = {**CHANNEL_TARGET, "chat_id": CHANNEL - 1, "channel_chat_id": CHANNEL - 1}
+    for target in (CHANNEL_TARGET, other, FORUM):
+        prefs.remember_target(target)
+        prefs.save_target_label(target, chat_title="作品集", topic_name="柏林" if target == FORUM else "")
+    monkeypatch.setattr(editor, "_target_for", lambda _: FORUM)
+    writes = []
+    monkeypatch.setattr(target_dialog, "_write_config_values", writes.append)
+    dialog = target_dialog.TargetDialog("image", preferences=prefs)
+    assert dialog.recent.currentRow() == 0
+    dialog.manual.click()
+    dialog.topic_id.setText("invalid")
+    assert not dialog.save_button.isEnabled()
+    dialog.manual.click()
+    for row, expected in ((1, CHANNEL - 1), (2, CHANNEL)):
+        dialog.recent.setCurrentRow(row)
+        assert dialog.target_mode.currentData() == "channel"
+        assert dialog.preview_name.text() == "频道 · 作品集"
+        assert dialog.preview_ids.text() == f"Chat ID {expected}"
+        assert dialog.save_button.isEnabled()
+    assert writes == [] and prefs.recent_targets[0]["chat_id"] == GROUP
+    dialog.save_button.click()
+    assert writes == [{("telegram.image", "target_mode"): "channel", ("telegram.image", "channel_chat_id"): CHANNEL}]
+    assert UiPreferences(prefs.path).recent_targets[0] == CHANNEL_TARGET
+
+
+def test_direct_channel_lookup_can_be_cancelled_and_manual_edits_drop_stale_names(qt_app, tmp_path, monkeypatch):
+    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
+
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    monkeypatch.setattr(editor, "_target_for", lambda _: FORUM)
+    writes = []
+    monkeypatch.setattr(target_dialog, "_write_config_values", writes.append)
+    responses = iter([QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted])
+
+    def make_picker(*args, target_mode):
+        assert target_mode == "channel"
+        return SimpleNamespace(exec=lambda: next(responses), deleteLater=lambda: None,
+                               selection=(CHANNEL_TARGET, {"chat_title": "照片频道"}))
+
+    monkeypatch.setattr(target_dialog, "TargetPicker", make_picker)
+    dialog = target_dialog.TargetDialog(session=object(), preferences=prefs)
+    button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "查找频道…")
+    button.click()
+    assert dialog.target_mode.currentData() == "forum_topic"
+    assert str(GROUP) in dialog.preview_ids.text()
+    button.click()
+    assert dialog.target_mode.currentData() == "channel"
+    assert "照片频道" in dialog.preview_name.text()
+    dialog.channel_chat_id.setText(str(CHANNEL - 1))
+    assert "照片频道" not in dialog.preview_name.text()
+    dialog.reject()
+    assert not writes and not prefs.recent_targets and not prefs.get_target_label(CHANNEL_TARGET)
+
+
+def test_same_channel_can_refresh_name_without_rewriting_config(qt_app, tmp_path, monkeypatch):
+    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
+
+    monkeypatch.setattr(editor, "_target_for", lambda _: CHANNEL_TARGET)
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    monkeypatch.setattr(target_dialog, "_write_config_values", lambda _: pytest.fail("unexpected config write"))
+    dialog = target_dialog.TargetDialog(session=object(), preferences=prefs)
+    monkeypatch.setattr(target_dialog, "TargetPicker", lambda *a, **k: SimpleNamespace(
+        exec=lambda: QDialog.DialogCode.Accepted, deleteLater=lambda: None,
+        selection=(CHANNEL_TARGET, {"chat_title": "新名称"})))
+    dialog._pick("channel")
+    assert not prefs.get_target_label(CHANNEL_TARGET)
+    dialog.save_button.click()
+    assert prefs.get_target_label(CHANNEL_TARGET)["chat_title"] == "新名称"
+
+
+def test_offline_filter_cannot_accept_hidden_recent_target(qt_app, tmp_path):
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    prefs.remember_target(CHANNEL_TARGET)
+    prefs.save_target_label(CHANNEL_TARGET, chat_title="照片频道")
+    picker = TargetPicker(SimpleNamespace(target_client=lambda _: None), None, prefs, lambda: False,
+                          target_mode="channel")
+    picker.results.setCurrentRow(0)
+    picker.query.setText("不匹配")
+    assert picker.results.item(0).isHidden()
+    assert not picker.choose.isEnabled()
+    picker._select()
+    assert picker.selection is None
+    picker.query.setText(str(CHANNEL))
+    assert not picker.results.item(0).isHidden()
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    assert picker.selection[0] == CHANNEL_TARGET
+
+
+def test_switch_to_channel_preserves_inactive_group_and_other_media_on_disk(qt_app, tmp_path, monkeypatch):
+    import tomllib
+
+    from tdlib_media_uploader.gui import config_service
+    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        f'[telegram.video]\ntarget_mode = "forum_topic"\nchat_id = {GROUP}\nforum_topic_id = 41\n'
+        '[telegram.image]\ntarget_mode = "channel"\nchannel_chat_id = -1001234567890\n',
+        encoding="utf-8",
+    )
+    before = tomllib.loads(path.read_text(encoding="utf-8"))["telegram"]
+    monkeypatch.setattr(config_service, "CONFIG_PATH", path)
+    monkeypatch.setattr(config_service, "reload_config", lambda: "")
+    monkeypatch.setattr(editor, "_target_for", lambda _: FORUM)
+    prefs = UiPreferences(tmp_path / "ui.json")
+    prefs.remember_target(CHANNEL_TARGET)
+    dialog = target_dialog.TargetDialog("video", preferences=prefs)
+    dialog.recent.setCurrentRow(0)
+    dialog.save_button.click()
+    after = tomllib.loads(path.read_text(encoding="utf-8"))["telegram"]
+    assert after == {**before, "video": {**before["video"], "target_mode": "channel", "channel_chat_id": CHANNEL}}

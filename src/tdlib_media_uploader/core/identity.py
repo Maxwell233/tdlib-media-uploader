@@ -29,7 +29,7 @@ def _snapshot_values(size=None, mtime_ns=None, snapshot=None) -> tuple[int, int]
 def relative_media_path(path, root) -> str:
     """Return a cross-platform relative path without changing case."""
 
-    return relative_name(path, root).replace("\\", "/")
+    return relative_name(path, root)
 
 
 def media_file_identity(
@@ -48,8 +48,12 @@ def media_file_identity(
     """
 
     size, mtime_ns = _snapshot_values(size, mtime_ns, snapshot)
+    return snapshot_identity(relative_media_path(path, root), size, mtime_ns)
+
+
+def snapshot_identity(relative_path, size, mtime_ns):
     payload = {
-        "relative_path": relative_media_path(path, root),
+        "relative_path": relative_path,
         "size": size,
         "mtime_ns": mtime_ns,
     }
@@ -90,7 +94,10 @@ def canonical_target(target=None) -> dict:
         if value is None or value == "":
             return 0
         try:
-            return int(value)
+            if type(value) not in (int, str):
+                return None
+            number = int(value)
+            return number if -(2**63) <= number < 2**63 else None
         except (TypeError, ValueError, OverflowError):
             return None
 

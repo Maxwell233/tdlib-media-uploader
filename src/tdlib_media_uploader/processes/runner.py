@@ -32,6 +32,7 @@ def run_cancellable_process(
     timeout=None,
     terminate_grace_seconds: float = 0.5,
     max_output_bytes: int | None = None,
+    require_complete_stdout: bool = False,
     **kwargs,
 ):
     """Run *command* while draining pipes and observing cancellation.
@@ -83,6 +84,7 @@ def run_cancellable_process(
     process = subprocess.Popen(command, **kwargs)
 
     result_holder: dict[str, object] = {}
+    overflow = []
     communication_done = threading.Event()
 
     def communicate_worker() -> None:
@@ -92,7 +94,7 @@ def run_cancellable_process(
             else:
                 from .output import bounded_communicate
                 result_holder["result"] = bounded_communicate(process, input_data, max_output_bytes,
-                    encoding=output_encoding, errors=output_errors)
+                    encoding=output_encoding, errors=output_errors, overflow=overflow)
         except BaseException as exc:  # propagate subprocess errors to caller
             result_holder["error"] = exc
         finally:
@@ -186,6 +188,10 @@ def run_cancellable_process(
     stdout, stderr = result_holder.get("result", (None, None))
     stdout = _truncate_output(stdout, max_output_bytes)
     stderr = _truncate_output(stderr, max_output_bytes)
+    if overflow and overflow[0] and require_complete_stdout:
+        raise subprocess.SubprocessError(f"媒体工具输出超过 {max_output_bytes} 字节，已拒绝不完整结果")
+    if overflow and overflow[1] and isinstance(stderr, str) and require_complete_stdout:
+        stderr = stderr[:max(0, max_output_bytes - 24)] + "…[诊断已截断]"
     completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check and completed.returncode:
         raise subprocess.CalledProcessError(

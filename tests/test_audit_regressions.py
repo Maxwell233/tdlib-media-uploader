@@ -1325,7 +1325,7 @@ def test_clear_finished_sqlite_persistence_and_receipts_across_restart(tmp_path,
         for t in (t_completed, t_skipped, t_failed, t_review):
             conn.execute(
                 "INSERT INTO queue_album_receipts (task_id, album_key, paths) VALUES (?, ?, ?)",
-                (t.task_id, t.plans[0].key, json.dumps(["/tmp/f.jpg"])),
+                (t.task_id, t.plans[0].key, json.dumps([stable_path(t.items[0].path)])),
             )
 
     removed = queue.clear_finished()

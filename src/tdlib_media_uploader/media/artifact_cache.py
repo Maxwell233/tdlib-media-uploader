@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 from stat import S_ISREG
-from time import time_ns
+from time import sleep, time_ns
 from uuid import uuid4
 
 from ..config.paths import IMAGE_COMPRESSION_CACHE_DIR, THUMBNAIL_CACHE_DIR
@@ -19,7 +19,16 @@ def atomic_artifact(destination: Path, *, suffix: str):
     temporary = destination.with_name(f"{destination.stem}.{uuid4().hex}.tmp{suffix}")
     try:
         yield temporary
-        temporary.replace(destination)
+        # Windows readers may briefly deny replacement of the prior JPEG.
+        # Keep the old artifact intact until an atomic replacement succeeds.
+        for delay in (0.01, 0.025, 0.05, 0.1, None):
+            try:
+                temporary.replace(destination)
+                break
+            except PermissionError as exc:
+                if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                    raise
+                sleep(delay)
     finally:
         try:
             temporary.unlink(missing_ok=True)

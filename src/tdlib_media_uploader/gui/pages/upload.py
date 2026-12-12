@@ -102,6 +102,7 @@ class UploadPage(QWidget):
         self.services = services or UploadPageServices()
         self.kind = self.services.require_kind(kind)
         self.result = None
+        self.draft_revision = 0
         self.caption_limit = self.services.caption_limit
         self._running = False
         self._scanning = False
@@ -172,7 +173,7 @@ class UploadPage(QWidget):
         self.chat_label.setObjectName("valueLabel")
         self.chat_label.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.topic_tag = QLabel("Topic")
+        self.topic_tag = QLabel("话题")
         self.topic_tag.setObjectName("mutedLabel")
         self.topic_label = ElidedLabel("未配置")
         self.topic_label.setObjectName("valueLabel")
@@ -199,6 +200,7 @@ class UploadPage(QWidget):
 
         self.target_ids_label = ElidedLabel()
         self.target_ids_label.setObjectName("monoLabel")
+        self.target_ids_label.setContentsMargins(target_lbl.width() + SPACE["xs"], 0, 0, 0)
         st_card.body.addWidget(self.target_ids_label)
         layout.addWidget(st_card)
 
@@ -371,7 +373,7 @@ class UploadPage(QWidget):
     def refresh_target_label(self):
         target = dict(self.services.target_getter(self.kind) or {})
         mode = str(target.get("target_mode", "forum_topic"))
-        target_name = "频道" if mode == "channel" else "超级群组"
+        target_name = "频道" if mode == "channel" else "群组"
         chat_id = str(target.get("chat_id", "未配置"))
         topic_id = str(target.get("forum_topic_id", "未配置"))
         cached = dict(self._target_label_provider(target) or {}) if self._target_label_provider else {}
@@ -387,13 +389,13 @@ class UploadPage(QWidget):
 
         is_channel = mode == "channel"
         self.topic_tag.setVisible(not is_channel)
+        self.topic_label.setVisible(not is_channel)
         ids = f"Chat ID {chat_id}" if is_channel else f"Chat ID {chat_id} · Topic ID {topic_id}"
         self.target_ids_label.setText(ids)
         self.target_ids_label.setVisible(bool(chat_title or (topic_name and not is_channel)))
         if is_channel:
-            self.topic_label.setText("不使用 Topic")
-            self.topic_label.setToolTip("频道目标不使用 Forum Topic")
-        elif topic_name:
+            return
+        if topic_name:
             self.topic_label.setText(topic_name)
             self.topic_label.setToolTip(f"{topic_name}\nTopic ID: {topic_id}")
         else:
@@ -1005,6 +1007,7 @@ class UploadPage(QWidget):
         refresh_plans: bool = False,
     ):
         result = self.result
+        self.draft_revision += 1
         touched_groups: set[int] = set()
         touched_plan_indices: list[int] = []
         touched_album_rows: list[PreviewRow] = []
@@ -1292,6 +1295,7 @@ class UploadPage(QWidget):
                 QMessageBox.warning(self, "标题保存失败", str(exc))
                 return
             if self.result is not None:
+                self.draft_revision += 1
                 self.result.setdefault("caption_overrides", {})[plan["key"]] = caption
             plan["caption"] = {
                 "text": caption,
@@ -1353,6 +1357,7 @@ class UploadPage(QWidget):
 
     def clear_scan_result(self):
         self.result = None
+        self.draft_revision = 0
         self._scan_cancelled = False
         self._scan_error = None
         self._clear_preview_rows()

@@ -5,7 +5,7 @@ import codecs
 import threading
 
 
-def bounded_communicate(process, input_data, limit, *, encoding=None, errors=None):
+def bounded_communicate(process, input_data, limit, *, encoding=None, errors=None, overflow=None):
     """Retain at most limit bytes per pipe; discard overflow while draining.
 
     Pipes must be binary. Readers own and close their pipes, including when
@@ -60,4 +60,6 @@ def bounded_communicate(process, input_data, limit, *, encoding=None, errors=Non
             value = decoder.decode(value, final=not truncated[index])
             value = value.replace("\r\n", "\n").replace("\r", "\n")
         result.append(value)
+    if overflow is not None:
+        overflow.extend(truncated)
     return tuple(result)

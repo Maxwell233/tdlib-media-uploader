@@ -162,6 +162,16 @@ def update_toml_value(text: str, section: str, key: str, value: Any) -> str:
     return text[: match.start(2)] + body + text[match.end(2) :]
 
 
+def _same_config(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_config(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_config(a, b) for a, b in zip(left, right, strict=True))
+    return left == right
+
+
 def write_config_values(
     values: dict[tuple[str, str], object],
     config_path: Path | None = None,
@@ -178,11 +188,21 @@ def write_config_values(
         with path.open(encoding="utf-8", newline="") as stream:
             previous = stream.read()
         text = previous
+        expected = tomllib.loads(previous)
         for (section, key), value in values.items():
+            table = expected
+            for part in section.split("."):
+                table = table.setdefault(part, {})
+            table[key] = value
             text = update_toml_value(text, section, key, value)
-        tomllib.loads(text)
+        candidate = tomllib.loads(text)
+        if not _same_config(candidate, expected):
+            return "配置结构复杂，无法安全更新指定字段，原文件已保留。"
         atomic_write_text(path, text)
-        error = reloader_fn()
+        try:
+            error = reloader_fn()
+        except Exception as exc:
+            error = f"配置重载失败：{exc}"
         if error:
             atomic_write_text(path, previous)
             reloader_fn()

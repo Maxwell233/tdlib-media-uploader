@@ -389,7 +389,9 @@ class ReconciliationService:
         if current.get("status") != CONFIRMED:
             return False
         recorded_target = _record_target(current)
-        if requested_target and recorded_target and requested_target != recorded_target:
+        if not recorded_target or current.get("kind") != kind or current.get("album_key") != album_key:
+            raise RuntimeError("已确认记录的目标或分组不明确，请人工核对")
+        if requested_target and requested_target != recorded_target:
             raise RuntimeError("CONFIRMED 上传记录的 Telegram 目标与当前目标不一致")
         effective_target = recorded_target or requested_target
         items = self._snapshot_items(current)

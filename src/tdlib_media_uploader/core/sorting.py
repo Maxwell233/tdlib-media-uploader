@@ -64,7 +64,7 @@ def relative_name(path: object, root: object | None = None) -> str:
         return ntpath.basename(path_text) if os.name == "nt" else os.path.basename(path_text)
     if relative == ".." or relative.startswith(parent_marker):
         return ntpath.basename(path_text) if os.name == "nt" else os.path.basename(path_text)
-    return relative.replace(separator, "/").replace("\\", "/")
+    return relative.replace(separator, "/")
 
 
 def _relative_components(path: object, root: object | None = None) -> tuple[str, ...]:

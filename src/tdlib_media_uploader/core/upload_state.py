@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
-from .identity import canonical_target, media_file_signature, relative_media_path
+from .identity import canonical_target, media_file_signature, relative_media_path, snapshot_identity
 from .filesystem import file_snapshot, stable_path
 from .persistence import atomic_write_json, ensure_private_directory
 from .uploader_database import database_for, encode_record
@@ -90,6 +90,20 @@ class UploadState:
             self._source_key = database.key(self.path)
             self.data = self._load_database(reset=reset, create=create)
 
+    def _validate_checkpoint(self, data):
+        expected = self._new()
+        if any(data.get(k) != expected[k] for k in ("kind", "version", "source_root", "target")):
+            raise LegacyCheckpointError(f"断点的来源、类型或目标不匹配：{self.path}")
+        for key, row in data.get("completed", {}).items():
+            if isinstance(row, dict):
+                path, size, stamp = (row.get(k) for k in ("relative_path", "size", "mtime_ns"))
+                if (isinstance(path, str) and path and type(size) is int and size >= 0
+                        and type(stamp) is int
+                        and sha256(snapshot_identity(path, size, stamp).encode()).hexdigest() == key):
+                    continue
+            raise LegacyCheckpointError(f"上传断点损坏，请先核对：{self.path} / {key}")
+        return data
+
     def _new(self):
         return {
             "version": self.VERSION,
@@ -116,7 +130,7 @@ class UploadState:
         if not isinstance(data.get("completed", {}), dict):
             raise RuntimeError(f"断点文件格式不兼容：{self.path}")
         data.setdefault("completed", {})
-        return data
+        return self._validate_checkpoint(data)
 
     def _load_database(self, *, reset, create):
         def import_legacy(connection):
@@ -136,6 +150,7 @@ class UploadState:
                             "version", "kind", "source_root", "target"
                         ))):
                     raise LegacyCheckpointError(f"V1.9 断点文件格式不兼容：{candidate}")
+                self._validate_checkpoint(raw)
                 self._store_records(connection, raw.get("completed", {}), metadata=raw)
                 break
 
@@ -154,7 +169,7 @@ class UploadState:
                         "SELECT signature, metadata FROM checkpoint_items WHERE source_key=?", (self._source_key,)
                     )
                 }
-                return data
+                return self._validate_checkpoint(data)
         data = self._new()
         if create:
             with self.database.write() as connection:
@@ -196,7 +211,17 @@ class UploadState:
         values = snapshot or _snapshot_for_item(item, path, self.snapshot_provider)
         if values is None:
             raise OSError(f"文件暂时不可读取：{path}")
-        return media_file_signature(path, root=self.source_root, snapshot=values)
+        signature = media_file_signature(path, root=self.source_root, snapshot=values)
+        if "\\" in str(path) and hasattr(self, "data"):
+            relative = relative_media_path(path, self.source_root)
+            if "\\" in relative:
+                legacy = media_file_signature(
+                    self.source_root / relative.replace("\\", "/"), root=self.source_root, snapshot=values
+                )
+                completed = self.data["completed"]
+                if signature not in completed and legacy in completed and not completed[legacy].get("native_path"):
+                    raise LegacyCheckpointError(f"旧断点路径存在歧义，请核对后重置：{path}")
+        return signature
 
     def is_completed(self, item_or_path) -> bool:
         try:
@@ -219,6 +244,7 @@ class UploadState:
             signature = self.signature(item, snapshot)
             record = {
                 "relative_path": relative_media_path(path, self.source_root),
+                "native_path": True,
                 "size": int(snapshot[0]),
                 "mtime_ns": int(snapshot[1]),
                 "message_id": ids[index] if index < len(ids) else None,

@@ -175,13 +175,22 @@ class UploadQueue:
     @staticmethod
     def _incorporate_receipts(connection, task):
         rows = connection.execute(
-            "SELECT paths FROM queue_album_receipts WHERE task_id=?", (task.task_id,)
+            "SELECT album_key, paths FROM queue_album_receipts WHERE task_id=?", (task.task_id,)
         ).fetchall()
         if not rows:
             return task
         confirmed = set(task.confirmed_paths)
-        for (saved,) in rows:
-            confirmed.update(json.loads(saved))
+        members = {plan.key: {stable_path(item.path) for item in plan.pending_items} for plan in task.plans}
+        for key, saved in rows:
+            paths = json.loads(saved)
+            album, retry, suffix = key.partition(":retry:")
+            if (album not in members or (retry and (len(suffix) != 16 or any(
+                    ch not in "0123456789abcdef" for ch in suffix)))
+                    or not isinstance(paths, list) or not paths
+                    or not all(isinstance(p, str) and p in members[album] for p in paths)
+                    or len(set(paths)) != len(paths)):
+                raise ValueError(f"上传回执与原始任务不一致，请核对：{task.task_id} / {key}")
+            confirmed.update(paths)
         return task.with_confirmed_paths(tuple(sorted(confirmed)))
 
     @property

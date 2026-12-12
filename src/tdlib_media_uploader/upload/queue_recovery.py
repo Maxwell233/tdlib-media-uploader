@@ -33,6 +33,9 @@ def review_matches_task(record, task):
 def protection_for(task, runtime_paths, *, cancel_event=None, database=None):
     journal = InflightJournal(runtime_paths.UPLOAD_INFLIGHT_DIR, database=database)
     target = dict(task.target)
+    if database is not None:
+        return journal.protection_for_task(task.kind, {p.key for p in task.plans}, _snapshots(task),
+                                           target=target, cancel_event=cancel_event)
     for plan in task.plans:
         raise_if_cancelled(cancel_event=cancel_event)
         record = journal.unresolved(task.kind, plan.key, target=target)

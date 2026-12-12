@@ -5,6 +5,7 @@ from copy import deepcopy
 from PySide6.QtCore import QObject, Qt, Signal
 
 from ..core.models import UploadRunResult
+from ..core.filesystem import stable_path
 from ..upload.queue import ACTION_REQUIRED, TaskStatus
 from ..upload.queue_store import UploadQueue
 from .workers import QueueRecoveryResult, QueueRecoveryWorker
@@ -25,6 +26,7 @@ class QueueController(QObject):
         self.make_worker = make_worker
         self.can_start = can_start
         self.worker = None
+        self.newly_confirmed = set()
         self.recovery_worker = None
         self.task = None
         self.closing = False
@@ -64,10 +66,10 @@ class QueueController(QObject):
 
     def request_paused(self, paused):
         if paused:
-            if self.set_paused(True) and self.worker is not None:
-                self.worker.request_safe_stop()
+            self.set_paused(True)
             return
         if self.worker is not None:
+            self.set_paused(False)
             return
         tasks = self.store.tasks
         head = next((task for task in tasks if task.status in ACTION_REQUIRED | {TaskStatus.PENDING}), None)
@@ -159,7 +161,8 @@ class QueueController(QObject):
         self.changed.emit()
         if result.error:
             self.error.emit(f"队列操作失败：{result.error}")
-        elif result.action == "skip" and result.task is not None:
+        elif (result.task is not None and (result.action == "skip" or
+                result.action == "skip_album" and result.task.status in {TaskStatus.SKIPPED, TaskStatus.COMPLETED})):
             self.skipped.emit(result.task)
         self.recovery_finished.emit(result)
         if auto_resume and not result.error and not result.cancelled and not self.closing:
@@ -213,7 +216,9 @@ class QueueController(QObject):
         task = self.task
         self.worker = self.task = None
         try:
+            previous = task.known_confirmed | {stable_path(i.path) for i in result.confirmed_before_run}
             task = self.store.finish(task, result)
+            self.newly_confirmed = task.known_confirmed - previous
         except (OSError, ValueError, RuntimeError) as exc:
             self.write_blocked = True
             self.error.emit(f"任务结果未写入，队列已停止：{exc}")

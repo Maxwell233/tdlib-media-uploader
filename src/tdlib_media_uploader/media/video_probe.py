@@ -224,6 +224,7 @@ def _probe_with_ffprobe(
     try:
         result = run_cancellable_process(
             command,
+            max_output_bytes=8 * 1024 * 1024, require_complete_stdout=True,
             cancel_event=cancel_event,
             **process_kwargs,
         )

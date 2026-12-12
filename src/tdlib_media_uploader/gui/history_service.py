@@ -23,7 +23,7 @@ def load_history() -> list[dict[str, Any]]:
     if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
         raise ValueError("历史记录格式无效")
     for record in value:
-        for field in ("total_files", "total_bytes"):
+        for field in ("total_files", "total_bytes", "confirmed_files", "confirmed_bytes"):
             try:
                 float(int(record.get(field, 0) or 0))
             except (TypeError, ValueError, OverflowError) as exc:

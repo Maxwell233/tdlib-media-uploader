@@ -659,3 +659,24 @@ def test_recent_upload_keeps_time_and_result_separate(window, qt_app):
     assert fields[-2].text().startswith("2026-12-")
     assert fields[-1].accessibleName() == "成功"
     assert all(a.geometry().right() < b.geometry().left() for a, b in zip(fields, fields[1:]))
+
+
+def test_selecting_same_target_preserves_scan_but_switching_invalidates_it(window, monkeypatch):
+    from tdlib_media_uploader.gui import main_window
+
+    target = {"target_mode": "channel", "channel_chat_id": -10022, "chat_id": -10022}
+    monkeypatch.setattr(main_window, "_target_for", lambda _: dict(target))
+    page = window.video_page
+    original = page.result = {"plans": [], "target": dict(target)}
+    monkeypatch.setattr(main_window.TargetDialog, "exec", lambda _: QDialog.DialogCode.Accepted)
+    window._edit_target("video")
+    assert page.result is original
+
+    def change(_dialog):
+        target.update(channel_chat_id=-10033, chat_id=-10033)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(main_window.TargetDialog, "exec", change)
+    window._edit_target("video")
+    assert page.result is None
+    assert "重新扫描" in window.statusBar().currentMessage()
