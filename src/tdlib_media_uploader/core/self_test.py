@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import importlib
+from importlib.metadata import version
+import json
 import os
 import sys
 from pathlib import Path
@@ -55,6 +57,25 @@ def _is_within(child: Path, parent: Path) -> bool:
         return False
 
 
+TDJSON_VERSION = "1.8.72"
+
+
+def check_tdjson():
+    """Query the loaded library synchronously without opening a Telegram session."""
+    import tdjson
+
+    binding = version("tdjson")
+    for symbol in ("td_create_client_id", "td_execute", "td_send", "td_receive"):
+        if not callable(getattr(tdjson, symbol, None)):
+            raise RuntimeError(f"tdjson 缺少 {symbol}")
+    option = json.loads(tdjson.td_execute(b'{"@type":"getOption","name":"version"}'))
+    native = option.get("value")
+    if (binding != TDJSON_VERSION or option.get("@type") != "optionValueString"
+            or native != TDJSON_VERSION.split(".post")[0]):
+        raise RuntimeError(f"预期 tdjson {TDJSON_VERSION}，实际绑定 {binding}、原生 TDLib {native}")
+    return binding, native
+
+
 def run_self_test(*, emit=print, dependency_errors=()) -> int:
     configure_cli_encoding()
     failures: list[str] = list(dependency_errors)
@@ -102,8 +123,13 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
         failures.append(f"data 不可写：{exc}")
     if not TEMPLATE_CONFIG_PATH.is_file():
         failures.append(f"缺少配置模板：{TEMPLATE_CONFIG_PATH}")
+    try:
+        binding, native = check_tdjson()
+        emit(f"tdjson {binding} / TDLib {native}")
+    except Exception as exc:
+        failures.append(f"TDLib 版本自检失败：{exc}")
     for module_name in (
-        "tdjson", "PIL", "tdlib_media_uploader.telegram.tdlib_common",
+        "PIL", "tdlib_media_uploader.telegram.tdlib_common",
         "tdlib_media_uploader.media.video_pipeline", "tdlib_media_uploader.media.image_pipeline",
         "tdlib_media_uploader.media.mixed_pipeline",
     ):

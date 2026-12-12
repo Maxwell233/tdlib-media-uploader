@@ -152,7 +152,7 @@ class EnvironmentLicensePanel(SettingsPanel):
         exiftool_path = _cfg("EXIFTOOL_PATH", None)
         checks = {
             "PySide6": True,
-            "tdjson": bool(importlib.util.find_spec("tdjson")),
+            "tdjson": True,
             "Pillow": bool(importlib.util.find_spec("PIL")),
             "imageio-ffmpeg": bool(importlib.util.find_spec("imageio_ffmpeg")),
             "ExifTool": bool(current_cfg is not None and exiftool_path and Path(exiftool_path).exists()),
@@ -160,7 +160,17 @@ class EnvironmentLicensePanel(SettingsPanel):
         for name, available in checks.items():
             label = self.env_labels.get(name)
             if label is not None:
-                label.setText("可用" if available else "未找到 / 可选")
+                status = "可用" if available else "未找到 / 可选"
+                if name == "tdjson":
+                    from ...core.self_test import check_tdjson
+                    try:
+                        binding, native = check_tdjson()
+                        status = f"{binding} · TDLib {native}"
+                    except Exception as exc:
+                        available = False
+                        status = "加载失败或版本不一致"
+                        label.setToolTip(str(exc))
+                label.setText(status)
                 label.setProperty("status", "ok" if available else "warn")
                 label.style().unpolish(label)
                 label.style().polish(label)
