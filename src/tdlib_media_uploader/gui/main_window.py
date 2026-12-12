@@ -1181,6 +1181,7 @@ class MainWindow(QMainWindow):
         kind = _require_kind(kind)
         if not self._can_change_configuration():
             return
+        previous = canonical_target(_target_for(kind))
         dialog = TargetDialog(
             kind, self, session=self.telegram_session, config=config_service.get_config(),
             preferences=self.nav_sidebar.preferences, can_login=lambda: self.worker is None,
@@ -1193,11 +1194,15 @@ class MainWindow(QMainWindow):
             self.queue.schedule()
         if accepted:
             saved_kind = dialog.kind
-            self._upload_page(saved_kind).clear_scan_result()
-            self._upload_page(saved_kind).refresh_config()
+            page = self._upload_page(saved_kind)
+            changed = previous != canonical_target(_target_for(saved_kind))
+            if changed:
+                page.clear_scan_result()
+            page.refresh_target_label()
             self.settings_page.refresh()
             self.task_page.refresh_target_labels()
-            self.statusBar().showMessage(f"{_kind_label(saved_kind)}上传目标已保存")
+            message = "已更改，请重新扫描目录" if changed else "未变，已保留扫描结果"
+            self.statusBar().showMessage(f"{_kind_label(saved_kind)}上传目标{message}")
         dialog.deleteLater()
 
     def _open_upload_parameters(self, kind: str = "video"):

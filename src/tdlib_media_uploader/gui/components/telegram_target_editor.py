@@ -7,7 +7,6 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
-    QLabel,
     QLineEdit,
     QWidget,
 )
@@ -32,8 +31,8 @@ class TelegramTargetEditor(QWidget):
         form.setSpacing(10)
 
         self.target_mode = QComboBox()
-        self.target_mode.addItem("超级群组 Forum Topic", "forum_topic")
-        self.target_mode.addItem("Channel 频道", "channel")
+        self.target_mode.addItem("群组话题", "forum_topic")
+        self.target_mode.addItem("频道", "channel")
         form.addRow("目标类型", self.target_mode)
 
         self.chat_id = QLineEdit()
@@ -45,7 +44,7 @@ class TelegramTargetEditor(QWidget):
 
         form.addRow("群组 Chat ID", self.chat_id)
         form.addRow("频道 Chat ID", self.channel_chat_id)
-        form.addRow("Forum Topic ID", self.topic_id)
+        form.addRow("话题 Topic ID", self.topic_id)
 
         self.target_mode.currentIndexChanged.connect(self._on_field_changed)
         self.chat_id.textChanged.connect(self._on_field_changed)
@@ -59,8 +58,10 @@ class TelegramTargetEditor(QWidget):
             self.kind = kind
         target = _target_for(self.kind)
         mode = str(target.get("target_mode", "forum_topic") or "forum_topic")
-        group_id = str(target.get("group_chat_id", 0) or target.get("chat_id", 0) or "")
-        channel_id = str(target.get("channel_chat_id", 0) or "")
+        # chat_id aliases the active destination, never the other mode.
+        active = target.get("chat_id", 0)
+        group_id = str(target.get("group_chat_id", active if mode == "forum_topic" else 0) or "")
+        channel_id = str(target.get("channel_chat_id", active if mode == "channel" else 0) or "")
         topic_id = str(target.get("forum_topic_id", 0) or "")
 
         self.blockSignals(True)
@@ -118,15 +119,17 @@ class TelegramTargetEditor(QWidget):
     def reset(self):
         self.load(self.kind)
 
-    def validate(self) -> tuple[bool, str]:
+    def validate(self, *, active_only=False) -> tuple[bool, str]:
+        mode = self.target_mode.currentData() or "forum_topic"
         try:
-            group_id = int(self.chat_id.text().strip() or "0")
-            channel_id = int(self.channel_chat_id.text().strip() or "0")
-            topic_id = int(self.topic_id.text().strip() or "0")
+            if not active_only or mode == "forum_topic":
+                group_id = int(self.chat_id.text().strip() or "0")
+                topic_id = int(self.topic_id.text().strip() or "0")
+            if not active_only or mode == "channel":
+                channel_id = int(self.channel_chat_id.text().strip() or "0")
         except ValueError:
             return False, "Chat ID 和 Topic ID 都必须是整数。"
 
-        mode = self.target_mode.currentData() or "forum_topic"
         if mode == "channel":
             if channel_id == 0:
                 return False, "频道 Chat ID 不能为 0。"

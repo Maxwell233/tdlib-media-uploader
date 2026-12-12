@@ -172,7 +172,7 @@ class UploadPage(QWidget):
         self.chat_label.setObjectName("valueLabel")
         self.chat_label.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.topic_tag = QLabel("Topic")
+        self.topic_tag = QLabel("话题")
         self.topic_tag.setObjectName("mutedLabel")
         self.topic_label = ElidedLabel("未配置")
         self.topic_label.setObjectName("valueLabel")
@@ -199,6 +199,7 @@ class UploadPage(QWidget):
 
         self.target_ids_label = ElidedLabel()
         self.target_ids_label.setObjectName("monoLabel")
+        self.target_ids_label.setContentsMargins(target_lbl.width() + SPACE["xs"], 0, 0, 0)
         st_card.body.addWidget(self.target_ids_label)
         layout.addWidget(st_card)
 
@@ -371,7 +372,7 @@ class UploadPage(QWidget):
     def refresh_target_label(self):
         target = dict(self.services.target_getter(self.kind) or {})
         mode = str(target.get("target_mode", "forum_topic"))
-        target_name = "频道" if mode == "channel" else "超级群组"
+        target_name = "频道" if mode == "channel" else "群组"
         chat_id = str(target.get("chat_id", "未配置"))
         topic_id = str(target.get("forum_topic_id", "未配置"))
         cached = dict(self._target_label_provider(target) or {}) if self._target_label_provider else {}
@@ -387,13 +388,13 @@ class UploadPage(QWidget):
 
         is_channel = mode == "channel"
         self.topic_tag.setVisible(not is_channel)
+        self.topic_label.setVisible(not is_channel)
         ids = f"Chat ID {chat_id}" if is_channel else f"Chat ID {chat_id} · Topic ID {topic_id}"
         self.target_ids_label.setText(ids)
         self.target_ids_label.setVisible(bool(chat_title or (topic_name and not is_channel)))
         if is_channel:
-            self.topic_label.setText("不使用 Topic")
-            self.topic_label.setToolTip("频道目标不使用 Forum Topic")
-        elif topic_name:
+            return
+        if topic_name:
             self.topic_label.setText(topic_name)
             self.topic_label.setToolTip(f"{topic_name}\nTopic ID: {topic_id}")
         else:

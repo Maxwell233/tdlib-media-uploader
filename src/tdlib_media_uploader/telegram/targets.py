@@ -95,7 +95,13 @@ class TargetDirectory:
         if target_mode not in {"channel", "forum_topic"}:
             raise ValueError(f"未知 Telegram 目标类型：{target_mode}")
         channels_only = target_mode == "channel"
-        if query:
+        query = query.strip()
+        by_id = query.startswith("-") and query.isascii() and query[1:].isdigit()
+        if by_id:
+            if len(query) > 20 or not -(2**63) <= int(query) < 0:
+                return []
+            ids = [int(query)]
+        elif query:
             response = self.request({"@type": "searchChatsOnServer", "query": query, "limit": 50})
             ids = response.get("chat_ids", ())
         else:
@@ -113,6 +119,8 @@ class TargetDirectory:
         for chat_id in dict.fromkeys(ids):
             try:
                 chat = self._chat(chat_id)
+                if by_id and chat.get("id") != chat_id:
+                    continue
                 chat_type = chat.get("type") or {}
                 if chat_type.get("@type") != "chatTypeSupergroup":
                     continue
