@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from datetime import datetime
 import threading
 from pathlib import Path
+
+from PIL import Image
 
 from ..core.album import CaptionStore, album_key, compose_caption
 from ..core.album import with_filename_description as with_filename_description
@@ -82,7 +85,35 @@ def file_signature(path: Path, snapshot=None) -> str:
     return media_file_signature(path, root=pipeline_config(cfg).IMAGE_DIR, snapshot=snapshot)
 
 
-def scan_images(cancel_event=None) -> list[Path]:
+def _taken_time(path):
+    """Use the camera's local calendar date without decoding the image."""
+    try:
+        with Image.open(path) as image:
+            exif = image.getexif()
+            details = exif.get_ifd(0x8769) if 0x8769 in exif else {}
+            for tag, source in ((0x9003, "EXIF 拍摄时间"), (0x9004, "EXIF 数字化时间")):
+                value = details.get(tag) or exif.get(tag)
+                if isinstance(value, str):
+                    try:
+                        return datetime.strptime(value.strip(" \x00"), "%Y:%m:%d %H:%M:%S"), source
+                    except ValueError:
+                        continue
+    except Exception:
+        # A corrupt metadata block is not a reason to drop the file during discovery.
+        return None
+    return None
+
+
+def _modified_time(mtime_ns):
+    seconds, nanos = divmod(mtime_ns, 1_000_000_000)
+    try:
+        date = datetime.fromtimestamp(seconds).replace(microsecond=nanos // 1000)
+        return date, "文件修改时间"
+    except (OSError, OverflowError, ValueError):
+        return None, ""
+
+
+def scan_images(cancel_event=None, *, photo_dates=None) -> list[Path]:
     config = pipeline_config(cfg)
     runtime = pipeline_locals(globals())
     try:
@@ -141,13 +172,28 @@ def scan_images(cancel_event=None) -> list[Path]:
         runtime["IMAGE_SCAN_SNAPSHOTS"][stable_path(path)] = snapshot
     images = accepted
 
-    mode = "mtime" if config.IMAGE_SORT_MODE == "mtime" else "name"
-    return media_path_sort(
+    mode = config.IMAGE_SORT_MODE
+    by_capture = mode in {"taken", "taken_desc"}
+    descending = mode in {"mtime_desc", "taken_desc"}
+    snapshots = runtime["IMAGE_SCAN_SNAPSHOTS"]
+    paths = media_path_sort(
         images,
         root,
-        mode=mode,
-        mtime_key=lambda path: runtime["IMAGE_SCAN_SNAPSHOTS"].get(stable_path(path), (0, 0))[1],
+        mode="mtime" if mode in {"mtime", "mtime_desc"} else "name",
+        mtime_key=lambda path: snapshots[stable_path(path)][1] * (-1 if descending else 1),
     )
+    if scan_result.cancelled or not paths:
+        return paths
+    dates = photo_dates if photo_dates is not None else {}
+    if by_capture:
+        results = media_io_results(paths, _taken_time, config=config, root=root, cancel_event=cancel_event)
+        for path, taken in zip(paths, results, strict=True):
+            dates[path] = taken or _modified_time(snapshots[stable_path(path)][1])
+        paths.sort(key=lambda path: dates[path][0] or datetime.min, reverse=descending)
+    elif photo_dates is not None:
+        for path in paths:
+            dates[path] = _modified_time(snapshots[stable_path(path)][1])
+    return paths
 
 
 _IMAGE_INFO_CACHE = OrderedDict()
@@ -438,7 +484,19 @@ class UploadState(SharedUploadState):
         )
 
 
-def build_album_plans(images: list[Path], state=None) -> list[dict]:
+def _image_batches(images, size, date_groups):
+    groups = {}
+    if not date_groups:
+        groups[""] = images
+    else:
+        for path in images:
+            groups.setdefault(date_groups.get(path, "日期未知"), []).append(path)
+    for label, paths in groups.items():
+        for start in range(0, len(paths), size):
+            yield label, list(paths[start:start + size])
+
+
+def build_album_plans(images: list[Path], state=None, *, date_groups=None) -> list[dict]:
     """Build stable image Albums from the complete scan, not pending-only files."""
     config = pipeline_config(cfg)
     runtime = pipeline_locals(globals())
@@ -455,12 +513,12 @@ def build_album_plans(images: list[Path], state=None) -> list[dict]:
             if snapshot is not None:
                 runtime["IMAGE_SCAN_SNAPSHOTS"][key] = (int(snapshot[0]), int(snapshot[1]))
     plans = []
-    for start in range(0, len(images), config.IMAGE_ALBUM_SIZE):
-        album_paths = list(images[start:start + config.IMAGE_ALBUM_SIZE])
-        number = start // config.IMAGE_ALBUM_SIZE + config.IMAGE_ALBUM_NUMBER_START
+    batches = _image_batches(images, config.IMAGE_ALBUM_SIZE, date_groups)
+    for number, (date_label, album_paths) in enumerate(batches, config.IMAGE_ALBUM_NUMBER_START):
+        group_label = date_label or f"Album {number}"
         key = album_key(
             "image",
-            f"Album {number}",
+            group_label,
             album_paths,
             root=config.IMAGE_DIR,
             snapshot_provider=lambda path: runtime["IMAGE_SCAN_SNAPSHOTS"].get(stable_path(path)),
@@ -469,7 +527,7 @@ def build_album_plans(images: list[Path], state=None) -> list[dict]:
             path for path in album_paths
             if state is None or not state.is_completed(path)
         ]
-        record = store.get(key, str(number))
+        record = store.get(key, date_label or str(number))
         base_label = record["base_label"] if record["base_label"] != f"Album {number}" else str(number)
         caption = {
             "base_label": base_label,
@@ -482,6 +540,7 @@ def build_album_plans(images: list[Path], state=None) -> list[dict]:
         }
         plans.append({
             "key": key,
+            "group_label": group_label,
             "number": number,
             "items": album_paths,
             "pending_items": pending,

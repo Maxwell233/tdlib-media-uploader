@@ -10,8 +10,10 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -23,14 +25,16 @@ from PySide6.QtWidgets import (
 from ..components.telegram_target_editor import TelegramTargetEditor
 from ..config_service import get_cfg as _cfg
 from ..icons import set_themed_icon
+from ..preferences import UiPreferences
 from .base import SettingsPanel
 
 
 class UploadPanel(SettingsPanel):
     """Panel managing upload targets and media album packaging rules for video/image/mixed."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, preferences=None):
         super().__init__(parent)
+        self.preferences = preferences if preferences is not None else UiPreferences()
         self._initial_values = {}
 
         main_layout = QVBoxLayout(self)
@@ -61,6 +65,20 @@ class UploadPanel(SettingsPanel):
 
         segment_layout.addStretch(1)
         main_layout.addWidget(segment_card)
+
+        profiles = QHBoxLayout()
+        profiles.addWidget(QLabel("参数方案"))
+        self.profile = QComboBox()
+        self.profile.setAccessibleName("参数方案")
+        self.profile.setPlaceholderText("当前自定义参数")
+        self.profile.setToolTip("选择方案后点击“保存更改”生效。方案仅包含当前媒体类型的处理、排序和分组参数。")
+        profiles.addWidget(self.profile, 1)
+        self.save_profile = QPushButton("另存方案…")
+        self.delete_profile = QPushButton("删除方案")
+        for button in (self.save_profile, self.delete_profile):
+            button.setObjectName("secondaryButton")
+            profiles.addWidget(button)
+        main_layout.addLayout(profiles)
 
         shared, shared_layout = self.create_card("三种媒体共享的准备队列")
         queue_form = QFormLayout()
@@ -97,7 +115,95 @@ class UploadPanel(SettingsPanel):
         self.prefetch_slots.valueChanged.connect(self._check_dirty)
         self.prefetch_budget.valueChanged.connect(self._check_dirty)
 
+        self.profile.activated.connect(self._apply_profile)
+        self.save_profile.clicked.connect(self._save_profile)
+        self.delete_profile.clicked.connect(self._delete_profile)
+        self.stack.currentChanged.connect(self._refresh_profiles)
         self.load()
+        self._refresh_profiles()
+
+    def input_snapshot(self):
+        inputs = super().input_snapshot()
+        inputs.pop(self.profile, None)
+        return inputs
+
+    def _profile_kind(self):
+        return ("video", "image", "mixed")[self.stack.currentIndex()]
+
+    def _profile_fields(self):
+        prefix = self._profile_kind() + "_"
+        return {key: value for key, value in self._current_values_dict().items() if key.startswith(prefix)}
+
+    def _refresh_profiles(self):
+        self.profile.clear()
+        self.profile.addItems(list(self.preferences.upload_profiles[self._profile_kind()]))
+        self._match_profile()
+
+    def _match_profile(self, preferred=None):
+        fields = self._profile_fields()
+        profiles = self.preferences.upload_profiles[self._profile_kind()]
+        match = preferred or self.profile.currentText()
+        if profiles.get(match) != fields:
+            match = next((name for name, saved in profiles.items() if saved == fields), None)
+        self.profile.setCurrentIndex(self.profile.findText(match) if match else -1)
+        self.delete_profile.setEnabled(match is not None)
+
+    def _save_profile(self):
+        name, accepted = QInputDialog.getText(self, "另存方案", "为当前媒体类型的参数方案命名")
+        if not accepted or not name.strip():
+            return
+        name = name.strip()
+        if name in self.preferences.upload_profiles[self._profile_kind()]:
+            if QMessageBox.question(self, "覆盖方案", f"用当前参数覆盖方案“{name}”？") != QMessageBox.StandardButton.Yes:
+                return
+        self._store_profile(name, self._profile_fields())
+
+    def _delete_profile(self):
+        name = self.profile.currentText()
+        if name and QMessageBox.question(self, "删除方案", f"删除方案“{name}”？") == QMessageBox.StandardButton.Yes:
+            self._store_profile(name, None)
+
+    def _store_profile(self, name, fields):
+        try:
+            self.preferences.set_upload_profile(self._profile_kind(), name, fields)
+        except (OSError, ValueError, RuntimeError) as error:
+            QMessageBox.warning(self, "方案保存失败", str(error))
+            return
+        self._refresh_profiles()
+        if fields is not None:
+            self._match_profile(name)
+
+    def _apply_profile(self, index):
+        name = self.profile.itemText(index)
+        saved = self.preferences.upload_profiles[self._profile_kind()].get(name, {})
+        current = self._profile_fields()
+        updates = []
+        for field, default in current.items():
+            value = saved.get(field, default)
+            widget = getattr(self, field)
+            if type(value) is not type(default):
+                break
+            if isinstance(widget, QComboBox):
+                option = widget.findData(value)
+                if option < 0:
+                    break
+                updates.append((widget.setCurrentIndex, option))
+            elif isinstance(widget, QCheckBox):
+                updates.append((widget.setChecked, value))
+            elif isinstance(widget, QLineEdit):
+                updates.append((widget.setText, value))
+            else:
+                if not widget.minimum() <= value <= widget.maximum():
+                    break
+                updates.append((widget.setValue, value))
+        else:
+            for setter, value in updates:
+                setter(value)
+            self._check_dirty()
+            self._match_profile(name)
+            return
+        self._match_profile()
+        QMessageBox.warning(self, "无法使用方案", "方案中的参数无效，请重新保存。")
 
     def _on_segment_clicked(self, idx: int):
         self.stack.setCurrentIndex(idx)
@@ -265,15 +371,26 @@ class UploadPanel(SettingsPanel):
         f2.setSpacing(10)
 
         self.image_sort = QComboBox()
-        self.image_sort.addItem("按文件修改时间", "mtime")
+        self.image_sort.addItem("修改时间（从旧到新）", "mtime")
+        self.image_sort.addItem("修改时间（从新到旧）", "mtime_desc")
+        self.image_sort.addItem("拍摄时间（从旧到新）", "taken")
+        self.image_sort.addItem("拍摄时间（从新到旧）", "taken_desc")
         self.image_sort.addItem("按文件夹和文件名（自然数字，从小到大）", "name")
+        self.image_sort.setToolTip("按拍摄时间排序时优先读取 EXIF，缺失时使用文件修改时间。")
         f2.addRow("排序方式", self.image_sort)
+
+        self.image_group_mode = QComboBox()
+        self.image_group_mode.addItem("按扫描顺序固定分组", "fixed")
+        self.image_group_mode.addItem("按月分组", "month")
+        self.image_group_mode.addItem("按天分组", "day")
+        self.image_group_mode.setToolTip("按排序所用的时间分组。按文件名排序时使用修改时间。")
+        f2.addRow("分组方式", self.image_group_mode)
 
         self.image_album = self._album_size_spin()
         f2.addRow("每组图片数", self.image_album)
 
-        self.image_numbering = QCheckBox("Album 自动编号（如 1/5）")
-        f2.addRow("组编号", self.image_numbering)
+        self.image_numbering = QCheckBox("显示组标题（编号或日期）")
+        f2.addRow("组标题", self.image_numbering)
 
         self.image_separator = QLineEdit()
         f2.addRow("标题分隔符", self.image_separator)
@@ -282,6 +399,7 @@ class UploadPanel(SettingsPanel):
         f2.addRow("文件名列表", self.image_filenames)
 
         self.image_sort.currentIndexChanged.connect(self._check_dirty)
+        self.image_group_mode.currentIndexChanged.connect(self._check_dirty)
         self.image_album.valueChanged.connect(self._check_dirty)
         self.image_numbering.toggled.connect(self._check_dirty)
         self.image_separator.textChanged.connect(self._check_dirty)
@@ -464,6 +582,8 @@ class UploadPanel(SettingsPanel):
             conf_sort = "name"
         idx = self.image_sort.findData(conf_sort)
         self.image_sort.setCurrentIndex(idx if idx >= 0 else 0)
+        idx = self.image_group_mode.findData(_cfg("IMAGE_GROUP_MODE", "fixed"))
+        self.image_group_mode.setCurrentIndex(max(0, idx))
         self.image_album.setValue(int(_cfg("IMAGE_ALBUM_SIZE", 10)))
         self.image_numbering.setChecked(bool(_cfg("IMAGE_ALBUM_NUMBERING", True)))
         self.image_separator.setText(str(_cfg("IMAGE_ALBUM_CAPTION_SEPARATOR", " · ")))
@@ -494,6 +614,7 @@ class UploadPanel(SettingsPanel):
         self._update_mixed_thumbnail_fields()
         self._initial_values = self._current_values_dict()
         self.mark_clean()
+        self._match_profile()
 
     def _current_values_dict(self) -> dict:
         return {
@@ -515,6 +636,7 @@ class UploadPanel(SettingsPanel):
             "video_validate_media": self.video_validate_media.isChecked(),
             "video_compat_policy": self.video_compat_policy.currentData(),
             "image_sort": self.image_sort.currentData(),
+            "image_group_mode": self.image_group_mode.currentData(),
             "image_album": self.image_album.value(),
             "image_numbering": self.image_numbering.isChecked(),
             "image_separator": self.image_separator.text(),
@@ -532,6 +654,9 @@ class UploadPanel(SettingsPanel):
         }
 
     def _check_dirty(self):
+        if self.signalsBlocked():
+            return
+        self._match_profile()
         targets_dirty = (
             self.video_target_editor.is_dirty()
             or self.image_target_editor.is_dirty()
@@ -592,6 +717,7 @@ class UploadPanel(SettingsPanel):
 
         values.update({
             ("image", "sort_mode"): self.image_sort.currentData(),
+            ("image", "group_mode"): self.image_group_mode.currentData(),
             ("image", "album_size"): self.image_album.value(),
             ("image", "album_numbering"): self.image_numbering.isChecked(),
             ("image", "album_caption_separator"): self.image_separator.text(),

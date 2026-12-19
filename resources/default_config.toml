@@ -253,10 +253,14 @@ album_caption_separator = " · "
 # 可选：在 Album Caption 的编号/自定义文本后附加当前 Album 内所有文件的“序号. 文件名”清单。
 caption_include_filenames = false
 
-# "mtime" = 按文件修改时间从旧到新
+# "mtime" / "mtime_desc" = 按文件修改时间从旧到新 / 从新到旧
+# "taken" / "taken_desc" = 按 EXIF 拍摄时间从旧到新 / 从新到旧，缺失时使用修改时间
 # "name"  = 按目录/文件名自然数字排序（数字从小到大）
 # 旧版 "path" 会自动转换为 "name"。
 sort_mode = "mtime"
+
+# fixed 按顺序分组，month 按月分组，day 按天分组。按文件名排序时用修改时间分组。
+group_mode = "fixed"
 
 verify_all_images_before_upload = false
 

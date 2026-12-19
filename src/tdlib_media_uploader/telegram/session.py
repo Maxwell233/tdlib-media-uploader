@@ -47,6 +47,16 @@ def _stopped(cancel_token):
     return cancel_token.is_cancelled() or cancel_token.stop_after_current()
 
 
+def _account_label(user):
+    if not isinstance(user, dict) or not user.get("id"):
+        return ""
+    name = " ".join(str(user.get(field) or "").strip() for field in ("first_name", "last_name")).strip()
+    usernames = (user.get("usernames") or {}).get("active_usernames") or ()
+    username = usernames[0] if usernames else user.get("username")
+    handle = f"@{username}" if username else f"ID {user['id']}"
+    return " · ".join(filter(None, (name, handle)))
+
+
 class TDLibSessionManager:
     """Lease the single TDLib client to one job at a time.
 
@@ -61,6 +71,7 @@ class TDLibSessionManager:
         self._lease_active = False
         self._settings = None
         self._state = "disconnected"
+        self._account_label = ""
         self._on_connection_state = on_connection_state
         self._idle_ui = _IdleUI()
 
@@ -68,6 +79,30 @@ class TDLibSessionManager:
     def connection_state(self):
         with self._condition:
             return self._state
+
+    @property
+    def account_label(self):
+        with self._condition:
+            return self._account_label
+
+    def _read_account(self, client):
+        request = getattr(client, "request_target_info", None)
+        if not callable(request) or self.account_label:
+            return
+        try:
+            label = _account_label(request({"@type": "getMe"}))
+        except Exception:
+            # A failed display-name lookup must not interrupt a valid upload.
+            return
+        with self._condition:
+            if not label or self._client is not client or not getattr(client, "authorization_ready", True):
+                return
+            if self._state in {"closing", "authorization_required", "disconnected"}:
+                return
+            self._account_label = label
+            state = self._state
+        if self._on_connection_state is not None:
+            self._on_connection_state(state)
 
     @property
     def caption_limit(self) -> int | None:
@@ -98,6 +133,8 @@ class TDLibSessionManager:
             if closed:
                 self._client = None
                 self._settings = None
+            if state in {"closing", "authorization_required", "disconnected"}:
+                self._account_label = ""
             if state == self._state:
                 return
             self._state = state
@@ -181,6 +218,7 @@ class TDLibSessionManager:
             else:
                 client.bind_job(ui, config)
             client.refresh_account_limits()
+            self._read_account(client)
             initialized = True
             yield client
         finally:

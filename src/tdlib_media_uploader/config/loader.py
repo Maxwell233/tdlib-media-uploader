@@ -583,11 +583,12 @@ if IMAGE_SORT_MODE == "path":
     # ``path`` was the image-only spelling before the shared media sorter.
     # Normalize it immediately so newly written configuration is consistent.
     IMAGE_SORT_MODE = "name"
-if IMAGE_SORT_MODE not in {"mtime", "name"}:
-    raise RuntimeError(
-        '[image].sort_mode 只能是 '
-        '"mtime" 或 "name"。'
-    )
+if IMAGE_SORT_MODE not in {"mtime", "mtime_desc", "taken", "taken_desc", "name"}:
+    raise RuntimeError('[image].sort_mode 只能是 mtime、mtime_desc、taken、taken_desc 或 name。')
+
+IMAGE_GROUP_MODE = str(image.get("group_mode", "fixed")).strip().lower()
+if IMAGE_GROUP_MODE not in {"fixed", "month", "day"}:
+    raise RuntimeError('[image].group_mode 只能是 fixed、month 或 day。')
 
 IMAGE_VERIFY_ALL_IMAGES = _boolean("image.verify_all_images_before_upload", image.get("verify_all_images_before_upload",
         image.get("validate_media", False),

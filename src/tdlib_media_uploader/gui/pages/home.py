@@ -124,6 +124,7 @@ class HomePage(QWidget):
             clickable=True, icon_name="telegram", value_object_name="statusValue",
         )
         self.connection_value = self.connection_card.value_label
+        self.connection_card.subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
         self.connection_card.clicked.connect(self.open_settings)
         self.today_card = StatCard(
             "最近扫描", "尚未扫描", "扫描后显示文件数和大小", icon_name="search",
@@ -252,7 +253,7 @@ class HomePage(QWidget):
         self.today_value.setText("尚未扫描")
         self.today_card.set_subtitle("扫描后显示文件数和大小")
 
-    def set_connection(self, text: str, good: bool = False):
+    def set_connection(self, text: str, good: bool = False, *, account: str = ""):
         self.connection_card.set_value(text)
         label = str(text or "")
         busy = not any(word in label for word in _IDLE_WORDS) and any(
@@ -270,7 +271,7 @@ class HomePage(QWidget):
         self.connection_value.style().unpolish(self.connection_value)
         self.connection_value.style().polish(self.connection_value)
         self.connection_card.set_subtitle(
-            "可以发送到 Telegram" if good else "前往设置检查连接"
+            account or ("可以发送到 Telegram" if good else "前往设置检查连接")
         )
 
     def _set_task_state(self, tone: str, title: str, hint: str):

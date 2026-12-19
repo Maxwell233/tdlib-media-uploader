@@ -214,7 +214,9 @@ class MainWindow(QMainWindow):
         self.task_page = TaskPage()
         self.inflight_page = InflightPage(load_on_init=False)
         self.history_page = HistoryPage()
-        self.settings_page = SettingsPage(can_save=self._can_change_configuration)
+        self.settings_page = SettingsPage(
+            can_save=self._can_change_configuration, preferences=self.nav_sidebar.preferences,
+        )
         self.upload_pages = {
             "video": self.video_page,
             "image": self.image_page,
@@ -660,8 +662,9 @@ class MainWindow(QMainWindow):
             "connectionStateUpdating": "正在同步 Telegram",
         }.get(state, "正在连接 Telegram")
         connected = state == "connectionStateReady"
-        self.home.set_connection(label, connected)
-        self.nav_sidebar.set_connection_status(connected, label)
+        account = self.telegram_session.account_label
+        self.home.set_connection(label, connected, account=account)
+        self.nav_sidebar.set_connection_status(connected, f"{label} · {account}" if account else label)
         self.task_page.set_connection_status(label, connected)
         self._update_disconnect_button()
         if state == "disconnected" and self.statusBar().currentMessage() == "正在关闭 Telegram 会话":

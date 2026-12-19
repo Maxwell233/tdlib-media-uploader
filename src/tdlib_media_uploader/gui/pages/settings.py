@@ -52,7 +52,7 @@ class SettingsPage(QWidget):
         ("环境与许可", "info"),
     )
 
-    def __init__(self, parent=None, *, can_save=None):
+    def __init__(self, parent=None, *, can_save=None, preferences=None):
         super().__init__(parent)
         self.can_save = can_save or (lambda: True)
         layout = QVBoxLayout(self)
@@ -94,7 +94,7 @@ class SettingsPage(QWidget):
         self.stack = QStackedWidget()
         self.general_panel = GeneralPanel(self)
         self.telegram_panel = TelegramPanel(self)
-        self.upload_panel = UploadPanel(self)
+        self.upload_panel = UploadPanel(self, preferences=preferences)
         self.advanced_panel = AdvancedPanel(self)
         self.storage_panel = StoragePanel(self)
         self.env_panel = EnvironmentLicensePanel(self)

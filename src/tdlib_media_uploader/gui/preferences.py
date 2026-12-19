@@ -35,6 +35,7 @@ class UiPreferences:
         self.target_labels: dict[str, dict[str, str]] = {}
         self.recent_targets: list[dict] = []
         self.pinned_groups: dict[int, str] = {}
+        self.upload_profiles = {kind: {} for kind in ("video", "image", "mixed")}
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(value, dict) or value.get("schema_version", 1) != 1:
@@ -42,6 +43,15 @@ class UiPreferences:
             mode = value.get("theme_mode")
             if mode in ("light", "dark"):
                 self.theme_mode = mode
+            profiles = value.get("upload_profiles")
+            if isinstance(profiles, dict):
+                for kind in self.upload_profiles:
+                    entries = profiles.get(kind)
+                    if isinstance(entries, dict):
+                        self.upload_profiles[kind] = {
+                            name: fields for name, fields in entries.items()
+                            if name.strip() and isinstance(fields, dict) and fields
+                        }
             labels = value.get("target_labels")
             if isinstance(labels, dict):
                 for key, entry in labels.items():
@@ -86,7 +96,28 @@ class UiPreferences:
             payload["recent_targets"] = self.recent_targets
         if self.pinned_groups:
             payload["pinned_groups"] = self.pinned_groups
+        if any(self.upload_profiles.values()):
+            payload["upload_profiles"] = self.upload_profiles
         return payload
+
+    def set_upload_profile(self, kind: str, name: str, fields: dict | None):
+        if self.error:
+            raise ValueError(self.error)
+        name = name.strip()
+        if not name or kind not in self.upload_profiles:
+            raise ValueError("请填写有效的上传方案名称。")
+        previous = self.upload_profiles[kind]
+        updated = previous.copy()
+        if fields is None:
+            updated.pop(name, None)
+        else:
+            updated[name] = dict(fields)
+        self.upload_profiles[kind] = updated
+        try:
+            atomic_write_json(self.path, self._payload())
+        except Exception:
+            self.upload_profiles[kind] = previous
+            raise
 
     def save_theme(self, mode):
         if self.error:

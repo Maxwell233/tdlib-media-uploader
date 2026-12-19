@@ -63,6 +63,11 @@ def item_identity(item: MediaItem) -> tuple[object, ...]:
     )
 
 
+def _image_group_key(plan):
+    date_group = plan.items[0].group_name if plan.items else ""
+    return ("image_date", date_group) if date_group else ("image", str(plan.key))
+
+
 def caption_payload(
     plan: Any,
     kind: str,
@@ -71,7 +76,7 @@ def caption_payload(
 ) -> dict:
     default_label = (
         str(plan.number)
-        if kind == "image"
+        if kind == "image" and not (plan.items and plan.items[0].group_name)
         else str(plan.group_label or ("Album " + str(plan.number)))
     )
     try:
@@ -172,7 +177,7 @@ def _build_scan_result_groups(bundle, models, plans, kind):
     image_plan_for_item: dict[tuple[object, ...], tuple[str, str]] = {}
     if kind == "image":
         for model_plan in bundle.plans:
-            plan_group = (kind, str(model_plan.key))
+            plan_group = _image_group_key(model_plan)
             for item in model_plan.items:
                 image_plan_for_item[item_identity(item)] = plan_group
     for item in models:
@@ -183,7 +188,7 @@ def _build_scan_result_groups(bundle, models, plans, kind):
         grouped_items[key].append(item_dict(item))
     for model_plan, plan in zip(bundle.plans, plans):
         if kind == "image":
-            key = (kind, str(model_plan.key))
+            key = _image_group_key(model_plan)
         else:
             first = model_plan.items[0] if model_plan.items else None
             key = (
@@ -213,6 +218,7 @@ def _build_scan_result_groups(bundle, models, plans, kind):
         groups.append(
             {
                 "label": group_labels.get(key, key[1]),
+                "date_group": key[0] == "image_date",
                 "caption": (
                     plans_for_group[0].get("caption", {}).get("text", "")
                     if plans_for_group

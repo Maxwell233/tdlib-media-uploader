@@ -611,8 +611,9 @@ class UploadPage(QWidget):
         }
         total_done = total_albums = total_pending_files = total_pending_bytes = total_skipped_albums = total_skipped_files = 0
         for group_idx, group in enumerate(result["groups"]):
-            top = root if self.kind == "image" else PreviewRow(["分组", group["label"], "", ""], root)
-            self._group_rows.append(top if self.kind != "image" else None)
+            grouped = self.kind != "image" or group.get("date_group")
+            top = PreviewRow(["分组", group["label"], "", ""], root) if grouped else root
+            self._group_rows.append(top if grouped else None)
             g_done = g_pending = g_albums = g_skipped = 0
             for plan in group["album_plans"]:
                 key = plan["key"]
@@ -734,7 +735,7 @@ class UploadPage(QWidget):
         self._preview_model.set_root(root)
         for column, width in enumerate((148, 240, 96)):
             self.tree.setColumnWidth(column, width)
-        if self.kind != "image":
+        if any(self._group_rows):
             self.tree.expandToDepth(0)
         self._filter_preview()
 
@@ -1346,7 +1347,7 @@ class UploadPage(QWidget):
             self._preview_filter.update_album_rows(updated_album_rows, query, pending_only)
         else:
             self._preview_filter.set_filters(query, pending_only)
-            if query and self.kind != "image":
+            if query and any(self._group_rows):
                 self.tree.expandToDepth(0)
         self._sync_preview_empty_state()
 
@@ -1470,7 +1471,7 @@ class UploadHubPage(QWidget):
         idx = {"video": 0, "image": 1, "mixed": 2}[kind]
         self.header.set_subtitle({
             "video": "按拍摄月份或指定数量分组，可自动提取封面。",
-            "image": "按文件名或修改时间排序，超出限制的图片会自动压缩。",
+            "image": "按文件名、修改时间或拍摄时间排序，可按天或按月分组。",
             "mixed": "按子文件夹分组，保留照片和视频的排列顺序。",
         }[kind])
         self.stack.setCurrentIndex(idx)

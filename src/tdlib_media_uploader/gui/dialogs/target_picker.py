@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from ...config.snapshot import snapshot_config
 from ...core.identity import canonical_target
+from ..components.primitives import ElidedLabel
 from ..events import AuthBridge, GuiConsoleUI
 from ..integration import GuiCancelToken
 from ..target_lookup import TargetLookupWorker, has_telegram_credentials
@@ -43,6 +44,9 @@ class TargetPicker(QDialog):
         self._topic_ids = set()
 
         layout = target_layout(self, "查找频道" if self._channel else "查找群组和话题")
+        self.account = ElidedLabel()
+        self.account.setObjectName("mutedLabel")
+        layout.addWidget(self.account)
         controls = QHBoxLayout()
         self.back = QPushButton("返回群组列表")
         self.all_chats = QPushButton(f"浏览{self._chat_kind}")
@@ -161,6 +165,9 @@ class TargetPicker(QDialog):
     def _update_controls(self, *_):
         busy = self._worker is not None
         connected = self._client() is not None
+        account = getattr(self.session, "account_label", "") if connected else ""
+        self.account.setText(f"当前账号 · {account}" if account else "")
+        self.account.setVisible(bool(account))
         current = self._results_current()
         self.search_hint.setVisible(not current and not busy)
         self.status.setVisible(current or busy)

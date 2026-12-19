@@ -151,7 +151,7 @@ class ImageStrategy:
         # snapshot map. The production scanner captures one before returning.
         return snapshot_file(path)
 
-    def _media_item(self, raw: Any, source_root: Path) -> MediaItem:
+    def _media_item(self, raw: Any, source_root: Path, *, photo_dates=None) -> MediaItem:
         if isinstance(raw, MediaItem):
             return raw
         value = raw if isinstance(raw, Mapping) else {"path": raw}
@@ -160,11 +160,21 @@ class ImageStrategy:
         if snapshot is None:
             raise ValueError(f"图片项缺少扫描快照：{path}")
         metadata = value.get("metadata")
+        date, date_source = (photo_dates or {}).get(path, (None, ""))
+        group_mode = getattr(self._config, "IMAGE_GROUP_MODE", "fixed")
+        group_name = ""
+        if group_mode in {"day", "month"}:
+            pattern = "%Y-%m-%d" if group_mode == "day" else "%Y-%m"
+            group_name = date.strftime(pattern) if date else "日期未知"
         return MediaItem(
             path=path,
             source_root=Path(value.get("source_root", source_root)),
             media_kind=str(value.get("media_kind", self.kind) or self.kind),
             snapshot=snapshot,
+            capture_time=date,
+            group_name=group_name,
+            date_tag=date_source,
+            fallback=date_source == "文件修改时间" and getattr(self._config, "IMAGE_SORT_MODE", "") in {"taken", "taken_desc"},
             metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
         )
 
@@ -262,14 +272,15 @@ class ImageStrategy:
             raise TypeError("legacy image module 缺少 scan_images()")
         cancel_event = _CancelEventBridge(cancel_token)
         with self._legacy_scope(root):
-            raw_paths = _call_supported(scanner, cancel_event=cancel_event)
+            photo_dates = {}
+            raw_paths = _call_supported(scanner, cancel_event=cancel_event, photo_dates=photo_dates)
             if hasattr(raw_paths, "paths"):
                 raw_paths = raw_paths.paths
             errors, warnings = self._scan_diagnostics()
             items: list[MediaItem] = []
             for raw in raw_paths or ():
                 try:
-                    items.append(self._media_item(raw, root))
+                    items.append(self._media_item(raw, root, photo_dates=photo_dates))
                 except (OSError, TypeError, ValueError) as error:
                     errors = (*errors, str(error))
             cancelled = _cancelled(cancel_token) or any("取消" in value for value in warnings)
@@ -327,6 +338,7 @@ class ImageStrategy:
                 planner,
                 (tuple(item.path for item in items),),
                 state=state_bridge,
+                date_groups={item.path: item.group_name for item in items if item.group_name},
             )
 
         plans: list[AlbumPlan] = []

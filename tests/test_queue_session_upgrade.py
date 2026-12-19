@@ -76,6 +76,30 @@ class QueueSessionUpgradeTest(unittest.TestCase):
             UPLOAD_INFLIGHT_DIR=self.root / "inflight",
         )
 
+    def test_account_label_follows_authorized_client_and_clears_on_logout(self):
+        users = iter([
+            {"id": 13, "first_name": "Lin", "last_name": "Wu", "usernames": {"active_usernames": ["linwu"]}},
+            {"id": 17, "first_name": "Wei"},
+        ])
+
+        class Client(FakeClient):
+            def request_target_info(self, query):
+                assert query == {"@type": "getMe"}
+                return next(users)
+
+        manager = TDLibSessionManager()
+        config = SimpleNamespace(API_ID=10)
+        with manager.acquire(object(), "image", config=config, factory=Client) as first:
+            self.assertEqual(manager.account_label, "Lin Wu · @linwu")
+        with manager.acquire(object(), "mixed", config=config, factory=Client):
+            self.assertEqual(manager.account_label, "Lin Wu · @linwu")
+        first.authorize_state("authorizationStateLoggingOut")
+        self.assertEqual(manager.account_label, "")
+        with manager.acquire(object(), "video", config=config, factory=Client):
+            self.assertEqual(manager.account_label, "Wei · ID 17")
+        manager.disconnect()
+        self.assertEqual(manager.account_label, "")
+
     def test_session_reuses_one_login_across_all_modes_and_rebuilds_for_proxy(self):
         states = []
         manager = TDLibSessionManager(states.append)

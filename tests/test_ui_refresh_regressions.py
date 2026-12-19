@@ -1,5 +1,6 @@
 import os
 import tomllib
+from datetime import datetime
 from itertools import product
 from pathlib import Path
 from unittest.mock import Mock
@@ -11,7 +12,7 @@ from PySide6.QtCore import QDir, QEvent, QObject, QRect, Qt
 from PySide6.QtGui import QAccessible, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
+    QApplication, QDialog, QInputDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
     QStyle, QStyleOptionSpinBox, QWidget,
 )
 
@@ -126,6 +127,90 @@ def test_album_sizes_can_be_typed_adjusted_and_saved(qt_app, tmp_path, monkeypat
     assert {kind: saved[kind]["album_size"] for kind in sizes} == sizes, page.save_status_label.text()
     reopened = settings.SettingsPage()
     assert {kind: getattr(reopened.upload_panel, f"{kind}_album").value() for kind in sizes} == sizes
+
+
+@pytest.mark.parametrize("kind", ["image", "video", "mixed"])
+def test_upload_profiles_round_trip_without_retargeting(qt_app, tmp_path, monkeypatch, kind):
+    path = tmp_path / "profiles.json"
+    page = settings.SettingsPage(preferences=UiPreferences(path))
+    page.open_upload_parameters(kind)
+    panel = page.upload_panel
+    names = iter(["小组", "大组"])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: (next(names), True))
+    for size in (2, 8):
+        getattr(panel, f"{kind}_album").setValue(size)
+        getattr(panel, f"{kind}_filenames").setChecked(size == 8)
+        panel.save_profile.click()
+    prefs = UiPreferences(path)
+    assert set(prefs.upload_profiles[kind]) == {"小组", "大组"}
+    assert "chat_id" not in path.read_text(encoding="utf-8")
+    reopened = settings.SettingsPage(preferences=prefs)
+    reopened.open_upload_parameters(kind)
+    panel = reopened.upload_panel
+    target = getattr(panel, f"{kind}_target_editor")
+    target.chat_id.setText("-1009876543210")
+    for name, size in (("大组", 8), ("小组", 2)):
+        panel.profile.activated.emit(panel.profile.findText(name))
+        assert panel.collect_values()[kind, "album_size"] == size
+        assert getattr(panel, f"{kind}_filenames").isChecked() == (size == 8)
+        assert target.chat_id.text() == "-1009876543210"
+        assert reopened.btn_save.isEnabled()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    panel.delete_profile.click()
+    assert set(UiPreferences(path).upload_profiles[kind]) == {"大组"}
+    panel.set_current_kind("mixed" if kind != "mixed" else "image")
+    assert panel.profile.count() == 0
+
+
+def test_photo_dates_sort_group_and_survive_queue_round_trip(qt_app, tmp_path):
+    root = tmp_path / "photos"
+    root.mkdir()
+    for name, taken, modified in (
+        ("a.jpg", "2024:02:01 11:00:00", "2025-03-02"),
+        ("b.jpg", "2024:01:31 14:30:00", "2025-03-03"),
+        ("c.jpg", None, "2024-02-02"),
+        ("d.jpg", "invalid", "2024-02-02"),
+    ):
+        exif = Image.Exif()
+        if taken:
+            exif[0x8769] = {0x9003: taken}
+        path = root / name
+        Image.new("RGB", (20, 20)).save(path, exif=exif)
+        stamp = datetime.fromisoformat(modified).timestamp()
+        os.utime(path, (stamp, stamp))
+    config = snapshot_config(loader)
+    config.IMAGE_GROUP_MODE = "month"
+    config.IMAGE_SORT_MODE = "taken"
+    config.IMAGE_ALBUM_SIZE = 2
+    config.IMAGE_ALBUM_NUMBERING = True
+
+    def scan():
+        return scanner.scan_result("image", config=config, source_root=root, target=TARGET)
+
+    result = scan()
+    assert [group["label"] for group in result["groups"]] == ["2024-01", "2024-02"]
+    assert [len(group["album_plans"]) for group in result["groups"]] == [1, 2]
+    assert [[item.path.name for item in plan.items] for plan in result["plans"]] == [
+        ["b.jpg"], ["a.jpg", "c.jpg"], ["d.jpg"],
+    ]
+    assert result["plans"][1].caption == "2024-02"
+    assert result["plans"][1].items[0].date_tag == "EXIF 拍摄时间"
+    assert result["plans"][1].items[1].fallback
+    assert result["plans"][2].items[0].date_tag == "文件修改时间"
+    page = ImagePage()
+    page.set_result(result)
+    assert page.tree.model().rowCount() == 2
+    task = UploadTask.from_preview("image", result, config)
+    assert UploadTask.from_record(task.to_record()).plans == task.plans
+    config.IMAGE_GROUP_MODE = "day"
+    config.IMAGE_SORT_MODE = "taken_desc"
+    daily = scan()
+    assert [group["label"] for group in daily["groups"]] == ["2024-02-02", "2024-02-01", "2024-01-31"]
+    config.IMAGE_GROUP_MODE = "fixed"
+    config.IMAGE_SORT_MODE = "mtime_desc"
+    fixed = scan()
+    assert [plan.items[0].path.name for plan in fixed["plans"]] == ["b.jpg", "c.jpg"]
+    assert [plan.caption for plan in fixed["plans"]] == ["1", "2"]
 
 
 def test_album_back_reaches_list_after_live_refresh(qt_app, tmp_path):
