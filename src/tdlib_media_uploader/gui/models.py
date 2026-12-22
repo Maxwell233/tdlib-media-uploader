@@ -90,6 +90,7 @@ def caption_payload(
         "base_label": str(record.get("base_label", default_label) or ""),
         "custom_text": str(record.get("custom_text", "") or ""),
         "text": str(plan.caption or ""),
+        "mode": record.get("mode", "plain"),
     }
 
 

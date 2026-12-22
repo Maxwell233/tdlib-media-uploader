@@ -1,6 +1,7 @@
 """Browse Telegram destinations and create forum topics."""
 
 from PySide6.QtCore import Qt, Slot
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListWidgetItem, QPushButton,
@@ -20,9 +21,10 @@ class TargetPicker(QDialog):
     def __init__(self, session, config, preferences, can_login, parent=None, *, target_mode="forum_topic"):
         super().__init__(parent)
         self._target_mode = target_mode
-        self._channel = target_mode == "channel"
-        self._chat_kind = "频道" if self._channel else "群组"
-        self.setWindowTitle("查找 Telegram 频道" if self._channel else "查找 Telegram 群组和话题")
+        self._direct = target_mode in {"supergroup", "chat"}
+        self._channel = target_mode != "forum_topic"
+        self._chat_kind = {"channel": "频道", "chat": "会话", "supergroup": "超级群"}.get(target_mode, "群组")
+        self.setWindowTitle(f"查找 Telegram {self._chat_kind}" if self._channel else "查找 Telegram 群组和话题")
         self.session = session
         self.config = snapshot_config(config, immutable=True)
         self.preferences = preferences
@@ -43,7 +45,7 @@ class TargetPicker(QDialog):
         self._paged_query = ""
         self._topic_ids = set()
 
-        layout = target_layout(self, "查找频道" if self._channel else "查找群组和话题")
+        layout = target_layout(self, f"查找{self._chat_kind}" if self._channel else "查找群组和话题")
         self.account = ElidedLabel()
         self.account.setObjectName("mutedLabel")
         layout.addWidget(self.account)
@@ -123,7 +125,15 @@ class TargetPicker(QDialog):
         self.more.clicked.connect(self._load_more)
         self.create_topic.clicked.connect(self._create_topic)
         self.pin_group.clicked.connect(self._toggle_pin_group)
-        self.results.itemActivated.connect(self._select)
+        # Some platforms emit itemActivated on a single click, others emit
+        # both signals on double click. Keep mouse and keyboard independent.
+        self.results.itemDoubleClicked.connect(self._select)
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            shortcut = QShortcut(key, self.results)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(self._select)
+        self.results.setToolTip("双击即可选择" if self._channel else "双击群组打开话题列表，双击话题即可选择")
+        self.recent.setHidden(self._direct)
         self.results.currentItemChanged.connect(self._update_controls)
         if not self._channel and self.preferences.pinned_groups:
             self._show_pinned()
@@ -193,7 +203,7 @@ class TargetPicker(QDialog):
         self.login.setEnabled(not busy)
         item = self.results.currentItem()
         browse_groups = not self._channel and self._chat is None and (self._showing_pinned or not self._local_list)
-        self.choose.setText("打开话题列表" if browse_groups else ("使用此频道" if self._channel else "使用此话题"))
+        self.choose.setText("打开话题列表" if browse_groups else (f"使用此{self._chat_kind}" if self._channel else "使用此话题"))
         self.choose.setEnabled(not busy and current and item is not None and not item.isHidden())
         self.results.setEnabled(not busy and current)
         for widget in (self.query, self.search, self.recent, self.pinned):
@@ -388,7 +398,11 @@ class TargetPicker(QDialog):
     def _show_chats(self, chats, *, selected_chat=None):
         self._chat_results = chats
         for row, (chat_id, title) in enumerate(chats):
-            if self._channel:
+            if self._direct:
+                target = {"target_mode": self._target_mode, "chat_id": chat_id, "forum_topic_id": 0}
+                data = target, {"chat_title": title, "topic_name": ""}
+                label = f"{title}  ·  {self._chat_kind}  ·  Chat ID {chat_id}"
+            elif self._channel:
                 target = canonical_target({"target_mode": "channel", "channel_chat_id": chat_id})
                 data = target, {"chat_title": title, "topic_name": ""}
                 label = target_row(*data)
@@ -399,7 +413,7 @@ class TargetPicker(QDialog):
             if chat_id == selected_chat:
                 self.results.setCurrentRow(row)
         if chats:
-            message = "选择频道后，返回上传目标窗口核对名称和 ID。" if self._channel else "打开群组，再选择话题。"
+            message = f"双击选择{self._chat_kind}。" if self._channel else "双击打开群组，再双击选择话题。"
         else:
             message = f"未找到匹配的{self._chat_kind}。"
         if not self._local_list:
@@ -493,8 +507,8 @@ class TargetPicker(QDialog):
         if client is not None and self._next_offset is not None:
             self._request_topics(client, self._paged_query, self._next_offset)
 
-    def _select(self, *_):
-        item = self.results.currentItem()
+    def _select(self, clicked=None):
+        item = clicked if isinstance(clicked, QListWidgetItem) else self.results.currentItem()
         if item is None or item.isHidden() or self._worker is not None or not self._results_current():
             return
         first, second = item.data(Qt.ItemDataRole.UserRole)

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..dialogs.caption_dialog import CaptionEditDialog
+from ...telegram.rich_text import parse_caption
 from ...core.album import (
     CaptionLimitError,
     CaptionStore,
@@ -475,6 +476,8 @@ class UploadPage(QWidget):
         pending = plan.get("pending_items", ())
         if pending:
             try:
+                draft = plan.get("caption") or {}
+                caption = parse_caption(caption, draft.get("custom_text", ""), draft.get("mode", "plain"))["text"]
                 caption = self.services.render_caption(caption, pending, *filenames, account_limit=self.caption_limit)
             except CaptionLimitError as exc:
                 return str(exc)
@@ -1268,6 +1271,7 @@ class UploadPage(QWidget):
         dialog = CaptionEditDialog(
             base_label=base_label,
             custom_text=custom_text,
+            mode=current.get("mode", "plain") if custom_text else self._cfg(f"{prefix}_CAPTION_MODE", "plain"),
             separator=separator,
             items=plan.get("pending_items", []),
             kind=self.kind,
@@ -1280,10 +1284,12 @@ class UploadPage(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             new_base = dialog.base_text
             new_custom = dialog.custom_text
+            mode = getattr(dialog, "mode", "plain")
             caption = self.services.compose_caption(new_base if include_base else "", new_custom, separator)
             try:
                 rendered = self.services.render_caption(
-                    caption, plan.get("pending_items", ()), *caption_filenames, account_limit=self.caption_limit,
+                    parse_caption(caption, new_custom, mode)["text"], plan.get("pending_items", ()),
+                    *caption_filenames, account_limit=self.caption_limit,
                 )
             except CaptionLimitError as exc:
                 self.status_label.setText(f"标题未保存：{exc}")
@@ -1291,7 +1297,7 @@ class UploadPage(QWidget):
                 return
             try:
                 store = self.services.caption_store_factory(self.kind)
-                store.set(plan["key"], base_label=new_base, custom_text=new_custom)
+                store.set(plan["key"], base_label=new_base, custom_text=new_custom, mode=mode)
             except (OSError, RuntimeError, ValueError) as exc:
                 QMessageBox.warning(self, "标题保存失败", str(exc))
                 return
@@ -1302,6 +1308,7 @@ class UploadPage(QWidget):
                 "text": caption,
                 "base_label": new_base,
                 "custom_text": new_custom,
+                "mode": mode,
             }
             self._preview_model.update_row(item, text={1: self._album_title(plan)},
                                            tooltips={1: rendered or "无标题"})

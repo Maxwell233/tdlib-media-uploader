@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QComboBox, QHBoxLayout, QInputDialog, QTextEdit, QToolButton,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -13,6 +14,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ...telegram.rich_text import parse_caption
+from ..rich_preview import show_formatted
 from ...core.album import (
     DEFAULT_CAPTION_LIMIT,
     OFFLINE_CAPTION_EDIT_LIMIT,
@@ -33,6 +36,7 @@ class CaptionEditDialog(QDialog):
         items: list | None = None,
         *,
         kind: str = "video",
+        mode: str = "plain",
         caption_limit: int | None = None,
         include_filenames: bool = False,
         include_filename_numbers: bool = True,
@@ -42,7 +46,7 @@ class CaptionEditDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("编辑媒体组标题")
         self.setMinimumWidth(600)
-        self.resize(640, 420)
+        self.resize(680, 530)
 
         self.kind = kind
         self.separator = separator
@@ -69,7 +73,22 @@ class CaptionEditDialog(QDialog):
         self.custom_edit.setMaximumHeight(90)
         form.addRow("自定义追加", self.custom_edit)
 
-        self.preview = QPlainTextEdit()
+        self.format_mode = QComboBox()
+        for label, key in (("纯文本", "plain"), ("简易 Markdown", "markdown"), ("MarkdownV2", "markdown_v2")):
+            self.format_mode.addItem(label, key)
+        self.format_mode.setCurrentIndex(max(0, self.format_mode.findData(mode)))
+        form.insertRow(1, "追加文字格式", self.format_mode)
+        self.tools = QHBoxLayout()
+        self.buttons = {}
+        for label in ("粗体", "斜体", "下划线", "删除线", "剧透", "链接", "引用", "代码", "代码块", "表情", "转义"):
+            button = QToolButton()
+            button.setText(label)
+            button.clicked.connect(lambda _, key=label: self._insert(key))
+            self.buttons[label] = button
+            self.tools.addWidget(button)
+        self.tools.addStretch()
+        form.insertRow(2, self.tools)
+        self.preview = QTextEdit()
         self.preview.setReadOnly(True)
         form.addRow("最终发送预览", self.preview)
 
@@ -100,19 +119,54 @@ class CaptionEditDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        self.format_mode.currentIndexChanged.connect(self._update_preview)
         self.base_edit.textChanged.connect(self._update_preview)
         self.custom_edit.textChanged.connect(self._update_preview)
         self._update_preview()
 
+    @property
+    def mode(self):
+        return self.format_mode.currentData()
+
+    def _insert(self, key):
+        cursor = self.custom_edit.textCursor()
+        text = cursor.selectedText().replace("\u2029", "\n")
+        strict = self.mode == "markdown_v2"
+        if key in {"链接", "表情"}:
+            emoji = key == "表情"
+            url, ok = QInputDialog.getText(self, key, "自定义表情 ID" if emoji else "链接地址")
+            if not ok or not url.strip():
+                return
+            if emoji:
+                value = f"![{text or '👍'}](tg://emoji?id={url.strip()})"
+            else:
+                value = f"[{text or '链接'}]({url.strip()})"
+        elif key == "引用":
+            value = ("" if cursor.selectionStart() == 0 else "\n") + ">" + (text or "引用").replace("\n", "\n>")
+        elif key == "转义":
+            value = "".join(("\\" if c in r"\_*[]()~`>#+-=|{}.!" else "") + c for c in text)
+        else:
+            marker = {"粗体": "*", "斜体": "_", "下划线": "__", "删除线": "~",
+                      "剧透": "||", "代码": "`", "代码块": "```"}[key]
+            if not strict and key in {"粗体", "斜体", "删除线"}:
+                marker *= 2
+            value = marker + (text or key) + marker
+        cursor.insertText(value)
+        self.custom_edit.setFocus()
+
     def _update_preview(self):
+        for label, button in self.buttons.items():
+            button.setEnabled(self.mode == "markdown_v2" or (
+                self.mode == "markdown" and label not in {"下划线", "引用", "表情", "转义"}))
         caption = compose_caption(
             self.base_edit.text() if self.include_base else "",
             self.custom_edit.toPlainText(),
             self.separator,
         )
         try:
+            parsed = parse_caption(caption, self.custom_text, self.mode)
             rendered = format_upload_caption(
-                caption,
+                parsed["text"],
                 self.items,
                 self.include_filenames,
                 self.include_filename_numbers,
@@ -121,12 +175,14 @@ class CaptionEditDialog(QDialog):
         except CaptionLimitError as exc:
             valid = False
             preview = str(exc)
-            count = "请缩短手写标题"
+            count = "请修正标题后再保存"
         else:
             valid = True
-            preview = rendered
-            count = f"手写标题 {len(caption)} 字符 · 发送预览 {len(rendered)} 字符"
-        self.preview.setPlainText(preview)
+            count = f"手写标题 {len(parsed['text'])} 字符 · 发送预览 {len(rendered)} 字符"
+        if valid:
+            show_formatted(self.preview, {**parsed, "text": rendered})
+        else:
+            self.preview.setPlainText(preview)
         self.caption_count.setText(count)
         self.caption_count.setProperty("over_limit", "false" if valid else "true")
         self.caption_count.style().unpolish(self.caption_count)

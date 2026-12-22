@@ -218,14 +218,16 @@ class CaptionStore:
         return {
             "base_label": str(record.get("base_label", default_label) or default_label),
             "custom_text": str(record.get("custom_text", "") or ""),
+            "mode": record.get("mode", "plain"),
         }
 
-    def set(self, key: str, *, base_label: str, custom_text: str) -> None:
+    def set(self, key: str, *, base_label: str, custom_text: str, mode: str = "plain") -> None:
         with self._lock:
             data = self._load()
             data[key] = {
                 "base_label": str(base_label or "").strip(),
                 "custom_text": str(custom_text or "").strip(),
+                "mode": mode,
             }
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temp = self.path.with_suffix(self.path.suffix + ".tmp")

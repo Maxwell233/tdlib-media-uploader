@@ -90,6 +90,7 @@ class TargetDialog(QDialog):
 
         buttons, self.save_button, _ = target_buttons(self, "保存目标", self._save)
         layout.addWidget(buttons)
+        self.recent.itemDoubleClicked.connect(lambda _item: self.save_button.click())
         self.target_editor.changed.connect(self._refresh_preview)
         self._refresh_preview()
 

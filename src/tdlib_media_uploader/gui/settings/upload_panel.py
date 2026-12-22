@@ -127,6 +127,13 @@ class UploadPanel(SettingsPanel):
         inputs.pop(self.profile, None)
         return inputs
 
+    def _caption_mode_box(self):
+        box = QComboBox()
+        for label, key in (("纯文本", "plain"), ("简易 Markdown", "markdown"), ("MarkdownV2", "markdown_v2")):
+            box.addItem(label, key)
+        box.currentIndexChanged.connect(self._check_dirty)
+        return box
+
     def _profile_kind(self):
         return ("video", "image", "mixed")[self.stack.currentIndex()]
 
@@ -288,6 +295,8 @@ class UploadPanel(SettingsPanel):
 
         self.video_separator = QLineEdit()
         f3.addRow("标题分隔符", self.video_separator)
+        self.video_caption_mode = self._caption_mode_box()
+        f3.addRow("新标题默认格式", self.video_caption_mode)
 
         self.video_group_mode.currentIndexChanged.connect(self._check_dirty)
         self.video_album.valueChanged.connect(self._check_dirty)
@@ -394,6 +403,8 @@ class UploadPanel(SettingsPanel):
 
         self.image_separator = QLineEdit()
         f2.addRow("标题分隔符", self.image_separator)
+        self.image_caption_mode = self._caption_mode_box()
+        f2.addRow("新标题默认格式", self.image_caption_mode)
 
         self.image_filenames = QCheckBox("Caption 包含文件名列表")
         f2.addRow("文件名列表", self.image_filenames)
@@ -476,6 +487,8 @@ class UploadPanel(SettingsPanel):
 
         self.mixed_separator = QLineEdit()
         f2.addRow("标题分隔符", self.mixed_separator)
+        self.mixed_caption_mode = self._caption_mode_box()
+        f2.addRow("新标题默认格式", self.mixed_caption_mode)
 
         self.mixed_sort.currentIndexChanged.connect(self._check_dirty)
         self.mixed_album.valueChanged.connect(self._check_dirty)
@@ -558,6 +571,7 @@ class UploadPanel(SettingsPanel):
         self.video_group_title.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_GROUP_TITLE", True)))
         self.video_filenames.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_FILENAMES", False)))
         self.video_filename_numbers.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS", True)))
+        self.video_caption_mode.setCurrentIndex(max(0, self.video_caption_mode.findData(_cfg("VIDEO_CAPTION_MODE", "plain"))))
         self.video_separator.setText(str(_cfg("VIDEO_ALBUM_CAPTION_SEPARATOR", " · ")))
         self.video_thumbnail.setChecked(bool(_cfg("VIDEO_GENERATE_THUMBNAIL", True)))
         self.video_thumbnail_timestamp.setValue(
@@ -586,6 +600,7 @@ class UploadPanel(SettingsPanel):
         self.image_group_mode.setCurrentIndex(max(0, idx))
         self.image_album.setValue(int(_cfg("IMAGE_ALBUM_SIZE", 10)))
         self.image_numbering.setChecked(bool(_cfg("IMAGE_ALBUM_NUMBERING", True)))
+        self.image_caption_mode.setCurrentIndex(max(0, self.image_caption_mode.findData(_cfg("IMAGE_CAPTION_MODE", "plain"))))
         self.image_separator.setText(str(_cfg("IMAGE_ALBUM_CAPTION_SEPARATOR", " · ")))
         self.image_filenames.setChecked(bool(_cfg("IMAGE_CAPTION_INCLUDE_FILENAMES", False)))
         self.image_validate_media.setChecked(
@@ -600,6 +615,7 @@ class UploadPanel(SettingsPanel):
         self.mixed_group_title.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_GROUP_TITLE", True)))
         self.mixed_filenames.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_FILENAMES", False)))
         self.mixed_filename_numbers.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS", True)))
+        self.mixed_caption_mode.setCurrentIndex(max(0, self.mixed_caption_mode.findData(_cfg("MIXED_CAPTION_MODE", "plain"))))
         self.mixed_separator.setText(str(_cfg("MIXED_ALBUM_CAPTION_SEPARATOR", " · ")))
         self.mixed_thumbnail.setChecked(bool(_cfg("MIXED_GENERATE_THUMBNAIL", True)))
         self.mixed_thumbnail_timestamp.setValue(
@@ -631,6 +647,7 @@ class UploadPanel(SettingsPanel):
             "video_filenames": self.video_filenames.isChecked(),
             "video_filename_numbers": self.video_filename_numbers.isChecked(),
             "video_separator": self.video_separator.text(),
+            "video_caption_mode": self.video_caption_mode.currentData(),
             "video_thumbnail": self.video_thumbnail.isChecked(),
             "video_thumbnail_timestamp": self.video_thumbnail_timestamp.value(),
             "video_validate_media": self.video_validate_media.isChecked(),
@@ -640,6 +657,7 @@ class UploadPanel(SettingsPanel):
             "image_album": self.image_album.value(),
             "image_numbering": self.image_numbering.isChecked(),
             "image_separator": self.image_separator.text(),
+            "image_caption_mode": self.image_caption_mode.currentData(),
             "image_filenames": self.image_filenames.isChecked(),
             "image_validate_media": self.image_validate_media.isChecked(),
             "mixed_sort": self.mixed_sort.currentData(),
@@ -648,6 +666,7 @@ class UploadPanel(SettingsPanel):
             "mixed_filenames": self.mixed_filenames.isChecked(),
             "mixed_filename_numbers": self.mixed_filename_numbers.isChecked(),
             "mixed_separator": self.mixed_separator.text(),
+            "mixed_caption_mode": self.mixed_caption_mode.currentData(),
             "mixed_thumbnail": self.mixed_thumbnail.isChecked(),
             "mixed_thumbnail_timestamp": self.mixed_thumbnail_timestamp.value(),
             "mixed_validate_media": self.mixed_validate_media.isChecked(),
@@ -706,6 +725,7 @@ class UploadPanel(SettingsPanel):
             ("video", "caption_include_filenames"): self.video_filenames.isChecked(),
             ("video", "caption_include_filename_numbers"): self.video_filename_numbers.isChecked(),
             ("video", "album_caption_separator"): self.video_separator.text(),
+            ("video", "caption_mode"): self.video_caption_mode.currentData(),
             ("video", "generate_thumbnail"): self.video_thumbnail.isChecked(),
             ("video", "thumbnail_timestamp_seconds"): round(
                 self.video_thumbnail_timestamp.value(),
@@ -721,6 +741,7 @@ class UploadPanel(SettingsPanel):
             ("image", "album_size"): self.image_album.value(),
             ("image", "album_numbering"): self.image_numbering.isChecked(),
             ("image", "album_caption_separator"): self.image_separator.text(),
+            ("image", "caption_mode"): self.image_caption_mode.currentData(),
             ("image", "caption_include_filenames"): self.image_filenames.isChecked(),
             ("image", "verify_all_images_before_upload"): self.image_validate_media.isChecked(),
         })
@@ -732,6 +753,7 @@ class UploadPanel(SettingsPanel):
             ("mixed", "caption_include_filenames"): self.mixed_filenames.isChecked(),
             ("mixed", "caption_include_filename_numbers"): self.mixed_filename_numbers.isChecked(),
             ("mixed", "album_caption_separator"): self.mixed_separator.text(),
+            ("mixed", "caption_mode"): self.mixed_caption_mode.currentData(),
             ("mixed", "generate_thumbnail"): self.mixed_thumbnail.isChecked(),
             ("mixed", "thumbnail_timestamp_seconds"): round(
                 self.mixed_thumbnail_timestamp.value(),

@@ -26,14 +26,16 @@ NAV_ITEMS = (
     ("概览", "dashboard", "dashboard"),
     ("媒体上传", "upload", "upload"),
     ("任务中心", "task", "task"),
+    ("消息管理", "messages", "telegram"),
     ("未确认上传", "inflight", "inflight"),
     ("历史记录", "history", "history"),
     ("设置与诊断", "settings", "settings"),
 )
 
-#: Routes grouped for the sidebar, preserving the historic row order.
+#: Keep route order in sync with the stack in MainWindow.
 NAV_GROUPS = (
-    ("工作区", (("dashboard", "概览", "dashboard"), ("upload", "媒体上传", "upload"), ("task", "任务中心", "task"))),
+    ("工作区", (("dashboard", "概览", "dashboard"), ("upload", "媒体上传", "upload"), ("task", "任务中心", "task"),
+               ("messages", "消息管理", "telegram"))),
     ("核对与记录", (("inflight", "未确认上传", "inflight"), ("history", "历史记录", "history"))),
     ("系统", (("settings", "设置与诊断", "settings"),)),
 )

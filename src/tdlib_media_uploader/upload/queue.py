@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 from ..config.snapshot import FrozenConfig, snapshot_config
 from ..core.album import CaptionLimitError, format_upload_caption
+from ..telegram.rich_text import parse_caption, validate_entities
 from ..core.filesystem import stable_path
 from ..core.identity import validate_send_target
 from ..core.models import AlbumPlan, BatchStatus, FAILURE_STAGES, FileSnapshot, MediaItem, ScanResult
@@ -146,6 +147,7 @@ def _plan_record(plan: AlbumPlan) -> dict:
         "group_label": plan.group_label,
         "number": plan.number,
         "caption": plan.caption,
+        **({"caption_entities": _encode(plan.caption_entities)} if plan.caption_entities else {}),
         "items": [_item_record(item) for item in plan.items],
         "pending": [index for index, item in enumerate(plan.items) if str(item.path) in pending],
     }
@@ -165,8 +167,10 @@ def _read_plan(raw, kind, root, target) -> AlbumPlan:
         or any(kind != "mixed" and item.media_kind != kind for item in items)
     ):
         raise ValueError("任务包含无效的 Album")
+    entities = raw.get("caption_entities", [])
+    validate_entities(raw["caption"], entities)
     return AlbumPlan(raw["key"], kind, root, raw["group_label"], raw["number"],
-                     items, tuple(items[index] for index in indices), raw["caption"], target)
+                     items, tuple(items[index] for index in indices), raw["caption"], target, _decode(entities))
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,10 +201,10 @@ class UploadTask:
         if preview.get("cancelled") or not preview.get("plans"):
             raise ValueError("请先完成扫描")
         captions = {
-            entry["key"]: entry["caption"]["text"]
+            entry["key"]: entry["caption"]
             for group in preview["groups"] for entry in group["album_plans"]
         }
-        captions.update(preview.get("caption_overrides", {}))
+        overrides = preview.get("caption_overrides", {})
         target = validate_send_target(dict(preview["target"]))
         settings = {
             name: value for name, value in vars(snapshot_config(config)).items()
@@ -213,16 +217,20 @@ class UploadTask:
         for plan in preview["plans"]:
             if plan.key in skipped:
                 continue
-            caption = captions.get(plan.key, plan.caption)
+            draft = captions.get(plan.key, {})
+            caption = overrides.get(plan.key, draft.get("text", plan.caption))
+            entities = ()
             if plan.pending_items:
                 try:
+                    parsed = parse_caption(caption, draft.get("custom_text", ""), draft.get("mode", "plain"))
+                    caption, entities = parsed["text"], tuple(parsed["entities"])
                     caption = format_upload_caption(
                         caption, (item.path for item in plan.pending_items),
                         include_filenames, include_numbers, account_limit=caption_limit,
                     )
                 except CaptionLimitError as exc:
                     raise CaptionLimitError(f"第 {plan.number} 组：{exc}") from exc
-            final_plans.append(replace(plan, caption=caption))
+            final_plans.append(replace(plan, caption=caption, caption_entities=entities))
         task = cls(
             str(uuid4()), kind, Path(preview["source_dir"]).absolute(), target, settings,
             tuple(final_plans),

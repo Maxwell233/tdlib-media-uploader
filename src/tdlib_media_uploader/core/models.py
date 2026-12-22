@@ -101,6 +101,7 @@ class AlbumPlan:
     pending_items: tuple[MediaItem, ...]
     caption: str
     target: Mapping[str, Any] = field(default_factory=dict)
+    caption_entities: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

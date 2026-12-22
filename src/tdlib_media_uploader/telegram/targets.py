@@ -59,6 +59,7 @@ def check_media_permissions(chat, group, media_kinds, *, channel):
 
     verified = True
     for kind, field, label in (
+        ("text", "can_send_basic_messages", "文字"),
         ("image", "can_send_photos", "图片"),
         ("video", "can_send_videos", "视频"),
     ):
@@ -92,7 +93,7 @@ class TargetDirectory:
     def chats(self, query, *, target_mode):
         from .tdlib_common import TDLibError
 
-        if target_mode not in {"channel", "forum_topic"}:
+        if target_mode not in {"channel", "forum_topic", "supergroup", "chat"}:
             raise ValueError(f"未知 Telegram 目标类型：{target_mode}")
         channels_only = target_mode == "channel"
         query = query.strip()
@@ -122,12 +123,15 @@ class TargetDirectory:
                 if by_id and chat.get("id") != chat_id:
                     continue
                 chat_type = chat.get("type") or {}
+                if target_mode == "chat" and chat_type.get("@type") in {"chatTypePrivate", "chatTypeBasicGroup"}:
+                    choices.append((chat_id, str(chat.get("title") or chat_id)))
+                    continue
                 if chat_type.get("@type") != "chatTypeSupergroup":
                     continue
                 channel = chat_type.get("is_channel") is True
                 if channel != channels_only:
                     continue
-                if channel or self._supergroup(chat_type).get("is_forum") is True:
+                if channel or target_mode in {"supergroup", "chat"} or self._supergroup(chat_type).get("is_forum") is True:
                     choices.append((chat_id, str(chat.get("title") or chat_id)))
             except TDLibError as exc:
                 if exc.code not in {400, 403, 404}:

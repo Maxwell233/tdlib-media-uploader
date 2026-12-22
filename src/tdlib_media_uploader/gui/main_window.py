@@ -213,7 +213,13 @@ class MainWindow(QMainWindow):
         self.upload_hub = UploadHubPage(self.video_page, self.image_page, self.mixed_page)
         self.task_page = TaskPage()
         self.inflight_page = InflightPage(load_on_init=False)
+        from .pages.messages import MessagesPage
+
         self.history_page = HistoryPage()
+        self.messages_page = MessagesPage(self)
+        messages_scroll = QScrollArea()
+        messages_scroll.setWidgetResizable(True)
+        messages_scroll.setWidget(self.messages_page)
         self.settings_page = SettingsPage(
             can_save=self._can_change_configuration, preferences=self.nav_sidebar.preferences,
         )
@@ -229,11 +235,13 @@ class MainWindow(QMainWindow):
             "image": 1,
             "mixed": 1,
             "task": 2,
-            "inflight": 3,
-            "history": 4,
-            "settings": 5,
+            "messages": 3,
+            "inflight": 4,
+            "history": 5,
+            "settings": 6,
         }
-        for page in (self.home, self.upload_hub, self.task_page, self.inflight_page, self.history_page, self.settings_page):
+        for page in (self.home, self.upload_hub, self.task_page, messages_scroll, self.inflight_page,
+                     self.history_page, self.settings_page):
             self.stack.addWidget(page)
         root.addWidget(self.stack, 1)
 
@@ -646,7 +654,8 @@ class MainWindow(QMainWindow):
 
     def _update_disconnect_button(self):
         self.task_page.disconnect_button.setEnabled(
-            self.worker is None and self.telegram_session.connection_state not in {"disconnected", "closing"}
+            self.worker is None and self.messages_page.worker is None
+            and self.telegram_session.connection_state not in {"disconnected", "closing"}
         )
 
     @Slot(str)
@@ -915,7 +924,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("上传任务已加入队列，可继续扫描")
 
     def _can_start_queue(self):
-        if self._cache_clear_worker is not None or self._target_editor_open:
+        if self._cache_clear_worker is not None or self._target_editor_open or self.messages_page.worker:
             return False
         from ..telegram.tdlib_common import TDJsonClient
 
@@ -1077,6 +1086,8 @@ class MainWindow(QMainWindow):
         if self._close_after_upload:
             self._close_after_upload = False
             QTimer.singleShot(0, self.close)
+        elif success and not self.queue.write_blocked and self.queue.newly_confirmed and not self.queue.closing:
+            self.messages_page.after_upload(task.target)
 
     @Slot(object, bool)
     def _reconcile_inflight(self, record: object, sent: bool):
@@ -1151,6 +1162,9 @@ class MainWindow(QMainWindow):
                 page.status_label.setText(sync_message)
 
     def _cache_operation_allowed(self) -> bool:
+        if self.messages_page.worker:
+            self.statusBar().showMessage("请等待消息管理任务结束")
+            return False
         if self._target_check_worker is not None:
             self.statusBar().showMessage("请等待目标验证结束再清理缓存")
             return False
@@ -1316,6 +1330,9 @@ class MainWindow(QMainWindow):
         self.settings_page.open_upload_parameters(kind)
 
     def _can_change_configuration(self):
+        if self.messages_page.worker:
+            self.statusBar().showMessage("请等待消息管理任务结束")
+            return False
         if self._cache_clear_worker is not None:
             self.statusBar().showMessage("请等待缓存清理结束，或先取消清理")
             return False
@@ -1344,6 +1361,13 @@ class MainWindow(QMainWindow):
                 worker.request_stop()
 
     def closeEvent(self, event):
+        if self.messages_page.worker:
+            self.messages_page.cancel()
+            self.queue.closing = True
+            self.messages_page.worker.finished.connect(self.close, Qt.ConnectionType.QueuedConnection)
+            self.statusBar().showMessage("正在停止消息管理任务，等待当前请求确认后退出")
+            event.ignore()
+            return
         if self._target_check_worker is not None:
             self._close_after_target_check = True
             self._target_check_worker.request_stop()

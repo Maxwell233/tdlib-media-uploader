@@ -428,6 +428,11 @@ class UploadEngine:
             raise TypeError("UploadEngine 需要 sender.send() 或 sender.send_contents()")
 
         metadata = context.metadata
+        if plan.caption_entities and contents:
+            from ..telegram.rich_text import formatted
+
+            # All three pipelines attach the frozen caption to the first actual media item.
+            contents = ({**contents[0], "caption": formatted(plan.caption, plan.caption_entities)}, *contents[1:])
         return _call_supported(
             function,
             (tuple(contents),),
