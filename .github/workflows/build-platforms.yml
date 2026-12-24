@@ -193,7 +193,7 @@ jobs:
           $distDir = Join-Path $projectDir "dist\TDLib Media Uploader"
           $exePath = Join-Path $distDir "TDLib Media Uploader.exe"
           if (-not (Test-Path -LiteralPath $exePath)) { throw "找不到构建后的 EXE：$exePath" }
-          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md", "README.md", "README.zh-CN.md", "CHANGELOG.md")) {
+          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md", "README.md", "README.en.md", "CHANGELOG.md")) {
             Copy-Item -LiteralPath (Join-Path $projectDir $noticeName) -Destination (Join-Path $distDir $noticeName) -Force
           }
           $zipPath = Join-Path $projectDir "dist\TDLib.Media.Uploader-v$version-windows-x64.zip"
@@ -218,7 +218,7 @@ jobs:
             throw "Windows EXE does not contain an extractable embedded icon resource"
           }
           $embeddedIcon.Dispose()
-          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md", "README.md", "README.zh-CN.md", "CHANGELOG.md")) {
+          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md", "README.md", "README.en.md", "CHANGELOG.md")) {
             $notice = "dist\TDLib Media Uploader\$noticeName"
             if (-not (Test-Path -LiteralPath $notice)) {
               throw "License/attribution manifest not found: $notice"
@@ -519,7 +519,7 @@ jobs:
           FFPROBE_OUTPUT="$("$PACKAGED_FFPROBE" -version 2>&1)"
           [[ "$FFPROBE_OUTPUT" != *"--enable-gpl"* && "$FFPROBE_OUTPUT" != *"--enable-nonfree"* ]]
           [[ "$(file -b "$PACKAGED_FFPROBE")" == *"arm64"* ]]
-          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.zh-CN.md CHANGELOG.md; do
+          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.en.md CHANGELOG.md; do
             cp "$PROJECT_DIR/$notice" "$APP_PATH/Contents/Resources/$notice" 2>/dev/null || cp "$PROJECT_DIR/$notice" "$APP_PATH/$notice"
           done
 
@@ -530,7 +530,7 @@ jobs:
           mkdir -p "$DMG_STAGE_DIR"
           cp -R "$APP_PATH" "$DMG_STAGE_DIR/"
           ln -s /Applications "$DMG_STAGE_DIR/Applications"
-          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.zh-CN.md CHANGELOG.md; do cp "$PROJECT_DIR/$notice" "$DMG_STAGE_DIR/"; done
+          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.en.md CHANGELOG.md; do cp "$PROJECT_DIR/$notice" "$DMG_STAGE_DIR/"; done
           [[ ! -f "$FFMPEG_STAGE_DIR/BUILD_INFO.txt" ]] || cp "$FFMPEG_STAGE_DIR/BUILD_INFO.txt" "$DMG_STAGE_DIR/FFMPEG_BUILD_INFO.txt"
           for attempt in 1 2 3 4 5; do
             rm -f "$DMG_PATH"
@@ -567,7 +567,7 @@ jobs:
           file "$FFPROBE" | grep -q arm64
           "$FFPROBE" -version | tee ffprobe-version.txt
           ! grep -q -- "--enable-gpl\|--enable-nonfree" ffprobe-version.txt
-          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.zh-CN.md CHANGELOG.md; do
+          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.en.md CHANGELOG.md; do
             test -f "$APP/Contents/Resources/$notice" || test -f "$APP/$notice"
           done
           DMG="$(find dist -maxdepth 1 -type f -name 'TDLib.Media.Uploader-v*-macos-arm64.dmg' -print -quit)"

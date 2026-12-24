@@ -1,151 +1,242 @@
 # TDLib Media Uploader
 
-**English** · [简体中文](README.zh-CN.md)
+**简体中文** · [English](README.en.md)
 
-Upload videos and photos from a local folder, NAS or SMB share to a Telegram channel or forum topic. Preview albums, edit captions and schedule the queue before sending. The app uses TDLib directly and works without Telegram Desktop.
+把本地或 SMB/NAS 目录中的视频和图片批量上传到 Telegram 超级群话题或频道。上传由内置 TDLib 完成，无需打开 Telegram Desktop。支持逐组预览和编辑标题、后台扫描、持久化任务队列、断点恢复与独立代理。
 
-[Download the latest release](https://github.com/Maxwell233/tdlib-media-uploader/releases/latest) · [All releases](https://github.com/Maxwell233/tdlib-media-uploader/releases) · [Changelog (简体中文)](CHANGELOG.md)
+**[下载最新版](https://github.com/Maxwell233/tdlib-media-uploader/releases/latest)** · [历次发布](https://github.com/Maxwell233/tdlib-media-uploader/releases) · [更新记录](CHANGELOG.md)
 
-[Quick start](#quick-start) · [Albums](#albums-and-captions) · [Scheduling](#scheduling-and-background-uploads) · [Recovery](#recovery-and-duplicate-prevention) · [Messages](#message-indexes-and-caption-edits) · [Backups](#data-and-backups) · [Development](#development)
+[安装与登录](#安装与登录) · [扫描和预览](#扫描和预览) · [消息管理](#消息管理) · [媒体规则](#媒体规则) · [队列与恢复](#队列与恢复) · [配置与性能](#配置与性能) · [数据备份与维护](#数据备份与维护) · [开发与构建](#开发与构建)
 
-## Quick start
+## 切换语言
 
-| Platform | Installation |
+从 2.2.0 开始，中文系统默认使用简体中文，其他系统默认使用英文。点击窗口右下角的语言菜单，选择“简体中文”、“English”或“跟随系统”。在“任务中心 → 更多”或托盘右键菜单中选择“完全退出”，重新打开程序后生效。英文界面对应的退出选项为 **Exit app**。切换语言不会翻译已有的文件名、用户标题或 Telegram 消息。
+
+## 安装与登录
+
+| 平台 | 安装方式 |
 | --- | --- |
-| Windows x64 | Extract the entire ZIP into a writable folder and run `TDLib Media Uploader.exe`. |
-| macOS 14+ on Apple silicon | Open the arm64 DMG and drag the app into Applications. The build is unsigned and has no Apple notarization. Gatekeeper may prompt on first launch. |
-| Debian 12 or 13 desktop, amd64 | Install the DEB with APT and start the app from the desktop menu. |
+| Windows x64 | 下载 ZIP，完整解压到可写目录，运行 `TDLib Media Uploader.exe`。 |
+| macOS 14 及以上，Apple Silicon | 下载 arm64 DMG，把 `TDLib Media Uploader.app` 拖到“应用程序”。 |
+| Debian 12、13 桌面版，仅 amd64 | 下载 `linux-amd64.deb` 结尾的安装包，使用 APT 安装后从应用菜单启动。 |
 
-Packages include Python, TDLib, LGPL FFmpeg and FFprobe. Download the package and `SHA256SUMS` from the same release. Compare the digest using `Get-FileHash <file> -Algorithm SHA256` in PowerShell or `shasum -a 256 <file>` on macOS. On Debian, run the following in a folder containing just the downloaded package and checksum file. Verify that your DEB is marked `OK` before installing.
+安装包内置运行环境、LGPL FFmpeg 和 FFprobe，无需另装 Python。用户运行入口是发布包，源码用于开发、离线测试和构建。macOS 包未配置 Apple Developer 签名和公证，首次启动可能出现 Gatekeeper 提示。发布包支持 `--self-test`，首次登录前即可检查资源、数据目录写权限、TDLib 路径和内置媒体工具。
+
+从本仓库的 Releases 下载文件并核对 `SHA256SUMS`。Windows 可用 PowerShell 的 `Get-FileHash <文件名> -Algorithm SHA256`，macOS 可用 `shasum -a 256 <文件名>`，将结果与清单中同名文件的摘要比较。Debian 在下载目录执行 `sha256sum --ignore-missing -c SHA256SUMS`，确认所选 DEB 文件名后显示 `OK`。
+
+**Debian 安装**　从同一版 [GitHub Release](https://github.com/Maxwell233/tdlib-media-uploader/releases/latest) 下载 DEB 和 `SHA256SUMS`，放在独立目录中。按上面的步骤核对 DEB 校验值，确认通过后执行以下命令。
 
 ```bash
-sha256sum --ignore-missing -c SHA256SUMS
 sudo apt install ./TDLib.Media.Uploader-v*-linux-amd64.deb
 tdlib-media-uploader --self-test
 tdlib-media-uploader
 ```
 
-All packages support `--self-test` without signing in. On minimal Debian desktops, install `fonts-noto-cjk` to display Chinese. Optional ExifTool support is available through `libimage-exiftool-perl`. Removing the app with `sudo apt remove tdlib-media-uploader` keeps your personal data.
+应用以普通用户身份运行。最小化桌面环境请安装 `fonts-noto-cjk` 以显示中文。可选安装 `libimage-exiftool-perl`，默认路径下没有本地副本时，程序会使用 `/usr/bin/exiftool`。卸载可执行 `sudo apt remove tdlib-media-uploader`，个人数据仍保留在用户目录。
 
-### Language in 2.2.0
+1. 在“设置与诊断 → Telegram”填写并保存 API ID 和 API Hash。凭据可从 [Telegram 开发者页面](https://my.telegram.org/) 获取。
+2. 打开“媒体上传”，选视频、图片或混合模式，再选择目录。三种模式可通过“修改目标”分别设置上传目标。
+3. 在“修改目标”中点选最近目标，或直接点击“查找频道”或“查找群组和话题”，按提示登录 Telegram。支持按名称或完整的负数 Chat ID 查找。群组需启用话题，打开后可按名称搜索话题或加载更多。离线时也可以使用最近目标或手动填写 ID。核对名称和 ID 后点击“保存目标”。最近目标和常用群组支持本地筛选，按回车定位匹配项，点击“在线搜索”才会查询 Telegram。在线列表只显示部分结果。重新选择同一目标会保留扫描结果，切换目标后需重新扫描，已入队任务不受影响。Telegram 首次登录可能要求手机号、验证码、两步验证密码或通过已登录设备确认。
+4. 扫描目录，核对分组、文件和标题，然后点击“加入上传队列”。确认窗口会显示目标名称（如已识别）、ID 和验证状态。任务中心显示发送进度、速度、剩余时间和日志。
 
-The interface defaults to Simplified Chinese on Chinese-language systems and English elsewhere. Use the language menu at the bottom right to choose **English**, **简体中文** or the system default. Select **Exit app** and reopen the app to apply your choice. Hiding the window to the tray keeps the current session running.
+在群组话题列表中可点击“创建话题”，用当前登录账号在 Telegram 直接创建。创建成功后应用会自动选中新话题，回到“修改目标”点击“保存目标”即可使用。
 
-### Send your first album
+登录后，概览、侧栏和查找目标窗口会显示当前账号的姓名和 @用户名。账号没有用户名时显示用户 ID。连续任务共用已登录的 TDLib 会话。网络中断时，队列等待连接恢复后再提交新的 Album。空闲时可在任务中心点击“断开 Telegram”。
 
-1. Get an API ID and API hash from [my.telegram.org](https://my.telegram.org/). Enter them in **Settings → Telegram** and click **Save changes**.
-2. Open **Upload**, choose Videos, Photos or Mixed media, then browse to your folder. Each mode can use a separate target.
-3. Click **Change target**. Find a channel or a group with topics enabled. Sign in when prompted using your phone number, login code and any additional verification Telegram requests. Double-click a group to view its topics, then double-click a topic to select it. Check the name and ID before saving.
-4. Click **Scan**. Review the file order and captions. Double-click an album to edit its caption. Skip any albums you want to leave out.
-5. Click **Upload now** or **Add to queue**. Verify the destination and sending account in the confirmation dialog. **Queue** shows progress, speed, estimated time remaining and logs.
+## 扫描和预览
 
-You can filter recent targets and pinned groups locally. Use **Search online** to query Telegram or enter the full negative chat ID for an exact match. If you have permission, **New topic** creates a real Telegram topic immediately after confirmation. Changing targets requires a new scan. Existing queued tasks keep their original destinations.
+- 图片默认按“媒体组 → 文件”预览。按天或按月分组后，预览会在媒体组上方显示日期或月份。视频按月份分组时为“月份 → 媒体组 → 文件”。混合上传为“文件夹 → 媒体组 → 文件”。展开媒体组时加载文件行，悬停标题或状态可查看完整说明。
+- 搜索可匹配所有媒体组中的文件名、路径和标题，包括尚未展开的组。“只看待上传”隐藏已完成、已跳过及本次排除的条目。**筛选仅改变视图，入队范围由原有清单和排除操作决定。**
+- 双击组标题或点击“编辑标题”，可以修改标题并实时预览入队时保存的 Caption。附加的文件名只来自待上传成员。扫描时若已读取账号上限，预览使用该上限。上限未知时，自动附加文件名按 1,024 字符计算，手写标题在发送前按实际账号上限核对。
+- 用“跳过该组 / 恢复该组”排除或恢复本次要入队的 Album。预览会同时保留真实投递状态，例如“失败 · 已排除”。已经入队的任务、上传断点和未确认保护记录照常有效。
+- 上传时仍可扫描其他目录、编辑标题和入队。同一时间最多运行一次扫描和一次上传。更改来源或目标后请重新扫描并核对预览。
 
-## Albums and captions
+侧栏按钮切换深浅主题，偏好在下次启动时恢复。程序成功解析 Telegram 目标后会缓存群组和话题名称。显示名称用于辨识目标，发送依据仍是 Chat ID 和话题 ID。
 
-| Mode | Folder layout | Grouping |
-| --- | --- | --- |
-| Videos | Scan the folder and its descendants | By month or fixed count |
-| Photos | Scan the folder and its descendants | By count, day or month |
-| Mixed media | Place files inside first-level subfolders | One series per subfolder, preserving photo and video order |
+### 富文本标题和目标选择
 
-An album holds 1–10 files. A single remaining item is sent as one message. In mixed mode, files directly in the root are ignored. Natural sorting places `Day2/clip9.mp4` before `Day2/clip10.mp4`. For capture-time sorting, photos use EXIF capture time, then digitization time, then file modification time.
+在“设置与诊断 → 上传参数”选择新标题默认格式，可随各模式的上传方案保存。双击媒体组后，可单独指定追加文字的格式。自动生成的基础标题、分隔符和文件名保持纯文本。简易 Markdown 使用 `**粗体**`、`__斜体__`。MarkdownV2 使用 `*粗体*`、`_斜体_`、`__下划线__`，支持引用、剧透、代码块和自定义表情。选中普通文字点击“转义”可处理保留符号。自定义表情需提供有效 ID，预览显示静态占位符，发送受账号权限限制。
 
-The first item actually sent carries the caption. You can append a numbered list of filenames without their last extension. New 2.2.0 tasks regenerate that list on partial retries. Custom text supports plain text, basic Markdown and MarkdownV2. Use **Escape** for literal reserved characters. The preview uses a static placeholder for custom emoji. Telegram account limits are checked before sending.
+查找目标时，单击高亮，双击群组打开话题列表，双击频道或话题返回所选目标。上传目标窗口可再核对并保存。双击该窗口内的最近目标会直接保存。
 
-Under **Settings → Upload**, save named profiles for each media mode. Select a profile, save changes and rescan. Profiles affect processing, sorting and grouping. They leave the target, shared preparation settings and queued tasks unchanged.
+## 2.2.0 使用说明
 
-### Video and photo processing
+- 点击右下角“收至托盘”可在后台继续上传和定时调度。点击托盘图标恢复窗口，右键菜单可暂停后续任务、继续队列或完全退出。默认关闭窗口会退出程序。可在“任务中心 → 更多”勾选“关闭窗口时收至托盘”，下次启动仍生效。系统托盘不可用时，勾选后的关窗操作会改为普通最小化。“完全退出”和“队列全部成功后退出”仍会执行安全退出流程。需要登录或确认发送账号时窗口会自动恢复。后台运行不会唤醒休眠中的电脑。
 
-- **Video** accepts MP4, MOV, M4V, MKV, AVI, TS, MTS and M2TS by default. FFprobe checks the actual media. Compatible H.264 and HEVC files in native containers can upload directly. The default `remux` policy tries to copy compatible streams into a temporary MP4 without re-encoding. Choose `original` for direct uploads only. Playback support depends on the receiving client.
-- **Video size** is checked against the file being sent. The app uses limits of 2,097,152,000 bytes for standard accounts and 4,194,304,000 bytes for Premium. Sign in to verify eligibility for larger files.
-- **Dates and thumbnails** use optional [ExifTool](https://exiftool.org/), media creation dates and modification times. Disable video date lookup for filename ordering and fixed-size groups. The default thumbnail time is 1.00 seconds. Video and mixed modes have separate settings.
-- **Photos** support JPEG, PNG, static WebP, BMP and TIFF. The app checks a 10 MiB size limit, a combined width and height of 10,000 pixels and a maximum aspect ratio of 20. When needed, it creates compatible copies targeting a 2,560-pixel long edge and 9.5 MiB. Transparent areas default to white. Very wide or tall images are padded unless you set `extreme_aspect_policy = "skip"`. Animated images are not flattened automatically.
+入队确认时点“定时加入”，或选择等待中的任务，再点“任务中心 → 更多 → 定时上传与优先级”。最早启动时间只生效一次。每日时段按电脑本地时间计算，可以跨午夜，起止时间相同表示全天。任务按优先级和队列顺序启动，未到时间的任务会让其他可运行任务先执行。时段结束时请求安全停止，等待当前组完成，正常暂停的任务下一时段自动继续。发送结果未知或失败时仍须人工处理。应用需保持运行、机器唤醒且队列未暂停，重启应用后需继续队列。已登录的任务绑定当前账号，离线入队和未绑定的旧任务在首次执行时要求手动确认登录账号，切换账号后原任务会停止。无人值守前请先登录并确认账号。
 
-Original files are preserved. Older configurations retain their extension lists. Compare them with the [configuration template](resources/default_config.toml) and avoid overlapping photo and video extensions.
+打包版可用启动参数 `--account-id=123456789` 指定独立账号。请换成真实 Telegram 数字用户 ID。独立配置、会话、任务、历史和缓存位于 `data/accounts/用户ID/`，首次使用需要重新配置和登录。未带参数时沿用原 data 目录，不自动迁移旧数据。
 
-## Scheduling and background uploads
+“更多”菜单还可选择队列全部成功后退出，仅对本次运行生效。Windows 可在启动上传前开启上传期间避免系统休眠。定时计划不会唤醒电脑，也不会重复扫描来源目录。
 
-Choose **Schedule…** when adding a task or **Queue → More → Schedule & priority** for a waiting task. Set an earliest start, a daily window and a priority. Times use the computer’s local clock. A window can cross midnight, and equal start and end times mean all day.
+可按文件名或目标 ID 搜索上传历史。双击历史记录，在详情中选择文件并打开 Telegram 消息或复制链接。需要已连接的空闲会话和相应权限。旧历史和缺少消息 ID 的记录无法跳转。
 
-The highest-priority eligible task runs first. Ties follow queue order. At the end of a window the app requests a safe stop and resumes in the next window if delivery is confirmed. A schedule applies to the queued files. It does not rescan the folder or wake a sleeping computer.
+消息管理每页显示 300 组，勾选和全选跨页生效，预览时再读取链接。多页目录中途停止后，在操作记录选择“核对并续发”。未收到回执时，先到 Telegram 核对，再粘贴 t.me 消息链接或输入 TDLib 消息 ID 回读。仅在确定没有发送时才选择重新发送。升级前请备份完整 data 目录，含新调度信息的队列不建议降级使用。
 
-- **Hide to tray** keeps uploads and timers running. Click the tray icon to restore the window. Right-click for queue controls and **Exit app**.
-- **Queue → More → Close to tray** saves your preference. With this enabled, closing the window minimizes it if no tray is available. Sign-in and first-time account confirmation bring the window back.
-- Keep the computer awake and the queue running. On Windows you can prevent sleep during uploads. **Exit on success** applies only to the current session.
-- A task created offline requires manual confirmation of the account on first run. For unattended uploads, sign in before queuing. Use `--account-id=123456789` with your own numeric Telegram ID to isolate settings, sessions and tasks under `data/accounts/<id>/`. Existing data is not moved.
+## 消息管理
 
-## Recovery and duplicate prevention
+1. 在“选择来源”里登录并选择频道、超级群或话题。按最近 N 组、日期范围或全部历史扫描。按本地时区和组内第一条消息的发送日期归类，扫描只读取消息元数据。上传和消息管理任务共用一个登录会话，按顺序运行。
+2. 在“目录生成”中筛选媒体和标题。默认每组取首个非空标题的第一行，含剧透的标题使用占位文字。无标题时可使用文件名、日期与消息 ID 或跳过。可双击修改目录显示文字，这不会修改原消息。需要每条消息单独跳转时，在扫描前勾选“按单条消息”。
+3. “条目模板”支持 `{index}`、`{title}`、`{date}`、`{filename}`、`{video_count}`、`{photo_count}`、`{duration}`、`{topic}` 和 `{link}`。整条文字均可点击。选择原会话、频道、超级群、话题或普通会话，核对预览后发布。超过长度上限或每页 100 个链接时，按完整条目分页。私有链接不会授予访问权限，跨会话发布前请检查标题是否适合分享。
+4. “更新已有目录”用本次勾选内容替换所选目录。若新页数减少，不会删除旧页。“操作记录 → 增量更新”仅合并扫描时最新一组之后的新增媒体，保留旧条目。原消息标题有变化时，请重新扫描并替换。自动更新只支持原会话或原话题，开启后每次向此处上传成功，按已保存的媒体和标题筛选加入所有新增媒体，包含其他人发布的内容。自动更新需要新分页时请手动确认。
+5. “视频标题管理”只处理单条视频和完整的全视频相册。以文档发送的视频、图文混合组、缺失文件名、存在多个标题或超过上限的组均不自动修改。默认仅补空标题，可选追加或替换。文件名去除最后一个扩展名，自定义模板还可使用 `{first_filename}`、`{filenames}`、`{numbered_filenames}` 和 `\n`。相册仅编辑原有标题所在的视频，无标题时编辑第一条。
+6. “保存规则”保留当前模板和筛选。操作记录、目录内容和原标题备份保存在本机 `data/messages.sqlite3`，请同登录数据一起妥善保管。若消息在预览后被改动，程序会停止或跳过。恢复原标题前会再次核对当前内容。遇到“待核对”请先在 Telegram 检查实际结果，避免重复发布。
 
-**After restarting, review the queue and click Resume queue.** The app checks local checkpoints and Telegram delivery records before resuming.
+## 媒体规则
 
-| Action | Effect |
+### 分组、排序和标题
+
+在“设置与诊断 → 上传参数”选择视频、图片或混合模式，调整排序、分组、标题和处理选项后，点击“另存方案…”并命名。每种模式可以保存多套方案，使用同名方案可确认覆盖。选择方案后点击“保存更改”并重新扫描。切换方案时沿用当前上传目标和共享准备队列设置。已经入队的任务使用入队时的配置。
+
+图片可按拍摄时间或修改时间从旧到新、从新到旧排序。拍摄时间优先读取 EXIF 原始拍摄时间，其次读取数字化时间，缺失时使用本地文件修改时间。按天或按月分组使用排序所选的时间，按文件名排序时使用修改时间。每个日期或月份独立拆分媒体组。
+
+| 选项 | 视频 | 图片 | 混合 |
+| --- | --- | --- | --- |
+| 扫描范围 | 来源目录及子目录 | 来源目录及子目录 | 每个一级子文件夹及其子目录 |
+| 默认分组 | 按媒体日期归入月份，可改为按扫描顺序固定分组 | 按扫描顺序分组 | 每个一级子文件夹独立分组 |
+| 默认排序 | 文件修改时间 | 文件修改时间 | 文件夹和文件名自然排序 |
+| 默认标题 | 月份或 Album 编号，可隐藏组标题 | 可开启或关闭 Album 编号 | 一级文件夹名称，可追加文字 |
+
+每组可设为 1–10 个文件，超出时拆成多个 Album。剩余文件不足一组时也会发送，只有一个文件时发单条消息。标题附在组内第一条实际发送的消息上。可在标题后附文件名清单，并独立开关序号。文件名清单去掉最后一个扩展名，例如 `clip_a.mp4` 显示为 `clip_a`。
+
+自然排序逐层比较路径，连续数字按数值排序，例如 `Day2/x.10.jpg`、`Day2/x.100.jpg`、`Day10/x.1.jpg`。改用修改时间排序时，时间相同的文件仍按路径稳定排序。混合根目录直接放置的媒体会被忽略，需移动到一级子文件夹。
+
+### 视频格式与大小
+
+- 默认扩展名为 `.mp4`、`.mov`、`.m4v`、`.mkv`、`.avi`、`.ts`、`.mts`、`.m2ts`。扫描也会识别常见实际容器，准备时以 FFprobe 探测结果为准。
+- 原生 MP4、MOV、M4V 中的 H.264 或 HEVC/H.265 视频可使用原文件或本地暂存副本直传。该路径无需生成重新封装的 MP4。
+- 默认 `compatibility_policy = "remux"`。需要处理的视频会尝试用 FFmpeg 流复制为 MP4，并验证容器和音视频编码。源文件不改写，音视频不重新编码。若 MP4 无法承载原编码，任务会显示准备失败原因。成功封装也不代表 Telegram 播放端一定支持原编码。设为 `"original"` 时，仅采用兼容的原生直传路径。
+- 重新封装的副本位于 `data/cache/video_processed/<组>/`。例如 `clip.ts` 生成 `clip.mp4`，同组发生同名冲突时可用 `clip.ts.mp4` 和 `clip.avi.mp4` 区分。整组确认并保存断点后会清理已处理副本，待核对的制品可保留供恢复。
+- 程序检查实际待上传的视频大小。普通账号单文件上限为 `2,097,152,000` 字节，Premium 为 `4,194,304,000` 字节。介于两者之间的文件在登录后按账号状态复核，超过 Premium 上限的文件会提示原因。
+
+### 图片格式与大小
+
+默认支持 JPEG、PNG、静态 WebP、BMP 和 TIFF，对应 `.jpg`、`.jpeg`、`.png`、`.webp`、`.bmp`、`.tif`、`.tiff`。程序按 Telegram Photo 规则检查宽高之和不超过 `10000`、长宽比不超过 `20`、单文件不超过 `10 MiB`。需要处理时，长边目标为 `2560` 像素，压缩目标为 `9.5 MiB`。
+
+处理结果保存在缓存。BMP、TIFF 和静态 WebP 可转为 JPEG，透明区域使用配置的背景色（默认 `#FFFFFF`）。超长图片默认填充画布，可设置 `extreme_aspect_policy = "skip"` 改为跳过。动画、损坏或无法规范化的图片会显示预检结果，上传使用媒体消息类型，不会自动改为普通文件发送。
+
+升级会保留旧的 `data/config.toml`。旧配置中缺少的扩展名，可对照[配置模板](resources/default_config.toml)补入 `[video].extensions` 或 `[image].extensions`。两类扩展名需互不重复，混合模式继承这两份列表。
+
+### 日期和视频封面
+
+视频的默认日期来源依次为 EXIF、可选的媒体创建日期、文件修改时间。ExifTool 批量处理已扫描到的文件，缺少可用日期时可通过 FFmpeg 读取媒体创建日期。ExifTool 为可选工具，下载后可在“高级选项”指定路径。 [ExifTool 官网](https://exiftool.org/)
+
+- 关闭 `read_media_creation_date` 可省去媒体日期回退。默认 `missing_date_policy = "mtime"` 回退到文件修改时间，设为 `"error"` 时缺失日期会提示处理。
+- 只想按文件名上传时，关闭 `[video].read_dates`。程序会按文件名自然排序和固定数量分组，仍会记录文件快照供发送前复核。
+- 视频及混合模式的缩略图默认从 `1.00` 秒截图。可分别调整 `[video]` 和 `[mixed]` 的 `thumbnail_timestamp_seconds`，支持 `0.01` 秒精度。旧配置中混合模式缺省时继承视频值。封面缓存按截图设置区分，修改设置后会在下次准备视频时生效。
+
+## 队列与恢复
+
+任务中心顶部常驻上传进度，左侧是队列，右侧可在 Album 明细和实时日志之间切换。点击列表中的 Album 查看文件和处理原因。
+
+入队时会保存媒体配置、来源、目标、完整成员及顺序、文件大小和修改时间以及最终 Caption。暂停或排序只更新队列状态与顺序。后续草稿修改只影响新任务。执行前会重新核对源文件和断点，已确认文件会跳过。相同类型、来源和目标下，重叠的任务范围无法同时排队。
+
+Telegram 已连接时，入队前会检查目标和本批所需的图片、视频发送权限。离线或暂时无法完成查询时，任务可先入队并显示“等待验证”。准备文件前会按任务保存的目标再次验证，目标不可用或无法确认权限时会提示原因。话题关闭状态仅用于提示，发送结果由 Telegram 返回。
+
+| 操作 | 行为 |
 | --- | --- |
-| Pause queue | Prevents the next task from starting. The active task continues. |
-| Stop safely | Finishes the current send and saves the checkpoint before stopping. |
-| Interrupt | Requests immediate cancellation. Submitted messages may require manual review. |
-| Verify & resume | Rechecks the original task and outstanding files while preserving album order, captions and target. |
-| Retry album | Retries eligible failures. For partial delivery, retry only files known to have failed once their protection is cleared. |
-| Skip task | Verifies the saved manifest and delivery records before skipping unsent files. |
-| Clear finished | Removes completed and skipped tasks from the queue. |
+| 暂停队列 | 暂停启动下一项，正在执行的任务可以继续。 |
+| 安全停止 | 等当前正在发送的 Album 得到结果并保存断点后停止。正在准备、尚未提交的组不会开始发送。 |
+| 立即中断 | 尽快停止传输。已提交且结果无法确认的组会留待人工核对。 |
+| 上移、下移、置顶、移除 | 用于管理等待中的任务。 |
+| 清理已结束 | 移除队列中的已完成和已跳过任务，失败、中断和待核对任务留待处理。 |
 
-**If delivery is uncertain, check the actual Telegram chat and every file in the album first.** Open **Unconfirmed**. Choose **Mark sent** only when the album arrived, or **Allow retry** when it is safe to send the remaining items. Confirmed files keep their checkpoints. Older records with ambiguous file mappings remain protected.
+历史页统计最近 100 条执行记录中的新增确认文件和源文件大小，旧记录没有确认数据时保留原始清单信息。扫描遗漏会保留为警告，请重新扫描补齐。
 
-In **History**, search by filename, folder or target ID. Double-click a record, select a file and open the Telegram message or copy its link. This requires an idle session on the original account, access to the chat and a confirmed message ID. Older records without receipts cannot provide links.
+重启后队列默认暂停。异常退出时，程序会结合已保存断点和发送记录区分“已中断”和“待核对”。待核对任务会阻止后续任务启动。
 
-## Message indexes and caption edits
+### 失败、中断和人工核对
 
-Open **Messages → Choose source** and select a channel, supergroup or forum topic. Scan the last N groups, a date range or all history. The scan reads metadata. Links are requested when you preview selected entries. Lists show 300 rows per page and selections span filtered pages.
+1. **失败或中断，可重新验证。** 在任务中心选择“重新验证并恢复”。检查通过后任务回到原位置，保留原目标、组序和标题。点击“继续队列”后从未确认完成的文件续传。文件被替换或清单失效时，按提示重新扫描。
+2. **只处理某个 Album。** 明确在提交前失败，或整组明确被拒绝或发送失败，可选“重试该 Album”。如果部分投递成功，解除保护后可选“仅重试失败文件”。一次 Album 重试完成后，其余待发送组仍留在原任务。
+3. **存在待核对记录。** 在 Telegram 中检查实际目标与组内文件，再到“未确认上传”选择“标记为已发送”或“允许重新上传”。部分成功时，已确认文件保留断点，只会恢复尚未确认的成员。旧记录缺少可靠对应关系时会保留保护。如果磁盘源文件已经变化，人工核对可以保存结果，预览需重新扫描。
+4. **跳过整个失败或中断任务。** “跳过此任务”会先校验清单、目标、未确认记录和已确认断点。只要这些记录可验证，即使来源已离线也可以跳过。任务与历史会显示“已跳过”。
 
-### Publish an index
+恢复、跳过和核对可在后台检查。取消检查时，已经开始的持久化操作会完成。恢复或跳过后，通过“继续队列”重新开始调度。
 
-1. Filter media and captions. The default title comes from the first line of the first nonempty caption. Choose a filename, date and ID, or skip entries without titles. Double-click to edit an index title without changing the source message.
-2. Choose **Per message** before scanning if every album member needs its own link. Templates support `{index}`, `{title}`, `{date}`, `{filename}`, `{video_count}`, `{photo_count}`, `{duration}`, `{topic}` and `{link}`.
-3. Review the destination, titles and links before sending. Private links still require access to the source. Titles will be visible in the destination. Pages split at entry boundaries to respect length limits and the 100-link limit.
-4. Use **Activity → Update** for new media or rescan and replace the index when old titles change. Automatic updates work within the original chat and topic and can include matching media from other people. Approve new pages manually.
+暂时不可读的文件显示为“暂缓”。预检或发送前快照变化不会让后续文件向前补位。默认严格顺序模式可在准备失败、暂缓、提交失败或结果未确认时停下，避免后续 Album 插队。消息已经提交后的超时、断线、中断和部分成功会留待人工核对，自动重试不会绕过这层保护。
 
-If publishing stops, use **Activity → Review & resume**. For an uncertain page, check Telegram and paste its message link or TDLib message ID. Type `UNSENT` in the English interface only after confirming that the page never arrived.
+## 配置与性能
 
-### Edit video captions
+首次运行会从[配置模板](resources/default_config.toml)创建 `data/config.toml`。日常可通过“设置与诊断”编辑，配置错误时界面会提示。视频、图片和混合可分别配置 `[telegram.video]`、`[telegram.image]` 和 `[telegram.mixed]`，不单独配置时继承 `[telegram]` 的公共目标。
 
-Scan complete albums. **Video captions** supports standalone videos and video-only albums. It skips documents, mixed albums and groups with missing filenames, multiple captions or excessive caption length. Fill empty captions, append text or replace existing captions. Templates also accept `{first_filename}`, `{filenames}`, `{numbered_filenames}` and `\n`.
-
-Preview each change before applying it. Original captions and index operations are saved locally in `data/messages.sqlite3`. Use **Activity → Restore caption** to undo a change. The app checks for conflicting edits before overwriting a message.
-
-## Performance and network settings
-
-- **General** controls local staging. Use `off` for direct reads, `network` for network drives or `always` for all files. Staging copies files locally after stability checks. Checkpoints use original paths. Keep originals unchanged during direct uploads.
-- **Telegram** supports direct connections, SOCKS5, HTTP and MTProto proxies. Experimental remote pre-upload is optional.
-- **Upload** controls album preparation. Defaults allow three albums and an 8 GiB source-size budget including the active prepared album. Larger albums are prepared when their turn arrives.
-- **Advanced** controls file stability checks, local and network I/O, ExifTool batches, timeouts and retry behavior. The scanner skips symbolic links and Windows junctions.
-- Whole-album retries default to off. Telegram rate limits have a separate retry allowance. The default `pause_on_error` policy preserves order. With `skip_and_retry`, eligible failures can be retried after later albums. Uncertain sends retain duplicate protection.
-
-## Data and backups
-
-| Platform | Default location |
+| 设置入口 | 常用选项 |
 | --- | --- |
-| Windows | `data/` beside the executable |
+| 常规 | 来源目录、本地暂存模式、目录及清理周期。 |
+| Telegram | API 凭据、代理和实验性远程预上传。代理默认关闭，支持 SOCKS5、HTTP 和 MTProto。 |
+| 上传参数 | 各模式的目标、排序、分组、标题、封面和有界预取。 |
+| 高级选项 | 本地与网络 I/O 并发、文件稳定性、ExifTool 路径、处理超时、Album 重试和限流。 |
+| 存储与缓存 | 缓存上限、清理入口、数据目录和日志位置。 |
+
+SOCKS5 和 HTTP 可填写用户名和密码。MTProto 使用十六进制 Secret。
+
+### 本地暂存与预取
+
+- `[staging].mode` 可设为 `off`（默认，直接读取源文件）、`network`（仅暂存识别出的网络盘文件）或 `always`（暂存所有文件）。Windows 可使用 UNC 路径，例如 `\\server\share`。Debian 会读取当前挂载表识别 SMB、NFS 等共享目录和嵌套挂载。暂存副本默认放在 `data/cache/staging/`，断点以原始路径为准，程序只清理受管副本。启用启动清理时，若没有待恢复任务或未确认记录，会清理超过 7 天的受管暂存文件，成功后的清理可单独设置。
+- `[upload]` 默认启用预取，最多准备 3 个 Album，按源文件大小预留 8 GiB。字节预算包含正在发送的已准备组。超过整个预算的单组轮到时再准备。关闭预取后按组准备和发送。暂停或中断会回收尚未发送的预取暂存副本。
+- `[scan]` 分别设置本地和网络盘的稳定检查、间隔及 I/O 并发。默认本地并发 4、网络并发 2。扫描会跳过链接和 Windows junction，正在执行的系统文件调用返回后才会响应取消。
+- `[process]` 设置 ExifTool 批次、重试和媒体工具超时。ExifTool 默认批次 256 个，FFmpeg 封面提取默认超时 45 秒。
+
+### 限流与重试
+
+默认整组自动重试关闭。开启后，明确可重试的拒绝和整组失败共享 `max_retries` 额度，默认额外 2 次，可设置为 1–10 次。等待取 `retry_delay_seconds`（默认 1 秒）与 Telegram 要求的较大值，重试前会再次核对发送记录和文件快照。关闭整组重试时，明确的 FloodWait 仍可按 `flood_max_retries` 单独重试，默认额外 1 次。续传时，只有本次提交的剩余项均明确因限流失败，才会重试这些文件。
+
+- `queue_error_policy = "pause_on_error"` 为默认的严格顺序策略。`"skip_and_retry"` 可先处理后续 Album，再用已开启的整组重试额度中的最后一次机会处理明确失败且可重试的组。该模式下，`pause_on_unknown` 默认在遇到未确认组时暂停当前任务。设为 `false` 时可继续处理当前任务中符合条件的后续 Album，仍保留未确认保护。
+- `min_send_interval_seconds` 控制 Album 间最小发送间隔，`flood_jitter_seconds` 为限流等待附加随机间隔。任务中心显示尝试次数和倒计时，可以用安全停止或立即中断取消等待。
+- 可选的 `[tdlib].enable_preliminary_upload` 默认关闭。启用后按 `max_concurrent_file_uploads` 并发准备主照片和视频，默认并发 4，缩略图仍随消息本地发送。持续没有字节进展超过 `preliminary_wait_seconds` 时回到直传，默认 30 秒。若预上传引用被拒绝，只有确认本次提交均未送达时才会改用本地文件。提交前取消只中断预上传。
+
+直接上传期间请保持源文件不变，TDLib 会异步读取文件。对于还在写入的共享目录，启用本地暂存可在文件通过稳定检查后固定待发送副本。
+
+## 数据备份与维护
+
+| 平台 | 数据目录 |
+| --- | --- |
+| Windows | `TDLib Media Uploader.exe` 同目录下的 `data/` |
 | macOS | `~/Library/Application Support/TDLib Media Uploader/data/` |
-| Debian | `~/.local/share/tdlib-media-uploader/data/` or `$XDG_DATA_HOME/tdlib-media-uploader/data/` with an absolute XDG data path |
+| Debian | `~/.local/share/tdlib-media-uploader/data/`，设置绝对路径 `XDG_DATA_HOME` 后使用 `$XDG_DATA_HOME/tdlib-media-uploader/data/` |
 
-**Exit the app completely before copying the entire data folder.** Keep a backup before upgrading. Restore it to the equivalent location without nesting another `data/` inside. Only one instance can use a given folder. Do not open a migrated queue with an older release.
+升级或搬迁时先**完全退出应用**，再备份并复制整个 `data/` 到新安装的对应位置，避免形成 `data/data/`。2.0 通过 SQLite WAL 保存队列、上传断点、未确认记录和媒体探测缓存。首次读取时自动导入 V1.9 的 `upload_queue.json`、`state/` 和 `upload_inflight/`，原始 JSON 保留作备份。2.0.1 会自动迁移 2.0.0 的队列，保留任务顺序、标题和确认进度。迁移后的队列需要 2.0.1 或更新版本读取。登录数据库仍位于 `data/telegram/database/`。应用持有 `data/app.lock`，同一数据目录只能由一个实例使用。
 
-The app stores queue state, receipts and checkpoints in SQLite. Clearing checkpoints can make previously sent files appear pending again. Review the destination before resending. Use **Settings → Storage** for cache limits and targeted cleanup.
+```text
+data/
+├── config.toml          # 配置与代理
+├── uploader.db          # 队列、断点、未确认记录、媒体元数据
+├── telegram/
+│   ├── database/        # TDLib 登录数据库
+│   └── files/           # TDLib 文件缓存
+├── captions/            # Album 标题
+├── ui_preferences.json  # 主题偏好、Telegram 目标名称和最近目标
+├── cache/               # 封面、压缩、重新封装和暂存副本
+├── logs/                # app.log、tdlib.log
+└── history.json         # 最近 100 条任务记录
+```
 
-Keep `config.toml`, `telegram/` and backups private. The API hash and proxy credentials are stored in plain text, and the Telegram folder contains your login session. Redact credentials, local paths and target IDs before sharing logs or screenshots.
+媒体来源应与受管目录分开。清理媒体缓存仅处理可识别的制品，存在未确认记录时请先核对。目标或来源不明的旧记录需要人工确认。
 
-## Development
+各上传页的“重置断点”只清除当前媒体类型、来源目录和 Telegram 目标共同对应的断点。确认框会显示目录、目标与断点条数。“存储与缓存”可分别清理视频封面和重新封装的视频，也可清理所有缓存与断点。清理所有缓存与断点会同时清除标题、历史和处理缓存等，保留配置、登录会话及未确认保护。**清理断点后，原已确认文件可能再次显示为待上传。继续发送前请核对，避免重复上传。**
 
-Use Python 3.13, the locked tdjson 1.8.72 dependency and FFmpeg and FFprobe on your PATH. Run the offline suite from the repository root in a virtual environment using Bash.
+默认封面缓存上限为 512 MiB，压缩图片为 2048 MiB，媒体探测结果最多保留 50,000 条。封面和压缩图片会在启动及任务结算后按最近使用时间清理，待核对任务的制品可保留。缓存清理可在后台取消。
+
+`config.toml` 可能包含明文 API Hash 和代理凭据，`telegram/` 保存会话。`logs/app.log` 用于查看应用运行与失败原因，`logs/tdlib.log` 保存 TDLib 诊断。分享日志或截图前，请遮盖凭据、本地路径和目标 ID。Windows 可在“环境与许可”查看数据目录的读取权限诊断。
+
+## 开发与构建
+
+源码使用 Python 3.13 和锁定的 `tdjson 1.8.72`。将 FFmpeg 与 FFprobe 加到 `PATH`，在仓库根目录运行本地离线检查。
 
 ```bash
 python -m pip install -r requirements-build-lock.txt -r requirements-test.txt
 python -m compileall -q src tests
-PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest -q -s tests
+PYTHONPATH=src QT_QPA_PLATFORM=offscreen python -m pytest tests -q
 ```
 
-The desktop entry point is designed for packaged builds. Tests use simulated Telegram delivery and local media fixtures. See the [build workflow](.github/workflows/build-platforms.yml), [PyInstaller spec](tdlib_media_uploader.spec), [Debian builder](packaging/debian/build.sh) and [Debian smoke test](packaging/debian/smoke.sh). The app reads its version from [VERSION](VERSION).
+测试覆盖队列恢复、文件快照、模拟投递、Qt 界面和合成媒体的实际 FFmpeg 处理。离线测试和发布包的 `--self-test` 可在没有 Telegram 登录的环境运行。真实上传及对账可在打包应用中使用测试目标验证。
 
-## License
+[GitHub Actions](.github/workflows/build-platforms.yml) 在 Windows x64、macOS arm64 和 Debian amd64 上先执行离线回归和源码自检，再通过 [PyInstaller 配置](tdlib_media_uploader.spec)打包并校验媒体工具、许可、图标和包内自检。macOS 的 FFmpeg 缓存键包含源码校验和、平台、架构及构建工作流摘要，未命中时会重新编译。发布包仅包含应用及所需资源，测试、个人配置、登录数据和本地断点都留在包外。
 
-This independent community project is unaffiliated with Telegram. Original code, documentation and interface assets are licensed under [GPL-3.0-only](LICENSE). See [attribution](ATTRIBUTION) and [third-party licenses](THIRD_PARTY_LICENSES.md).
+Debian 构建使用 `python:3.13-slim-bookworm`，在干净的 amd64 容器里运行 [构建脚本](packaging/debian/build.sh)，编译固定版本的 LGPL FFmpeg，并在 Xvfb 中检查 100%、125%、150%、200% 缩放。随后使用同一份 DEB 在 Debian 12 和 13 的独立容器中执行[安装检查](packaging/debian/smoke.sh)，覆盖普通用户启动、离线自检、桌面入口、卸载与配置保留。
+
+程序从 [`VERSION`](VERSION) 读取版本号。推送 `main` 会执行构建检查，推送与版本一致的 `v` 标签会发布 Windows ZIP、macOS DMG、Debian DEB 和 `SHA256SUMS`。发布变化见[更新记录](CHANGELOG.md)。
+
+## 许可与署名
+
+本项目为独立社区项目，与 Telegram 官方无隶属关系。原创代码、文档和界面资源按 [GPL-3.0-only](LICENSE) 发布。作者署名见 [`ATTRIBUTION`](ATTRIBUTION)，各组件的许可证见[第三方许可](THIRD_PARTY_LICENSES.md)。
