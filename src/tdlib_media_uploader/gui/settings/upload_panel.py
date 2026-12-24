@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -50,9 +52,9 @@ class UploadPanel(SettingsPanel):
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.btn_video = QPushButton("视频上传参数")
-        self.btn_image = QPushButton("图片上传参数")
-        self.btn_mixed = QPushButton("混合上传参数")
+        self.btn_video = QPushButton(tr("视频上传参数"))
+        self.btn_image = QPushButton(tr("图片上传参数"))
+        self.btn_mixed = QPushButton(tr("混合上传参数"))
 
         for idx, (btn, icon_name) in enumerate(
             [(self.btn_video, "video"), (self.btn_image, "image"), (self.btn_mixed, "mixed")]
@@ -67,22 +69,22 @@ class UploadPanel(SettingsPanel):
         main_layout.addWidget(segment_card)
 
         profiles = QHBoxLayout()
-        profiles.addWidget(QLabel("参数方案"))
+        profiles.addWidget(QLabel(tr("参数方案")))
         self.profile = QComboBox()
-        self.profile.setAccessibleName("参数方案")
-        self.profile.setPlaceholderText("当前自定义参数")
-        self.profile.setToolTip("选择方案后点击“保存更改”生效。方案仅包含当前媒体类型的处理、排序和分组参数。")
+        self.profile.setAccessibleName(tr("参数方案"))
+        self.profile.setPlaceholderText(tr("当前自定义参数"))
+        self.profile.setToolTip(tr("选择方案后点击“保存更改”生效。方案仅包含当前媒体类型的处理、排序和分组参数。"))
         profiles.addWidget(self.profile, 1)
-        self.save_profile = QPushButton("另存方案…")
-        self.delete_profile = QPushButton("删除方案")
+        self.save_profile = QPushButton(tr("另存方案…"))
+        self.delete_profile = QPushButton(tr("删除方案"))
         for button in (self.save_profile, self.delete_profile):
             button.setObjectName("secondaryButton")
             profiles.addWidget(button)
         main_layout.addLayout(profiles)
 
-        shared, shared_layout = self.create_card("三种媒体共享的准备队列")
+        shared, shared_layout = self.create_card(tr("三种媒体共享的准备队列"))
         queue_form = QFormLayout()
-        self.prefetch_enabled = QCheckBox("后台准备后续 Album")
+        self.prefetch_enabled = QCheckBox(tr("后台准备后续 Album"))
         self.prefetch_slots = QSpinBox()
         self.prefetch_slots.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.prefetch_slots.setRange(1, 16)
@@ -90,9 +92,9 @@ class UploadPanel(SettingsPanel):
         self.prefetch_budget.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.prefetch_budget.setRange(1, 1_048_576)
         self.prefetch_budget.setSuffix(" MiB")
-        queue_form.addRow("并行准备", self.prefetch_enabled)
-        queue_form.addRow("准备槽位", self.prefetch_slots)
-        queue_form.addRow("准备字节预算", self.prefetch_budget)
+        queue_form.addRow(tr("并行准备"), self.prefetch_enabled)
+        queue_form.addRow(tr("准备槽位"), self.prefetch_slots)
+        queue_form.addRow(tr("准备字节预算"), self.prefetch_budget)
         shared_layout.addLayout(queue_form)
         main_layout.addWidget(shared)
 
@@ -129,7 +131,7 @@ class UploadPanel(SettingsPanel):
 
     def _caption_mode_box(self):
         box = QComboBox()
-        for label, key in (("纯文本", "plain"), ("简易 Markdown", "markdown"), ("MarkdownV2", "markdown_v2")):
+        for label, key in ((tr("纯文本"), "plain"), (tr("简易 Markdown"), "markdown"), ("MarkdownV2", "markdown_v2")):
             box.addItem(label, key)
         box.currentIndexChanged.connect(self._check_dirty)
         return box
@@ -156,25 +158,25 @@ class UploadPanel(SettingsPanel):
         self.delete_profile.setEnabled(match is not None)
 
     def _save_profile(self):
-        name, accepted = QInputDialog.getText(self, "另存方案", "为当前媒体类型的参数方案命名")
+        name, accepted = QInputDialog.getText(self, tr("另存方案"), tr("为当前媒体类型的参数方案命名"))
         if not accepted or not name.strip():
             return
         name = name.strip()
         if name in self.preferences.upload_profiles[self._profile_kind()]:
-            if QMessageBox.question(self, "覆盖方案", f"用当前参数覆盖方案“{name}”？") != QMessageBox.StandardButton.Yes:
+            if QMessageBox.question(self, tr("覆盖方案"), tr('用当前参数覆盖方案“{0}”？').format(name)) != QMessageBox.StandardButton.Yes:
                 return
         self._store_profile(name, self._profile_fields())
 
     def _delete_profile(self):
         name = self.profile.currentText()
-        if name and QMessageBox.question(self, "删除方案", f"删除方案“{name}”？") == QMessageBox.StandardButton.Yes:
+        if name and QMessageBox.question(self, tr("删除方案"), tr('删除方案“{0}”？').format(name)) == QMessageBox.StandardButton.Yes:
             self._store_profile(name, None)
 
     def _store_profile(self, name, fields):
         try:
             self.preferences.set_upload_profile(self._profile_kind(), name, fields)
         except (OSError, ValueError, RuntimeError) as error:
-            QMessageBox.warning(self, "方案保存失败", str(error))
+            QMessageBox.warning(self, tr("方案保存失败"), str(error))
             return
         self._refresh_profiles()
         if fields is not None:
@@ -210,7 +212,7 @@ class UploadPanel(SettingsPanel):
             self._match_profile(name)
             return
         self._match_profile()
-        QMessageBox.warning(self, "无法使用方案", "方案中的参数无效，请重新保存。")
+        QMessageBox.warning(self, tr("无法使用方案"), tr("方案中的参数无效，请重新保存。"))
 
     def _on_segment_clicked(self, idx: int):
         self.stack.setCurrentIndex(idx)
@@ -235,32 +237,32 @@ class UploadPanel(SettingsPanel):
         layout.setSpacing(14)
 
         # 1. Target
-        card1, l1 = self.create_card("Telegram 上传目标")
+        card1, l1 = self.create_card(tr("Telegram 上传目标"))
         self.video_target_editor = TelegramTargetEditor("video", self)
         self.video_target_editor.changed.connect(self._check_dirty)
         l1.addWidget(self.video_target_editor)
         layout.addWidget(card1)
 
         # 2. Scan & Sort
-        card2, l2 = self.create_card("扫描与排序")
+        card2, l2 = self.create_card(tr("扫描与排序"))
         f2 = QFormLayout()
         f2.setSpacing(10)
 
-        self.video_read_dates = QCheckBox("读取视频日期信息（EXIF / 媒体创建日期）")
-        f2.addRow("日期读取", self.video_read_dates)
+        self.video_read_dates = QCheckBox(tr("读取视频日期信息（EXIF / 媒体创建日期）"))
+        f2.addRow(tr("日期读取"), self.video_read_dates)
 
         self.video_missing_date = QComboBox()
-        self.video_missing_date.addItem("使用文件修改时间", "mtime")
-        self.video_missing_date.addItem("停止并提示缺失日期", "error")
-        f2.addRow("缺失日期", self.video_missing_date)
+        self.video_missing_date.addItem(tr("使用文件修改时间"), "mtime")
+        self.video_missing_date.addItem(tr("停止并提示缺失日期"), "error")
+        f2.addRow(tr("缺失日期"), self.video_missing_date)
 
-        self.video_media_creation = QCheckBox("读取媒体创建日期")
-        f2.addRow("媒体日期", self.video_media_creation)
+        self.video_media_creation = QCheckBox(tr("读取媒体创建日期"))
+        f2.addRow(tr("媒体日期"), self.video_media_creation)
 
         self.video_sort = QComboBox()
-        self.video_sort.addItem("按修改时间", "mtime")
-        self.video_sort.addItem("按文件夹和文件名（自然数字，从小到大）", "name")
-        f2.addRow("扫描排序", self.video_sort)
+        self.video_sort.addItem(tr("按修改时间"), "mtime")
+        self.video_sort.addItem(tr("按文件夹和文件名（自然数字，从小到大）"), "name")
+        f2.addRow(tr("扫描排序"), self.video_sort)
 
         self.video_read_dates.toggled.connect(self._update_video_date_fields)
         self.video_read_dates.toggled.connect(self._check_dirty)
@@ -272,31 +274,31 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card2)
 
         # 3. Album Packaging
-        card3, l3 = self.create_card("Album 相册分组与标题")
+        card3, l3 = self.create_card(tr("Album 相册分组与标题"))
         f3 = QFormLayout()
         f3.setSpacing(10)
 
         self.video_group_mode = QComboBox()
-        self.video_group_mode.addItem("按日期分组", "date")
-        self.video_group_mode.addItem("按扫描顺序固定分组", "fixed")
-        f3.addRow("分组方式", self.video_group_mode)
+        self.video_group_mode.addItem(tr("按日期分组"), "date")
+        self.video_group_mode.addItem(tr("按扫描顺序固定分组"), "fixed")
+        f3.addRow(tr("分组方式"), self.video_group_mode)
 
         self.video_album = self._album_size_spin()
-        f3.addRow("每组文件数", self.video_album)
+        f3.addRow(tr("每组文件数"), self.video_album)
 
-        self.video_group_title = QCheckBox("显示组标题（如 Album 1、25-06）")
-        f3.addRow("组标题", self.video_group_title)
+        self.video_group_title = QCheckBox(tr("显示组标题（如 Album 1、25-06）"))
+        f3.addRow(tr("组标题"), self.video_group_title)
 
-        self.video_filenames = QCheckBox("标题包含文件名列表")
-        f3.addRow("文件名列表", self.video_filenames)
+        self.video_filenames = QCheckBox(tr("标题包含文件名列表"))
+        f3.addRow(tr("文件名列表"), self.video_filenames)
 
-        self.video_filename_numbers = QCheckBox("文件名显示序号（1、2、3…）")
-        f3.addRow("文件名格式", self.video_filename_numbers)
+        self.video_filename_numbers = QCheckBox(tr("文件名显示序号（1、2、3…）"))
+        f3.addRow(tr("文件名格式"), self.video_filename_numbers)
 
         self.video_separator = QLineEdit()
-        f3.addRow("标题分隔符", self.video_separator)
+        f3.addRow(tr("标题分隔符"), self.video_separator)
         self.video_caption_mode = self._caption_mode_box()
-        f3.addRow("新标题默认格式", self.video_caption_mode)
+        f3.addRow(tr("新标题默认格式"), self.video_caption_mode)
 
         self.video_group_mode.currentIndexChanged.connect(self._check_dirty)
         self.video_album.valueChanged.connect(self._check_dirty)
@@ -309,25 +311,25 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card3)
 
         # 4. Preprocessing
-        card4, l4 = self.create_card("上传前处理")
+        card4, l4 = self.create_card(tr("上传前处理"))
         f4 = QFormLayout()
         f4.setSpacing(10)
         self.video_compat_policy = QComboBox()
-        self.video_compat_policy.addItem("兼容重新封装（remux，推荐）：MKV/AVI/TS 等临时无损重新封装为 MP4", "remux")
-        self.video_compat_policy.addItem("仅原生格式（original）：仅允许 MP4/MOV/M4V 直接上传", "original")
+        self.video_compat_policy.addItem(tr("兼容重新封装（remux，推荐）：MKV/AVI/TS 等临时无损重新封装为 MP4"), "remux")
+        self.video_compat_policy.addItem(tr("仅原生格式（original）：仅允许 MP4/MOV/M4V 直接上传"), "original")
         self.video_compat_policy.setToolTip(
-            "MP4、MOV、M4V 等原生兼容视频将直接使用原文件上传；\n"
+            tr("MP4、MOV、M4V 等原生兼容视频将直接使用原文件上传；\n"
             "对符合条件的 MKV、AVI、TS、MTS、M2TS，将临时无损重新封装为 MP4。\n"
-            "原文件不会被修改。"
+            "原文件不会被修改。")
         )
-        f4.addRow("视频兼容处理", self.video_compat_policy)
+        f4.addRow(tr("视频兼容处理"), self.video_compat_policy)
 
-        self.video_thumbnail = QCheckBox("生成视频缩略图")
-        f4.addRow("缩略图", self.video_thumbnail)
+        self.video_thumbnail = QCheckBox(tr("生成视频缩略图"))
+        f4.addRow(tr("缩略图"), self.video_thumbnail)
         self.video_thumbnail_timestamp = self._thumbnail_timestamp_spin()
-        f4.addRow("截图时间", self.video_thumbnail_timestamp)
-        self.video_validate_media = QCheckBox("上传前验证全部媒体可读性")
-        f4.addRow("预检验证", self.video_validate_media)
+        f4.addRow(tr("截图时间"), self.video_thumbnail_timestamp)
+        self.video_validate_media = QCheckBox(tr("上传前验证全部媒体可读性"))
+        f4.addRow(tr("预检验证"), self.video_validate_media)
 
         self.video_compat_policy.currentIndexChanged.connect(self._check_dirty)
         self.video_thumbnail.toggled.connect(self._check_dirty)
@@ -368,46 +370,46 @@ class UploadPanel(SettingsPanel):
         layout.setSpacing(14)
 
         # 1. Target
-        card1, l1 = self.create_card("Telegram 上传目标")
+        card1, l1 = self.create_card(tr("Telegram 上传目标"))
         self.image_target_editor = TelegramTargetEditor("image", self)
         self.image_target_editor.changed.connect(self._check_dirty)
         l1.addWidget(self.image_target_editor)
         layout.addWidget(card1)
 
         # 2. Sort & Album
-        card2, l2 = self.create_card("排序与 Album 分组")
+        card2, l2 = self.create_card(tr("排序与 Album 分组"))
         f2 = QFormLayout()
         f2.setSpacing(10)
 
         self.image_sort = QComboBox()
-        self.image_sort.addItem("修改时间（从旧到新）", "mtime")
-        self.image_sort.addItem("修改时间（从新到旧）", "mtime_desc")
-        self.image_sort.addItem("拍摄时间（从旧到新）", "taken")
-        self.image_sort.addItem("拍摄时间（从新到旧）", "taken_desc")
-        self.image_sort.addItem("按文件夹和文件名（自然数字，从小到大）", "name")
-        self.image_sort.setToolTip("按拍摄时间排序时优先读取 EXIF，缺失时使用文件修改时间。")
-        f2.addRow("排序方式", self.image_sort)
+        self.image_sort.addItem(tr("修改时间（从旧到新）"), "mtime")
+        self.image_sort.addItem(tr("修改时间（从新到旧）"), "mtime_desc")
+        self.image_sort.addItem(tr("拍摄时间（从旧到新）"), "taken")
+        self.image_sort.addItem(tr("拍摄时间（从新到旧）"), "taken_desc")
+        self.image_sort.addItem(tr("按文件夹和文件名（自然数字，从小到大）"), "name")
+        self.image_sort.setToolTip(tr("按拍摄时间排序时优先读取 EXIF，缺失时使用文件修改时间。"))
+        f2.addRow(tr("排序方式"), self.image_sort)
 
         self.image_group_mode = QComboBox()
-        self.image_group_mode.addItem("按扫描顺序固定分组", "fixed")
-        self.image_group_mode.addItem("按月分组", "month")
-        self.image_group_mode.addItem("按天分组", "day")
-        self.image_group_mode.setToolTip("按排序所用的时间分组。按文件名排序时使用修改时间。")
-        f2.addRow("分组方式", self.image_group_mode)
+        self.image_group_mode.addItem(tr("按扫描顺序固定分组"), "fixed")
+        self.image_group_mode.addItem(tr("按月分组"), "month")
+        self.image_group_mode.addItem(tr("按天分组"), "day")
+        self.image_group_mode.setToolTip(tr("按排序所用的时间分组。按文件名排序时使用修改时间。"))
+        f2.addRow(tr("分组方式"), self.image_group_mode)
 
         self.image_album = self._album_size_spin()
-        f2.addRow("每组图片数", self.image_album)
+        f2.addRow(tr("每组图片数"), self.image_album)
 
-        self.image_numbering = QCheckBox("显示组标题（编号或日期）")
-        f2.addRow("组标题", self.image_numbering)
+        self.image_numbering = QCheckBox(tr("显示组标题（编号或日期）"))
+        f2.addRow(tr("组标题"), self.image_numbering)
 
         self.image_separator = QLineEdit()
-        f2.addRow("标题分隔符", self.image_separator)
+        f2.addRow(tr("标题分隔符"), self.image_separator)
         self.image_caption_mode = self._caption_mode_box()
-        f2.addRow("新标题默认格式", self.image_caption_mode)
+        f2.addRow(tr("新标题默认格式"), self.image_caption_mode)
 
-        self.image_filenames = QCheckBox("Caption 包含文件名列表")
-        f2.addRow("文件名列表", self.image_filenames)
+        self.image_filenames = QCheckBox(tr("Caption 包含文件名列表"))
+        f2.addRow(tr("文件名列表"), self.image_filenames)
 
         self.image_sort.currentIndexChanged.connect(self._check_dirty)
         self.image_group_mode.currentIndexChanged.connect(self._check_dirty)
@@ -420,20 +422,20 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card2)
 
         # 3. Preprocessing
-        card3, l3 = self.create_card("上传前处理")
+        card3, l3 = self.create_card(tr("上传前处理"))
         f3 = QFormLayout()
         f3.setSpacing(10)
 
-        self.image_validate_media = QCheckBox("上传前验证全部图片可读性")
-        f3.addRow("预检验证", self.image_validate_media)
+        self.image_validate_media = QCheckBox(tr("上传前验证全部图片可读性"))
+        f3.addRow(tr("预检验证"), self.image_validate_media)
 
         self.image_validate_media.toggled.connect(self._check_dirty)
 
         l3.addLayout(f3)
 
         image_hint = QLabel(
-            "支持的静态图片在格式、尺寸、长宽比或文件大小不符合 Telegram Photo 要求时，"
-            "会自动生成兼容的缓存副本后上传，原文件不会被修改。"
+            tr("支持的静态图片在格式、尺寸、长宽比或文件大小不符合 Telegram Photo 要求时，"
+            "会自动生成兼容的缓存副本后上传，原文件不会被修改。")
         )
         image_hint.setObjectName("mutedLabel")
         image_hint.setWordWrap(True)
@@ -457,38 +459,38 @@ class UploadPanel(SettingsPanel):
         layout.setSpacing(14)
 
         # 1. Target
-        card1, l1 = self.create_card("Telegram 上传目标")
+        card1, l1 = self.create_card(tr("Telegram 上传目标"))
         self.mixed_target_editor = TelegramTargetEditor("mixed", self)
         self.mixed_target_editor.changed.connect(self._check_dirty)
         l1.addWidget(self.mixed_target_editor)
         layout.addWidget(card1)
 
         # 2. Sort & Album
-        card2, l2 = self.create_card("排序与 Album 分组")
+        card2, l2 = self.create_card(tr("排序与 Album 分组"))
         f2 = QFormLayout()
         f2.setSpacing(10)
 
         self.mixed_sort = QComboBox()
-        self.mixed_sort.addItem("按文件夹和文件名（自然数字，从小到大）", "name")
-        self.mixed_sort.addItem("按文件修改时间（从旧到新）", "mtime")
-        f2.addRow("排序方式", self.mixed_sort)
+        self.mixed_sort.addItem(tr("按文件夹和文件名（自然数字，从小到大）"), "name")
+        self.mixed_sort.addItem(tr("按文件修改时间（从旧到新）"), "mtime")
+        f2.addRow(tr("排序方式"), self.mixed_sort)
 
         self.mixed_album = self._album_size_spin()
-        f2.addRow("每组媒体数", self.mixed_album)
+        f2.addRow(tr("每组媒体数"), self.mixed_album)
 
-        self.mixed_group_title = QCheckBox("显示组标题（文件夹名称）")
-        f2.addRow("组标题", self.mixed_group_title)
+        self.mixed_group_title = QCheckBox(tr("显示组标题（文件夹名称）"))
+        f2.addRow(tr("组标题"), self.mixed_group_title)
 
-        self.mixed_filenames = QCheckBox("Caption 包含文件名列表")
-        f2.addRow("文件名列表", self.mixed_filenames)
+        self.mixed_filenames = QCheckBox(tr("Caption 包含文件名列表"))
+        f2.addRow(tr("文件名列表"), self.mixed_filenames)
 
-        self.mixed_filename_numbers = QCheckBox("文件名显示序号（1、2、3…）")
-        f2.addRow("文件名格式", self.mixed_filename_numbers)
+        self.mixed_filename_numbers = QCheckBox(tr("文件名显示序号（1、2、3…）"))
+        f2.addRow(tr("文件名格式"), self.mixed_filename_numbers)
 
         self.mixed_separator = QLineEdit()
-        f2.addRow("标题分隔符", self.mixed_separator)
+        f2.addRow(tr("标题分隔符"), self.mixed_separator)
         self.mixed_caption_mode = self._caption_mode_box()
-        f2.addRow("新标题默认格式", self.mixed_caption_mode)
+        f2.addRow(tr("新标题默认格式"), self.mixed_caption_mode)
 
         self.mixed_sort.currentIndexChanged.connect(self._check_dirty)
         self.mixed_album.valueChanged.connect(self._check_dirty)
@@ -501,17 +503,17 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card2)
 
         # 3. Preprocessing
-        card3, l3 = self.create_card("上传前处理")
+        card3, l3 = self.create_card(tr("上传前处理"))
         f3 = QFormLayout()
         f3.setSpacing(10)
 
-        self.mixed_thumbnail = QCheckBox("视频生成缩略图")
-        f3.addRow("缩略图", self.mixed_thumbnail)
+        self.mixed_thumbnail = QCheckBox(tr("视频生成缩略图"))
+        f3.addRow(tr("缩略图"), self.mixed_thumbnail)
         self.mixed_thumbnail_timestamp = self._thumbnail_timestamp_spin()
-        f3.addRow("截图时间", self.mixed_thumbnail_timestamp)
+        f3.addRow(tr("截图时间"), self.mixed_thumbnail_timestamp)
 
-        self.mixed_validate_media = QCheckBox("上传前验证全部媒体可读性")
-        f3.addRow("预检验证", self.mixed_validate_media)
+        self.mixed_validate_media = QCheckBox(tr("上传前验证全部媒体可读性"))
+        f3.addRow(tr("预检验证"), self.mixed_validate_media)
 
         self.mixed_thumbnail.toggled.connect(self._check_dirty)
         self.mixed_thumbnail.toggled.connect(self._update_mixed_thumbnail_fields)
@@ -538,7 +540,7 @@ class UploadPanel(SettingsPanel):
         spin.setRange(0.0, 7 * 24 * 60 * 60)
         spin.setDecimals(2)
         spin.setSingleStep(0.01)
-        spin.setSuffix(" 秒")
+        spin.setSuffix(tr(" 秒"))
         spin.setValue(1.0)
         return spin
 
@@ -685,15 +687,15 @@ class UploadPanel(SettingsPanel):
 
     def validate(self) -> tuple[bool, str]:
         for editor, name in (
-            (self.video_target_editor, "视频"),
-            (self.image_target_editor, "图片"),
-            (self.mixed_target_editor, "混合"),
+            (self.video_target_editor, tr("视频")),
+            (self.image_target_editor, tr("图片")),
+            (self.mixed_target_editor, tr("混合")),
         ):
             if not editor.is_dirty():
                 continue
             ok, err = editor.validate()
             if not ok:
-                return False, f"{name}上传目标错误：{err}"
+                return False, tr('{0}上传目标错误：{1}').format(name, err)
         return True, ""
 
     def collect_values(self) -> dict:

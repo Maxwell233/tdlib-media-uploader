@@ -32,8 +32,9 @@ jobs:
           args=()
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then args=(--tag "$GITHUB_REF_NAME"); fi
           python tools/verify_release.py "${args[@]}"
-          python -m pip install ruff==0.17.7
-          ruff check --select F401,F811,F821,F823 src tools/verify_release.py
+          python -m pip install ruff==0.17.7 mypy==2.5.0
+          ruff check --select F,E9,B006,B012,B023,B904 src tools/verify_release.py tests/test_release_220.py tests/test_language.py tests/test_tray.py
+          python -m mypy --follow-imports=skip --check-untyped-defs src/tdlib_media_uploader/{upload/schedule,media/pipeline_adapter,telegram/message_actions,telegram/message_records,core/diagnostics}.py
 
   build-windows:
     needs: verify-source
@@ -147,7 +148,7 @@ jobs:
           python -m compileall -q src tests
           if ($LASTEXITCODE -ne 0) { throw "compileall 检查失败。" }
 
-          python -m pytest tests -v
+          python -m pytest tests -v -s
           if ($LASTEXITCODE -ne 0) { throw "离线 pytest 回归测试失败。" }
 
           python -c "from tdlib_media_uploader.app import run_self_test; raise SystemExit(run_self_test())"
@@ -192,7 +193,7 @@ jobs:
           $distDir = Join-Path $projectDir "dist\TDLib Media Uploader"
           $exePath = Join-Path $distDir "TDLib Media Uploader.exe"
           if (-not (Test-Path -LiteralPath $exePath)) { throw "找不到构建后的 EXE：$exePath" }
-          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md")) {
+          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md", "README.md", "README.zh-CN.md", "CHANGELOG.md")) {
             Copy-Item -LiteralPath (Join-Path $projectDir $noticeName) -Destination (Join-Path $distDir $noticeName) -Force
           }
           $zipPath = Join-Path $projectDir "dist\TDLib.Media.Uploader-v$version-windows-x64.zip"
@@ -217,7 +218,7 @@ jobs:
             throw "Windows EXE does not contain an extractable embedded icon resource"
           }
           $embeddedIcon.Dispose()
-          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md")) {
+          foreach ($noticeName in @("LICENSE", "ATTRIBUTION", "THIRD_PARTY_LICENSES.md", "README.md", "README.zh-CN.md", "CHANGELOG.md")) {
             $notice = "dist\TDLib Media Uploader\$noticeName"
             if (-not (Test-Path -LiteralPath $notice)) {
               throw "License/attribution manifest not found: $notice"
@@ -444,7 +445,7 @@ jobs:
           export PYTHONPATH="$PWD/src"
           export QT_QPA_PLATFORM="offscreen"
           .build_venv/bin/python -m compileall -q src tests
-          .build_venv/bin/python -m pytest tests -v
+          .build_venv/bin/python -m pytest tests -v -s
           .build_venv/bin/python -c "from tdlib_media_uploader.app import run_self_test; raise SystemExit(run_self_test())"
           rm -rf data
 
@@ -518,7 +519,7 @@ jobs:
           FFPROBE_OUTPUT="$("$PACKAGED_FFPROBE" -version 2>&1)"
           [[ "$FFPROBE_OUTPUT" != *"--enable-gpl"* && "$FFPROBE_OUTPUT" != *"--enable-nonfree"* ]]
           [[ "$(file -b "$PACKAGED_FFPROBE")" == *"arm64"* ]]
-          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md; do
+          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.zh-CN.md CHANGELOG.md; do
             cp "$PROJECT_DIR/$notice" "$APP_PATH/Contents/Resources/$notice" 2>/dev/null || cp "$PROJECT_DIR/$notice" "$APP_PATH/$notice"
           done
 
@@ -529,7 +530,7 @@ jobs:
           mkdir -p "$DMG_STAGE_DIR"
           cp -R "$APP_PATH" "$DMG_STAGE_DIR/"
           ln -s /Applications "$DMG_STAGE_DIR/Applications"
-          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md; do cp "$PROJECT_DIR/$notice" "$DMG_STAGE_DIR/"; done
+          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.zh-CN.md CHANGELOG.md; do cp "$PROJECT_DIR/$notice" "$DMG_STAGE_DIR/"; done
           [[ ! -f "$FFMPEG_STAGE_DIR/BUILD_INFO.txt" ]] || cp "$FFMPEG_STAGE_DIR/BUILD_INFO.txt" "$DMG_STAGE_DIR/FFMPEG_BUILD_INFO.txt"
           for attempt in 1 2 3 4 5; do
             rm -f "$DMG_PATH"
@@ -566,7 +567,7 @@ jobs:
           file "$FFPROBE" | grep -q arm64
           "$FFPROBE" -version | tee ffprobe-version.txt
           ! grep -q -- "--enable-gpl\|--enable-nonfree" ffprobe-version.txt
-          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md; do
+          for notice in LICENSE ATTRIBUTION THIRD_PARTY_LICENSES.md README.md README.zh-CN.md CHANGELOG.md; do
             test -f "$APP/Contents/Resources/$notice" || test -f "$APP/$notice"
           done
           DMG="$(find dist -maxdepth 1 -type f -name 'TDLib.Media.Uploader-v*-macos-arm64.dmg' -print -quit)"

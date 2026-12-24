@@ -7,6 +7,8 @@ and cancellation while preview formatting remains reversible.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import importlib
@@ -123,8 +125,8 @@ class ScanWorker(QThread):
             else:
                 self.completed.emit(result)
         except Exception as exc:
-            write_exception(f"{self.kind} 扫描失败", exc, source=f"scan/{self.kind}")
-            self.error = f"扫描失败：{type(exc).__name__}: {exc}"
+            write_exception(tr('{0} 扫描失败').format(self.kind), exc, source=f"scan/{self.kind}")
+            self.error = tr('扫描失败：{0}: {1}').format(type(exc).__name__, exc)
             self.failed.emit(self.error)
 
 
@@ -152,7 +154,7 @@ class CacheClearWorker(QThread):
             now = time.monotonic()
             if now - last_update >= 0.1:
                 last_update = now
-                self.progress.emit(f"正在清理：{path}")
+                self.progress.emit(tr('正在清理：{0}').format(path))
         try:
             from ..config.paths import check_media_source
             for source in self.protected_sources:
@@ -179,7 +181,7 @@ class CacheStatsWorker(QThread):
             from .cache_service import cache_status_text  # noqa: PLC0415
             text = cache_status_text(cancel_event=self.cancel_event)
         except Exception as exc:
-            text = f"计算缓存占用失败：{exc}"
+            text = tr('计算缓存占用失败：{0}').format(exc)
         self.result_ready.emit(text)
 
 
@@ -260,7 +262,7 @@ class UploadWorker(QThread):
         self.ready_to_run.emit()
         while not self.prepared.wait(0.05):
             if self.ui.safe_stop_requested:
-                return UploadRunResult("CANCELLED", error="准备期间已停止", cancelled=True)
+                return UploadRunResult("CANCELLED", error=tr("准备期间已停止"), cancelled=True)
         if self.preparation_error:
             return UploadRunResult("FAILED", error=self.preparation_error)
         return None
@@ -283,7 +285,7 @@ class UploadWorker(QThread):
                 on_ready=self._ready,
             )
             if not isinstance(self.result, UploadRunResult):
-                raise TypeError("上传引擎未返回结构化结果")
+                raise TypeError(tr("上传引擎未返回结构化结果"))
         except Exception as exc:
             from ..telegram.tdlib_common import TDLibCancelled
             from ..upload.engine import UploadCancelled
@@ -291,8 +293,8 @@ class UploadWorker(QThread):
             if isinstance(exc, (CancellationRequested, TDLibCancelled, UploadCancelled)) or self.ui.stop_requested:
                 self.result = UploadRunResult("CANCELLED", error=str(exc), cancelled=True)
             else:
-                self.ui.error(f"程序停止：{type(exc).__name__}: {exc}")
-                write_exception(f"{self.kind} 上传线程失败", exc, source=f"upload/{self.kind}")
+                self.ui.error(tr('程序停止：{0}: {1}').format(type(exc).__name__, exc))
+                write_exception(tr('{0} 上传线程失败').format(self.kind), exc, source=f"upload/{self.kind}")
                 self.result = UploadRunResult("FAILED", error=f"{type(exc).__name__}: {exc}")
         self.completed.emit(self.result)
 

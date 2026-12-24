@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import hashlib
 import json
 import math
@@ -115,9 +117,9 @@ def video_limit_text(limit: int) -> str:
 
     value = int(limit)
     if value == int(getattr(config, "VIDEO_PREMIUM_MAX_BYTES", 8000 * 524_288)):
-        return "约 4 GB"
+        return tr("约 4 GB")
     if value == int(getattr(config, "VIDEO_STANDARD_MAX_BYTES", 4000 * 524_288)):
-        return "约 2 GB"
+        return tr("约 2 GB")
     return format_size(value)
 
 
@@ -138,7 +140,7 @@ def _snapshot_for_path(path: Path):
 def file_signature(path: Path, snapshot=None) -> str:
     snapshot = snapshot or _snapshot_for_path(path)
     if snapshot is None:
-        raise OSError(f"文件暂时不可读取：{path}")
+        raise OSError(tr('文件暂时不可读取：{0}').format(path))
     return media_file_signature(path, root=pipeline_config(cfg).VIDEO_DIR, snapshot=snapshot)
 
 
@@ -197,7 +199,7 @@ def scan_videos(cancel_event=None) -> list[Path]:
         )
     except TimeoutError:
         runtime["LAST_SCAN_ERRORS"] = []
-        runtime["LAST_SCAN_WARNINGS"] = ["目录扫描已取消"]
+        runtime["LAST_SCAN_WARNINGS"] = [tr("目录扫描已取消")]
         runtime["LAST_SCAN_SIZE_SKIPS"] = []
         runtime["LAST_SCAN_SNAPSHOTS"] = {}
         return []
@@ -222,7 +224,7 @@ def scan_videos(cancel_event=None) -> list[Path]:
     runtime["LAST_SCAN_WARNINGS"] = list(scan_result.warnings)
     cancelled = scan_result.cancelled or _cancel_requested(cancel_event)
     if cancelled:
-        runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+        runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
     runtime["LAST_SCAN_SIZE_SKIPS"] = []
     runtime["LAST_SCAN_SNAPSHOTS"] = {
         key: snapshot.as_tuple()
@@ -233,11 +235,11 @@ def scan_videos(cancel_event=None) -> list[Path]:
     accepted = []
     for path in videos:
         if _cancel_requested(cancel_event):
-            runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+            runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
             return []
         snapshot = runtime["LAST_SCAN_SNAPSHOTS"].get(normalize_path(path)) or file_snapshot(path)
         if snapshot is None:
-            runtime["LAST_SCAN_ERRORS"].append(f"{path}: 文件暂时不可读取或为空")
+            runtime["LAST_SCAN_ERRORS"].append(tr('{0}: 文件暂时不可读取或为空').format(path))
             continue
         size, mtime_ns = snapshot
         if size > config.VIDEO_MAX_BYTES:
@@ -248,8 +250,7 @@ def scan_videos(cancel_event=None) -> list[Path]:
                 "category": "size",
                 "action": "preflight",
                 "reason": (
-                    f"源文件大小 {format_size(size)} 超过 Telegram 视频上限 "
-                    f"{video_limit_text(config.VIDEO_MAX_BYTES)}；转封装后将按输出大小复核"
+                    tr('源文件大小 {0} 超过 Telegram 视频上限 {1}；转封装后将按输出大小复核').format(format_size(size), video_limit_text(config.VIDEO_MAX_BYTES))
                 ),
             })
         runtime["LAST_SCAN_SNAPSHOTS"][normalize_path(path)] = (int(size), int(mtime_ns))
@@ -370,7 +371,7 @@ def _exiftool_rows_detailed(
     retries = int(getattr(pipeline_config(cfg), "EXIFTOOL_RETRIES", EXIFTOOL_MAX_RETRIES))
     for attempt in range(retries + 1):
         if _cancel_requested(cancel_event):
-            return [], "ExifTool 读取已取消", False
+            return [], tr("ExifTool 读取已取消"), False
         try:
             command = _exiftool_command()
             process_kwargs = {
@@ -393,7 +394,7 @@ def _exiftool_rows_detailed(
             # The cancellable wrapper uses TimeoutError for an explicit stop;
             # do not turn that user action into a noisy ExifTool diagnostic.
             if _cancel_requested(cancel_event):
-                return [], "ExifTool 读取已取消", False
+                return [], tr("ExifTool 读取已取消"), False
             last_error = f"{type(exc).__name__}: {exc}"
             if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
@@ -406,24 +407,24 @@ def _exiftool_rows_detailed(
         stdout = str(result.stdout or "").lstrip("\ufeff").strip()
         stderr = str(result.stderr or "").strip()
         if not stdout:
-            last_error = stderr or "ExifTool 对非空文件批次没有返回 JSON"
+            last_error = stderr or tr("ExifTool 对非空文件批次没有返回 JSON")
             if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         if result.returncode not in (0, 1):
-            last_error = stderr or f"退出码 {result.returncode}"
+            last_error = stderr or tr('退出码 {0}').format(result.returncode)
             if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         try:
             rows = json.loads(stdout)
         except (json.JSONDecodeError, TypeError) as exc:
-            last_error = f"JSON 输出无法解析：{exc}"
+            last_error = tr('JSON 输出无法解析：{0}').format(exc)
             if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
         if not isinstance(rows, list):
-            last_error = "JSON 输出不是数组"
+            last_error = tr("JSON 输出不是数组")
             if attempt < retries:
                 cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
             continue
@@ -441,13 +442,13 @@ def _exiftool_rows_detailed(
         # stderr or the exit code alone, is the completeness contract.  Keep
         # the warning as a diagnostic but accept the complete rows immediately.
         diagnostic = stderr or (
-            f"退出码 {result.returncode}" if result.returncode not in (0, 1) else ""
+            tr('退出码 {0}').format(result.returncode) if result.returncode not in (0, 1) else ""
         )
         if not missing:
             return clean_rows, diagnostic or None, True
 
         last_error = (
-            f"ExifTool 输出不完整：批次中有 {len(missing)} 个文件未返回结果"
+            tr('ExifTool 输出不完整：批次中有 {0} 个文件未返回结果').format(len(missing))
         )
         if diagnostic:
             last_error = f"{last_error}；{diagnostic}"
@@ -459,7 +460,7 @@ def _exiftool_rows_detailed(
             return clean_rows, last_error, False
         if attempt < retries:
             cancelable_sleep(min(0.25 * (2 ** attempt), 2.0), cancel_event)
-    return [], last_error or "ExifTool 未返回有效结果", False
+    return [], last_error or tr("ExifTool 未返回有效结果"), False
 
 
 def read_exif_metadata(
@@ -491,8 +492,7 @@ def read_exif_metadata(
         return {}
     if not config.EXIFTOOL_PATH.exists():
         raise RuntimeError(
-            f"找不到 ExifTool：{config.EXIFTOOL_PATH}\n"
-            "请把对应平台的 ExifTool 可执行文件放入 tools 目录，或在设置中指定路径。"
+            tr('找不到 ExifTool：{0}\n请把对应平台的 ExifTool 可执行文件放入 tools 目录，或在设置中指定路径。').format(config.EXIFTOOL_PATH)
         )
     requested_keys = {normalize_path(path) for path in requested}
     reported_keys: set[str] = set()
@@ -575,7 +575,7 @@ def read_exif_metadata(
             if len(batch) <= 1:
                 label = str(batch[0]) if batch else str(config.VIDEO_DIR)
                 diagnostics.append(
-                    f"{label}: {diagnostic or 'ExifTool 未返回该文件的结果'}"
+                    f"{label}: {diagnostic or tr('ExifTool 未返回该文件的结果')}"
                 )
                 # A file that was isolated and exhausted its retries is still
                 # completed work for the progress display.  Count it once so
@@ -694,7 +694,7 @@ def _read_media_creation_metadata(
             with Path(stream_metadata_path).open("rb") as metadata:
                 data = metadata.read(limit + 1)
             if len(data) > limit:
-                raise subprocess.SubprocessError("视频流元数据超过 8 MiB")
+                raise subprocess.SubprocessError(tr("视频流元数据超过 8 MiB"))
             stream_text = data.decode("utf-8", errors="replace")
         except OSError:
             stream_text = ""
@@ -1099,13 +1099,13 @@ def _next_frame_metadata(reader, *, timeout: float, cancel_event=None):
         deadline = time.monotonic() + max(1.0, float(timeout))
         while not future.done():
             if _cancel_requested(cancel_event):
-                raise TimeoutError("读取视频媒体信息已取消")
+                raise TimeoutError(tr("读取视频媒体信息已取消"))
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("读取视频媒体信息超时")
+                raise TimeoutError(tr("读取视频媒体信息超时"))
             wait((future,), timeout=min(0.1, remaining))
         if _cancel_requested(cancel_event):
-            raise TimeoutError("读取视频媒体信息已取消")
+            raise TimeoutError(tr("读取视频媒体信息已取消"))
         return future.result()
     finally:
         executor.shutdown(wait=False)
@@ -1113,10 +1113,10 @@ def _next_frame_metadata(reader, *, timeout: float, cancel_event=None):
 
 def video_info(path: Path, cancel_event=None):
     if _cancel_requested(cancel_event):
-        raise TimeoutError("读取视频媒体信息已取消")
+        raise TimeoutError(tr("读取视频媒体信息已取消"))
     snapshot = file_snapshot(path)
     if snapshot is None:
-        raise RuntimeError(f"视频文件暂时不可读取：{path}")
+        raise RuntimeError(tr('视频文件暂时不可读取：{0}').format(path))
     key = (stable_path(path), snapshot[0], snapshot[1])
     with _VIDEO_INFO_CACHE_LOCK:
         cached = _VIDEO_INFO_CACHE.get(key)
@@ -1134,7 +1134,7 @@ def video_info(path: Path, cancel_event=None):
     )
     if info.compatibility == "invalid":
         raise RuntimeError(
-            f"视频媒体属性异常：{path.name} | {info.width}x{info.height} | {info.duration:.3f}s"
+            tr('视频媒体属性异常：{0} | {1}x{2} | {3}s').format(path.name, info.width, info.height, f'{info.duration:.3f}')
         )
     with _VIDEO_INFO_CACHE_LOCK:
         _VIDEO_INFO_CACHE[key] = info
@@ -1155,13 +1155,13 @@ def _thumbnail_timestamp_seconds(value=None) -> float:
     try:
         seconds = float(raw)
     except (TypeError, ValueError) as exc:
-        raise RuntimeError("视频缩略图截图时间必须是数字。") from exc
+        raise RuntimeError(tr("视频缩略图截图时间必须是数字。")) from exc
     if not math.isfinite(seconds) or seconds < 0:
-        raise RuntimeError("视频缩略图截图时间必须是大于等于 0 的有限数字。")
+        raise RuntimeError(tr("视频缩略图截图时间必须是大于等于 0 的有限数字。"))
     try:
         return round(seconds * 100) / 100
     except (OverflowError, ValueError) as exc:
-        raise RuntimeError("视频缩略图截图时间数值过大。") from exc
+        raise RuntimeError(tr("视频缩略图截图时间数值过大。")) from exc
 
 
 def _thumbnail_warning(message: str) -> None:
@@ -1198,8 +1198,7 @@ def build_thumbnail(
             and timestamp != 0.0
         ):
             _thumbnail_warning(
-                f"视频缩略图截图时间 {timestamp:.2f} 秒已到达或超过视频时长 "
-                f"{duration_value:.2f} 秒，已回退到 0.00 秒：{path}"
+                tr('视频缩略图截图时间 {0} 秒已到达或超过视频时长 {1} 秒，已回退到 0.00 秒：{2}').format(f'{timestamp:.2f}', f'{duration_value:.2f}', path)
             )
             timestamp = 0.0
 
@@ -1231,7 +1230,7 @@ def build_thumbnail(
     def extract(second: float, temp_path: Path):
         nonlocal last_error
         if _cancel_requested(cancel_event):
-            last_error = "FFmpeg 缩略图处理已取消"
+            last_error = tr("FFmpeg 缩略图处理已取消")
             return False
         try:
             temp_path.unlink(missing_ok=True)
@@ -1259,7 +1258,7 @@ def build_thumbnail(
                 cancel_event=cancel_event,
                 **run_kwargs,
             )
-            last_error = result.stderr.strip() or f"FFmpeg 退出码 {result.returncode}"
+            last_error = result.stderr.strip() or tr('FFmpeg 退出码 {0}').format(result.returncode)
             return result.returncode == 0 and temp_path.exists() and temp_path.stat().st_size > 0
         except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"
@@ -1273,7 +1272,7 @@ def build_thumbnail(
             if extract(second, temp_path):
                 break
         else:
-            raise RuntimeError(f"无法生成视频预览图：{path}；FFmpeg：{last_error[:500]}")
+            raise RuntimeError(tr('无法生成视频预览图：{0}；FFmpeg：{1}').format(path, last_error[:500]))
 
         with Image.open(temp_path) as extracted:
             image = extracted.convert("RGB")
@@ -1350,25 +1349,24 @@ def preflight_videos(items, ui=None, cancel_event=None, *, executor=None) -> lis
             )
             if size > config.VIDEO_MAX_BYTES and not can_remux_video(path, info=info):
                 raise VideoSizeLimitError(
-                    f"文件大小 {format_size(size)} 超过 Telegram 视频上限 "
-                    f"{video_limit_text(config.VIDEO_MAX_BYTES)}"
+                    tr('文件大小 {0} 超过 Telegram 视频上限 {1}').format(format_size(size), video_limit_text(config.VIDEO_MAX_BYTES))
                 )
             if getattr(info, "compatibility", "native") not in {"native", "legacy"}:
                 policy = getattr(config, "VIDEO_COMPATIBILITY_POLICY", "remux")
                 if getattr(info, "compatibility", "") == "remux":
                     if policy == "original":
                         raise RuntimeError(
-                            f"视频格式为 {info.container.upper()}，当前策略配置为 original（仅允许原生格式），已跳过：{path.name}"
+                            tr('视频格式为 {0}，当前策略配置为 original（仅允许原生格式），已跳过：{1}').format(info.container.upper(), path.name)
                         )
                 else:
                     raise RuntimeError(
                         format_unsupported_reason(path, info)
                         if isinstance(info, VideoMediaInfo)
-                        else f"当前编码不在直接 Telegram Video 支持范围内，已跳过：{path.name}"
+                        else tr('当前编码不在直接 Telegram Video 支持范围内，已跳过：{0}').format(path.name)
                     )
             return None
         except TimeoutError as exc:
-            if _cancel_requested(cancel_event) or "取消" in str(exc) or "cancelled" in str(exc).lower():
+            if _cancel_requested(cancel_event) or tr("取消") in str(exc) or "cancelled" in str(exc).lower():
                 raise
             readiness_record = _readiness_record(exc)
             record = {
@@ -1385,7 +1383,7 @@ def preflight_videos(items, ui=None, cancel_event=None, *, executor=None) -> lis
             return record
         except Exception as exc:
             if _cancel_requested(cancel_event):
-                raise TimeoutError("视频预检已取消")
+                raise TimeoutError(tr("视频预检已取消")) from exc
             readiness_record = _readiness_record(exc)
             record = {
                 "item": item,
@@ -1393,7 +1391,7 @@ def preflight_videos(items, ui=None, cancel_event=None, *, executor=None) -> lis
                 "reason": f"{type(exc).__name__}: {exc}" if "\n" not in str(exc) else str(exc),
                 "category": (
                     "size" if isinstance(exc, VideoSizeLimitError)
-                    else "unsupported" if "不在直接 Telegram Video 支持范围内" in str(exc) or "已跳过" in str(exc)
+                    else "unsupported" if tr("不在直接 Telegram Video 支持范围内") in str(exc) or tr("已跳过") in str(exc)
                     else readiness_record["category"] if readiness_record
                     else "deferred" if isinstance(exc, (OSError, TimeoutError))
                     else "unreadable"
@@ -1409,13 +1407,13 @@ def preflight_videos(items, ui=None, cancel_event=None, *, executor=None) -> lis
         1,
     ):
         if _cancel_requested(cancel_event):
-            raise TimeoutError("视频预检已取消")
+            raise TimeoutError(tr("视频预检已取消"))
         if getattr(config, "VIDEO_VERIFY_ALL_METADATA", False):
-            target.info(f"预检视频 {index}/{total} · {items[index-1]['path'].name}")
+            target.info(tr('预检视频 {0}/{1} · {2}').format(index, total, items[index - 1]['path'].name))
         if result:
             skipped.append(result)
-            target.warning(f"跳过无法读取的视频：{relative_name(result['path'])}")
-            target.log(f"跳过视频详情：{result['path']}\n原因：{result['reason']}")
+            target.warning(tr('跳过无法读取的视频：{0}').format(relative_name(result['path'])))
+            target.log(tr('跳过视频详情：{0}\n原因：{1}').format(result['path'], result['reason']))
 
     return skipped
 
@@ -1480,8 +1478,8 @@ def build_video_contents(
         if record:
             skipped.append(record)
             path = record["path"]
-            target.warning(f"跳过上传前变得无法读取的视频：{relative_name(path)}")
-            target.log(f"跳过视频详情：{path}\n原因：{record['reason']}")
+            target.warning(tr('跳过上传前变得无法读取的视频：{0}').format(relative_name(path)))
+            target.log(tr('跳过视频详情：{0}\n原因：{1}').format(path, record['reason']))
         else:
             if not contents:
                 content = {**content, "caption": formatted_text(caption)}

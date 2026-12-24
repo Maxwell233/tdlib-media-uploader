@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import os
 from pathlib import Path
 import stat
@@ -20,7 +22,7 @@ from ..processes.runner import run_cancellable_process
 PROJECT_DIR = RESOURCE_DIR
 
 MEDIA_KINDS = ("video", "image", "mixed")
-KIND_LABELS = {"video": "视频", "image": "图片", "mixed": "混合"}
+KIND_LABELS = {"video": tr("视频"), "image": tr("图片"), "mixed": tr("混合")}
 KIND_PATH_KEYS = {"video": "VIDEO_DIR", "image": "IMAGE_DIR", "mixed": "MIXED_DIR"}
 KIND_PATH_CONFIG_KEYS = {"video": "video_dir", "image": "image_dir", "mixed": "mixed_dir"}
 CAPTION_EDITOR_SOFT_LIMIT = 4096
@@ -33,7 +35,7 @@ WINDOWS_APP_USER_MODEL_ID = "Maxwell233.TDLibMediaUploader"
 def require_kind(kind: str) -> str:
     normalized = str(kind).strip().lower()
     if normalized not in MEDIA_KINDS:
-        raise ValueError(f"未知媒体类型：{kind}")
+        raise ValueError(tr('未知媒体类型：{0}').format(kind))
     return normalized
 
 
@@ -79,9 +81,9 @@ def validate_exiftool_path(value: str, runner=None) -> str:
                 candidate = possible
                 break
     if os.name == "nt" and candidate.name.casefold() == "exiftool(-k).exe":
-        return "请使用 exiftool.exe。exiftool(-k).exe 会等待按键，不适合后台扫描，请先重命名后再保存。"
+        return tr("请使用 exiftool.exe。exiftool(-k).exe 会等待按键，不适合后台扫描，请先重命名后再保存。")
     if not candidate.is_file():
-        return f"找不到 ExifTool：{candidate}"
+        return tr('找不到 ExifTool：{0}').format(candidate)
     try:
         result = runner(
             [str(candidate), "-ver"],
@@ -96,16 +98,16 @@ def validate_exiftool_path(value: str, runner=None) -> str:
             **hidden_subprocess_kwargs(),
         )
     except subprocess.TimeoutExpired:
-        return "ExifTool 版本检查超时（5 秒）。请确认所选的 ExifTool 可以直接运行。"
+        return tr("ExifTool 版本检查超时（5 秒）。请确认所选的 ExifTool 可以直接运行。")
     except (OSError, UnicodeError, subprocess.SubprocessError, TimeoutError) as exc:
-        return f"ExifTool 无法运行：{exc}"
+        return tr('ExifTool 无法运行：{0}').format(exc)
     if result.returncode != 0:
         detail = str(result.stderr or result.stdout or "").strip()
-        return f"ExifTool 版本检查失败（退出码 {result.returncode}）" + (
+        return tr('ExifTool 版本检查失败（退出码 {0}）').format(result.returncode) + (
             f"：{detail}" if detail else "。"
         )
     if not str(result.stdout or "").strip():
-        return "ExifTool 未返回版本号，请确认路径指向可执行文件。"
+        return tr("ExifTool 未返回版本号，请确认路径指向可执行文件。")
     return ""
 
 

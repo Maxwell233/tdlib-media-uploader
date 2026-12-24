@@ -8,6 +8,8 @@ transitions and checkpoints.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections import deque
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
@@ -92,7 +94,7 @@ _DEVICE_MODELS = {
 def _normalize_kind(kind: str) -> str:
     value = str(kind).strip().lower()
     if value not in _MEDIA_PIPELINES:
-        raise ValueError(f"未知媒体类型：{kind}")
+        raise ValueError(tr('未知媒体类型：{0}').format(kind))
     return value
 
 
@@ -110,7 +112,7 @@ def _state_directory(kind: str, runtime_paths: Any | None) -> Path | None:
 def _new_state(legacy, target, state_dir, *, create=True):
     state_type = getattr(legacy, "UploadState", None)
     if not callable(state_type):
-        raise TypeError("legacy uploader 缺少 UploadState()")
+        raise TypeError(tr("legacy uploader 缺少 UploadState()"))
     return _call_supported(state_type, target=dict(target or {}), state_dir=state_dir, create=create)
 
 
@@ -130,7 +132,7 @@ class GuiCancelToken:
 
     def raise_if_cancelled(self) -> None:
         if self.is_cancelled():
-            raise UploadCancelled("任务已取消")
+            raise UploadCancelled(tr("任务已取消"))
 
     def stop_after_current(self) -> bool:
         """Return whether a cooperative Album-boundary stop was requested."""
@@ -363,6 +365,10 @@ class GuiUploadProgress:
         self.album_label = ""
         self.album_key = ""
         self.samples = deque()
+        self.transfer_bytes = 0
+        self.transfer_sizes = {}
+        self.observed_bytes = 0
+        self.transferred = {}
         self.last_draw = 0.0
         self.lock = threading.RLock()
 
@@ -420,7 +426,7 @@ class GuiUploadProgress:
             self.album_total = int(total_albums)
             self.album_label = str(plan.group_label or "")
             self.album_key = str(plan.key)
-            self.samples.clear()
+            self.transferred.clear()
             self.last_draw = 0.0
         album = getattr(self.ui, "album", None)
         if callable(album):
@@ -436,8 +442,8 @@ class GuiUploadProgress:
                 rows.append(f"{media} · {size_text} · {path.name}")
             album(
                 kind=self.kind.upper(),
-                title=f"{self.album_label} · 组内 Album {plan.number} · {self.album_number}/{self.album_total}",
-                subtitle=f"{len(items)} 个媒体 · Caption={plan.caption or '无'}",
+                title=tr('{0} · 组内 Album {1} · {2}/{3}').format(self.album_label, plan.number, self.album_number, self.album_total),
+                subtitle=tr('{0} 个媒体 · Caption={1}').format(len(items), plan.caption or tr('无')),
                 rows=rows,
                 album_key=self.album_key,
             )
@@ -496,6 +502,17 @@ class GuiUploadProgress:
                 uploaded = int(remote.get("uploaded_size", 0) or 0)
             except (TypeError, ValueError):
                 uploaded = 0
+        actual = file_obj.get("size") or file_obj.get("expected_size") or self.sizes.get(key, 0)
+        if remote.get("is_uploading_completed"):
+            uploaded = actual
+        if actual:
+            self.observed_bytes += actual - self.transfer_sizes.get(key, self.sizes[key])
+            self.transfer_sizes[key] = actual
+        previous = self.transferred.get(key, 0)
+        self.transfer_bytes += max(0, uploaded - previous)
+        self.transferred[key] = max(previous, uploaded)
+        if actual:
+            uploaded = round(uploaded * self.sizes.get(key, actual) / actual)
         self.current_uploaded[key] = max(
             self.current_uploaded.get(key, 0),
             min(uploaded, self.sizes.get(key, uploaded)),
@@ -535,14 +552,20 @@ class GuiUploadProgress:
             album_ratio = current / current_total if current_total else float(bool(self.album_key))
             done_bytes = self.completed_bytes + current
             ratio = min(done_bytes / self.total_bytes, 1.0) if self.total_bytes else 0.0
-            speed = self._speed(done_bytes)
-            eta = (self.total_bytes - done_bytes) / speed if speed > 0 else None
+            speed = self._speed(self.transfer_bytes)
+            remaining = self.total_bytes - done_bytes
+            for key, uploaded in self.current_uploaded.items():
+                if key in self.transfer_sizes:
+                    remaining += (self.transfer_sizes[key] - self.transferred.get(key,0)) - (self.sizes[key] - uploaded)
+            eta = max(0, remaining) / speed if speed > 0 else None
             done_files = self.completed_files
             total_files = self.total_files
             payload = {
                 "kind": self.kind.upper(),
                 "ratio": ratio,
                 "speed": speed,
+                "transfer_bytes": self.transfer_bytes,
+                "estimated_transfer_total": self.total_bytes + self.observed_bytes,
                 "eta": eta,
                 "detail": self.album_label,
                 "album_number": self.album_number,
@@ -611,7 +634,7 @@ class TDLibSender:
         if not self.wait_until_ready(context):
             from ..core.concurrency import CancellationRequested
 
-            raise CancellationRequested("预上传已取消")
+            raise CancellationRequested(tr("预上传已取消"))
         return self._preliminary.prepare(contents, context=context)
 
     def close_preliminary(self):
@@ -632,7 +655,7 @@ class TDLibSender:
         del caption_limit, timeout
         try:
             if plan is None:
-                raise TypeError("TDLibSender 需要 AlbumPlan")
+                raise TypeError(tr("TDLibSender 需要 AlbumPlan"))
             items = tuple(plan.pending_items)
             total = context.metadata.get("pending_plan_total", self.total_albums) if context else self.total_albums
             self.progress.begin_album(items, plan, total)
@@ -717,7 +740,7 @@ def _premium_checker(strategy: Any, client: Any):
                     and not video_pipeline.can_remux_video(item.path, cancel_event=event)):
                 return {
                     "status": "SIZE_LIMIT",
-                    "reason": "视频超过约 2 GB，需要 Telegram Premium 才能上传",
+                    "reason": tr("视频超过约 2 GB，需要 Telegram Premium 才能上传"),
                 }
 
     def check(item: MediaItem, *, context=None):
@@ -793,18 +816,18 @@ def _confirmed_preview(preview, strategy, root, target, state):
                 items.append(raw)
                 continue
             if not isinstance(raw, Mapping) or raw.get("scan_size") is None or raw.get("scan_mtime_ns") is None:
-                raise ValueError("预览缺少文件快照，请重新扫描")
+                raise ValueError(tr("预览缺少文件快照，请重新扫描"))
             path = Path(raw["path"])
             items.append(MediaItem(path, root, raw.get("media_kind", strategy.kind),
                                    FileSnapshot(str(path), int(raw["scan_size"]), int(raw["scan_mtime_ns"]))))
         scan = ScanResult(tuple(items))
     if not isinstance(scan, ScanResult) or scan.cancelled:
-        raise ValueError("预览不可用，请重新扫描")
+        raise ValueError(tr("预览不可用，请重新扫描"))
     if stable_path(preview.get("source_dir", root)) != stable_path(root):
-        raise ValueError("来源目录已改变，请重新扫描")
+        raise ValueError(tr("来源目录已改变，请重新扫描"))
     from ..core.identity import canonical_target
     if preview.get("target") and canonical_target(dict(preview["target"])) != canonical_target(dict(target)):
-        raise ValueError("上传目标已改变，请重新扫描")
+        raise ValueError(tr("上传目标已改变，请重新扫描"))
     plans = preview.get("plans")
     if plans is None:
         plans = strategy.build_plans(scan, target=target, state=state)
@@ -826,7 +849,8 @@ def _verify_queued_sources(preview_result, captured_plans, captured_scan, token,
                     for item in plan.pending_items:
                         if token.is_cancelled() or token.stop_after_current():
                             return
-                        yield item.path, item.snapshot.size, item.snapshot.mtime_ns
+                        if not state_adapter.is_completed(item):
+                            yield item.path, item.snapshot.size, item.snapshot.mtime_ns
 
             validate_snapshots(pending_snapshots())
             if token.is_cancelled() or token.stop_after_current():
@@ -838,7 +862,7 @@ def _verify_queued_sources(preview_result, captured_plans, captured_scan, token,
             completed_paths = tuple(stable_path(item.path) for item in captured_scan.items
                                     if state_adapter.is_completed(item))
             if not set(known).issubset(completed_paths):
-                raise SourceChanged("已确认文件缺少上传断点，请先核对发送记录")
+                raise SourceChanged(tr("已确认文件缺少上传断点，请先核对发送记录"))
         except SourceChanged as error:
             return UploadRunResult("FAILED", error=str(error))
     else:
@@ -899,13 +923,18 @@ def _run_v2_upload(
                 ui, _DEVICE_MODELS[normalized], config=config, factory=client_factory,
             ))
             if not session_manager.wait_until_ready(token):
-                return UploadRunResult("CANCELLED", error="等待连接期间已停止", cancelled=True)
+                return UploadRunResult("CANCELLED", error=tr("等待连接期间已停止"), cancelled=True)
         else:
             client = _call_supported(client_factory, (ui, _DEVICE_MODELS[normalized]), config=config)
             for method_name in ("login", "refresh_account_limits", "set_fast_options"):
                 method = getattr(client, method_name, None)
                 if callable(method):
                     method()
+        if queue_task_id and session_manager is not None and hasattr(client, "request"):
+            account = client.request({"@type": "getMe"})["id"]
+            if not account or (preview_result.get("account_id") or account) != account:
+                return UploadRunResult("FAILED", error=tr("登录账号与任务绑定账号不同，请切换账号后恢复"))
+            preview_result["verified_account"] = account
         validate_target = getattr(client, "validate_target", None)
         if callable(validate_target):
             kinds = (pending_media_kinds(captured_plans, completed_paths) if captured_plans is not None
@@ -930,9 +959,7 @@ def _run_v2_upload(
                 ):
                     return UploadRunResult(
                         "FAILED",
-                        error=(f"第 {plan.number} 组的入队标题有 {len(plan.caption)} 字符，"
-                               f"当前 Telegram 账号上限为 {account_limit} 字符。"
-                               "请重新扫描、核对标题预览后入队。"),
+                        error=(tr('第 {0} 组的入队标题有 {1} 字符，当前 Telegram 账号上限为 {2} 字符。请重新扫描、核对标题预览后入队。').format(plan.number, len(plan.caption), account_limit)),
                     )
 
         add_callback = getattr(client, "add_update_callback", None)
@@ -1018,7 +1045,7 @@ def _run_v2_upload(
                 callback()
             except Exception as error:
                 from ..core.logging import write_exception
-                message = f"{label}未完成：{error}"
+                message = tr('{0}未完成：{1}').format(label, error)
                 try:
                     write_exception(message, error, source="upload/cleanup")
                     warning = getattr(ui, "warning", None)
@@ -1030,17 +1057,17 @@ def _run_v2_upload(
         if callback_added:
             remove_callback = getattr(client, "remove_update_callback", None)
             if callable(remove_callback):
-                cleanup_call("移除上传进度监听", lambda: remove_callback(progress.handle_update))
+                cleanup_call(tr("移除上传进度监听"), lambda: remove_callback(progress.handle_update))
         if session_manager is not None:
-            cleanup_call("释放 Telegram 会话", session.close)
+            cleanup_call(tr("释放 Telegram 会话"), session.close)
         elif client is not None:
-            cleanup_call("清理预上传", session.close)
+            cleanup_call(tr("清理预上传"), session.close)
             unregister = getattr(ui, "unregister_client", None)
             if callable(unregister):
                 unregister(client)
             close = getattr(client, "close", None)
             if callable(close):
-                cleanup_call("关闭 Telegram 数据库", close)
+                cleanup_call(tr("关闭 Telegram 数据库"), close)
 
 
 __all__ = [

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -31,20 +33,20 @@ class TelegramTargetEditor(QWidget):
         form.setSpacing(10)
 
         self.target_mode = QComboBox()
-        self.target_mode.addItem("群组话题", "forum_topic")
-        self.target_mode.addItem("频道", "channel")
-        form.addRow("目标类型", self.target_mode)
+        self.target_mode.addItem(tr("群组话题"), "forum_topic")
+        self.target_mode.addItem(tr("频道"), "channel")
+        form.addRow(tr("目标类型"), self.target_mode)
 
         self.chat_id = QLineEdit()
-        self.chat_id.setPlaceholderText("例如 -1001234567890")
+        self.chat_id.setPlaceholderText(tr("例如 -1001234567890"))
         self.channel_chat_id = QLineEdit()
-        self.channel_chat_id.setPlaceholderText("例如 -1001234567890")
+        self.channel_chat_id.setPlaceholderText(tr("例如 -1001234567890"))
         self.topic_id = QLineEdit()
-        self.topic_id.setPlaceholderText("例如 1 或 42")
+        self.topic_id.setPlaceholderText(tr("例如 1 或 42"))
 
-        form.addRow("群组 Chat ID", self.chat_id)
-        form.addRow("频道 Chat ID", self.channel_chat_id)
-        form.addRow("话题 Topic ID", self.topic_id)
+        form.addRow(tr("群组 Chat ID"), self.chat_id)
+        form.addRow(tr("频道 Chat ID"), self.channel_chat_id)
+        form.addRow(tr("话题 Topic ID"), self.topic_id)
 
         self.target_mode.currentIndexChanged.connect(self._on_field_changed)
         self.chat_id.textChanged.connect(self._on_field_changed)
@@ -128,20 +130,20 @@ class TelegramTargetEditor(QWidget):
             if not active_only or mode == "channel":
                 channel_id = int(self.channel_chat_id.text().strip() or "0")
         except ValueError:
-            return False, "Chat ID 和 Topic ID 都必须是整数。"
+            return False, tr("Chat ID 和 Topic ID 都必须是整数。")
 
         if mode == "channel":
             if channel_id > 0 or channel_id < -(2**63):
-                return False, "请输入完整的负数频道 Chat ID。"
+                return False, tr("请输入完整的负数频道 Chat ID。")
             if channel_id == 0:
-                return False, "频道 Chat ID 不能为 0。"
+                return False, tr("频道 Chat ID 不能为 0。")
         else:
             if group_id > 0 or group_id < -(2**63) or topic_id >= 2**63:
-                return False, "请输入完整的负数群组 Chat ID 和有效的话题 ID。"
+                return False, tr("请输入完整的负数群组 Chat ID 和有效的话题 ID。")
             if group_id == 0:
-                return False, "群组 Chat ID 不能为 0。"
+                return False, tr("群组 Chat ID 不能为 0。")
             if topic_id <= 0:
-                return False, "Forum Topic ID 必须大于 0。"
+                return False, tr("Forum Topic ID 必须大于 0。")
         return True, ""
 
     def collect_values(self, kind: str | None = None) -> dict:

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import math
 import os
 import sys
@@ -48,7 +50,7 @@ def _load():
                 with template.open("rb") as file:
                     return tomllib.load(file)
             except (OSError, tomllib.TOMLDecodeError) as error:
-                raise RuntimeError(f"配置模板读取失败：{template}\n{error}") from error
+                raise RuntimeError(tr('配置模板读取失败：{0}\n{1}').format(template, error)) from error
     if not CONFIG_PATH.exists():
         # A fresh V1.9 installation starts with a writable data directory.
         # Normal startup copies the bundled template into the writable data
@@ -59,12 +61,10 @@ def _load():
             if template.exists():
                 atomic_write_text(CONFIG_PATH, template.read_text(encoding="utf-8"))
         except OSError as error:
-            raise RuntimeError(f"配置文件创建失败：{CONFIG_PATH}\n{error}") from error
+            raise RuntimeError(tr('配置文件创建失败：{0}\n{1}').format(CONFIG_PATH, error)) from error
         if not CONFIG_PATH.exists():
             raise RuntimeError(
-                "找不到配置模板：\n"
-                f"{CONFIG_PATH}\n\n"
-                "请确认默认配置资源已随程序一起安装。"
+                tr('找不到配置模板：\n{0}\n\n请确认默认配置资源已随程序一起安装。').format(CONFIG_PATH)
             )
 
     try:
@@ -72,8 +72,7 @@ def _load():
             return tomllib.load(file)
     except tomllib.TOMLDecodeError as error:
         raise RuntimeError(
-            "config.toml 格式错误：\n"
-            f"{error}"
+            tr('config.toml 格式错误：\n{0}').format(error)
         ) from error
 
 
@@ -85,7 +84,7 @@ def _section(name: str):
 
     if not isinstance(value, dict):
         raise RuntimeError(
-            f"config.toml 缺少 [{name}] 配置段。"
+            tr('config.toml 缺少 [{0}] 配置段。').format(name)
         )
 
     return value
@@ -95,14 +94,14 @@ def _optional_section(name: str):
     """Return an optional TOML section while keeping old configs compatible."""
     value = CONFIG.get(name, {})
     if not isinstance(value, dict):
-        raise RuntimeError(f"config.toml 中的 [{name}] 配置段必须是表格。")
+        raise RuntimeError(tr('config.toml 中的 [{0}] 配置段必须是表格。').format(name))
     return value
 
 
 def _required(section, key):
     if key not in section:
         raise RuntimeError(
-            f"config.toml 缺少配置项：{key}"
+            tr('config.toml 缺少配置项：{0}').format(key)
         )
 
     return section[key]
@@ -113,7 +112,7 @@ def _resolve_resource_path(value):
 
     text = str(value).strip()
     if not text:
-        raise RuntimeError("config.toml 中存在空路径。")
+        raise RuntimeError(tr("config.toml 中存在空路径。"))
     path = Path(os.path.expandvars(os.path.expanduser(text)))
     if path.is_absolute():
         return path
@@ -131,8 +130,8 @@ def _resolve_resource_path(value):
 def _extensions(values):
     if not isinstance(values, list):
         raise RuntimeError(
-            "extensions 必须写成 TOML 数组，"
-            '例如 [".mp4"]。'
+            tr("extensions 必须写成 TOML 数组，"
+            '例如 [".mp4"]。')
         )
 
     result = set()
@@ -150,7 +149,7 @@ def _extensions(values):
 
     if not result:
         raise RuntimeError(
-            "extensions 不能为空。"
+            tr("extensions 不能为空。")
         )
 
     return result
@@ -181,7 +180,7 @@ def _media_extensions(values, supported: frozenset[str]) -> set[str]:
 
 def _boolean(key, value):
     if type(value) is not bool:
-        raise RuntimeError(f"config.toml 中的 {key} 必须使用 true 或 false，不能加引号")
+        raise RuntimeError(tr('config.toml 中的 {0} 必须使用 true 或 false，不能加引号').format(key))
     return value
 
 
@@ -195,17 +194,17 @@ def _integer(key, value):
                 return int(value)
             except ValueError:
                 pass
-    raise RuntimeError(f"config.toml 中的 {key} 必须是整数")
+    raise RuntimeError(tr('config.toml 中的 {0} 必须是整数').format(key))
 
 
 def _bounded_int(section, key: str, default: int, minimum: int, maximum: int) -> int:
     try:
         value = _integer(key, section.get(key, default))
     except (TypeError, ValueError) as exc:
-        raise RuntimeError(f"config.toml 中的 {key} 必须是整数。") from exc
+        raise RuntimeError(tr('config.toml 中的 {0} 必须是整数。').format(key)) from exc
     if not minimum <= value <= maximum:
         raise RuntimeError(
-            f"config.toml 中的 {key} 必须在 {minimum}~{maximum} 范围内。"
+            tr('config.toml 中的 {0} 必须在 {1}~{2} 范围内。').format(key, minimum, maximum)
         )
     return value
 
@@ -214,10 +213,10 @@ def _bounded_float(section, key: str, default: float, minimum: float, maximum: f
     try:
         value = float(section.get(key, default))
     except (TypeError, ValueError) as exc:
-        raise RuntimeError(f"config.toml 中的 {key} 必须是数字。") from exc
+        raise RuntimeError(tr('config.toml 中的 {0} 必须是数字。').format(key)) from exc
     if not minimum <= value <= maximum:
         raise RuntimeError(
-            f"config.toml 中的 {key} 必须在 {minimum}~{maximum} 范围内。"
+            tr('config.toml 中的 {0} 必须在 {1}~{2} 范围内。').format(key, minimum, maximum)
         )
     return value
 
@@ -225,17 +224,17 @@ def _bounded_float(section, key: str, default: float, minimum: float, maximum: f
 upload_retry = _optional_section("upload_retry")
 UPLOAD_RETRY_ENABLED = upload_retry.get("enabled", False)
 if type(UPLOAD_RETRY_ENABLED) is not bool:
-    raise RuntimeError("config.toml 中的 upload_retry.enabled 必须是布尔值。")
+    raise RuntimeError(tr("config.toml 中的 upload_retry.enabled 必须是布尔值。"))
 if type(upload_retry.get("max_retries", 2)) is not int:
-    raise RuntimeError("config.toml 中的 upload_retry.max_retries 必须是整数。")
+    raise RuntimeError(tr("config.toml 中的 upload_retry.max_retries 必须是整数。"))
 UPLOAD_RETRY_MAX_RETRIES = _bounded_int(upload_retry, "max_retries", 2, 1, 10)
 UPLOAD_RETRY_DELAY_SECONDS = _bounded_float(upload_retry, "retry_delay_seconds", 1.0, 0, 3600)
 UPLOAD_QUEUE_ERROR_POLICY = upload_retry.get("queue_error_policy", "pause_on_error")
 if UPLOAD_QUEUE_ERROR_POLICY not in ("pause_on_error", "skip_and_retry"):
-    raise RuntimeError("config.toml 中的 upload_retry.queue_error_policy 无效。")
+    raise RuntimeError(tr("config.toml 中的 upload_retry.queue_error_policy 无效。"))
 UPLOAD_PAUSE_ON_UNKNOWN = upload_retry.get("pause_on_unknown", True)
 if type(UPLOAD_PAUSE_ON_UNKNOWN) is not bool:
-    raise RuntimeError("config.toml 中的 upload_retry.pause_on_unknown 必须是布尔值。")
+    raise RuntimeError(tr("config.toml 中的 upload_retry.pause_on_unknown 必须是布尔值。"))
 UPLOAD_MIN_SEND_INTERVAL = _bounded_float(upload_retry, "min_send_interval_seconds", 0, 0, 3600)
 UPLOAD_FLOOD_JITTER = _bounded_float(upload_retry, "flood_jitter_seconds", 0.25, 0, 10)
 UPLOAD_FLOOD_MAX_RETRIES = _bounded_int(upload_retry, "flood_max_retries", 1, 0, 10)
@@ -247,15 +246,15 @@ def _thumbnail_timestamp_seconds(section, key: str, default: float = 1.0) -> flo
     try:
         value = float(section.get(key, default))
     except (TypeError, ValueError) as exc:
-        raise RuntimeError(f"config.toml 中的 {key} 必须是数字。") from exc
+        raise RuntimeError(tr('config.toml 中的 {0} 必须是数字。').format(key)) from exc
     if not math.isfinite(value) or value < 0:
         raise RuntimeError(
-            f"config.toml 中的 {key} 必须是大于等于 0 的有限数字。"
+            tr('config.toml 中的 {0} 必须是大于等于 0 的有限数字。').format(key)
         )
     try:
         centiseconds = round(value * 100)
     except (OverflowError, ValueError) as exc:
-        raise RuntimeError(f"config.toml 中的 {key} 数值过大。") from exc
+        raise RuntimeError(tr('config.toml 中的 {0} 数值过大。').format(key)) from exc
     return centiseconds / 100
 
 
@@ -285,7 +284,7 @@ def _target_section(name: str):
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise RuntimeError(f"config.toml 中的 [telegram.{name}] 配置段必须是表格。")
+        raise RuntimeError(tr('config.toml 中的 [telegram.{0}] 配置段必须是表格。').format(name))
     return value
 
 
@@ -293,17 +292,17 @@ def _int_target_value(source, fallback, key: str) -> int:
     try:
         value = _integer(key, source.get(key, fallback))
         if not -(2**63) <= value < 2**63 or (key == "forum_topic_id" and value < 0):
-            raise RuntimeError(f"Telegram 目标配置中的 {key} 超出范围")
+            raise RuntimeError(tr('Telegram 目标配置中的 {0} 超出范围').format(key))
         return value
     except (TypeError, ValueError) as exc:
-        raise RuntimeError(f"Telegram 目标配置中的 {key} 必须是整数。") from exc
+        raise RuntimeError(tr('Telegram 目标配置中的 {0} 必须是整数。').format(key)) from exc
 
 
 def _parse_target(source: dict, fallback: dict | None = None) -> dict:
     fallback = fallback or {}
     mode = str(source.get("target_mode", fallback.get("target_mode", "forum_topic"))).strip().lower()
     if mode not in {"forum_topic", "channel"}:
-        raise RuntimeError('[telegram].target_mode 只能是 "forum_topic" 或 "channel"。')
+        raise RuntimeError(tr('[telegram].target_mode 只能是 "forum_topic" 或 "channel"。'))
     group_chat_id = _int_target_value(source, fallback.get("group_chat_id", 0), "chat_id")
     channel_chat_id = _int_target_value(source, fallback.get("channel_chat_id", 0), "channel_chat_id")
     forum_topic_id = _int_target_value(source, fallback.get("forum_topic_id", 0), "forum_topic_id")
@@ -318,12 +317,12 @@ def _parse_target(source: dict, fallback: dict | None = None) -> dict:
 
 _BASE_TARGET = _parse_target(telegram)
 if _BASE_TARGET["target_mode"] == "channel" and _BASE_TARGET["channel_chat_id"] == 0:
-    raise RuntimeError("频道模式必须填写 [telegram].channel_chat_id。")
+    raise RuntimeError(tr("频道模式必须填写 [telegram].channel_chat_id。"))
 if _BASE_TARGET["target_mode"] == "forum_topic":
     if "chat_id" not in telegram:
-        raise RuntimeError("config.toml 缺少配置项：chat_id")
+        raise RuntimeError(tr("config.toml 缺少配置项：chat_id"))
     if "forum_topic_id" not in telegram:
-        raise RuntimeError("config.toml 缺少配置项：forum_topic_id")
+        raise RuntimeError(tr("config.toml 缺少配置项：forum_topic_id"))
 
 _TARGETS = {
     "video": _parse_target(_target_section("video"), _BASE_TARGET),
@@ -336,7 +335,7 @@ def target_for(kind: str) -> dict:
     """Return the effective target for a media upload type."""
     normalized = str(kind).strip().lower()
     if normalized not in {"video", "image", "mixed"}:
-        raise ValueError(f"未知媒体类型：{kind}")
+        raise ValueError(tr('未知媒体类型：{0}').format(kind))
     return dict(_TARGETS[normalized])
 
 
@@ -395,7 +394,7 @@ VIDEO_SORT_MODE = str(
 ).strip().lower()
 if VIDEO_SORT_MODE not in {"mtime", "name"}:
     raise RuntimeError(
-        '[video].sort_mode 只能是 "mtime" 或 "name"。'
+        tr('[video].sort_mode 只能是 "mtime" 或 "name"。')
     )
 
 # 关闭后完全跳过 EXIF、媒体创建日期和文件修改时间读取。为了让“仅按
@@ -417,8 +416,8 @@ if VIDEO_MISSING_DATE_POLICY not in {
     "mtime",
 }:
     raise RuntimeError(
-        '[video].missing_date_policy 只能是 '
-        '"error" 或 "mtime"。'
+        tr('[video].missing_date_policy 只能是 '
+        '"error" 或 "mtime"。')
     )
 
 # 默认开启媒体创建日期以保持旧版本读取 QuickTime 日期的行为。扫描先由
@@ -452,7 +451,7 @@ VIDEO_ALBUM_SIZE = _integer("VIDEO_ALBUM_SIZE",
 
 if not (1 <= VIDEO_ALBUM_SIZE <= 10):
     raise RuntimeError(
-        "[video].album_size 必须为 1~10。"
+        tr("[video].album_size 必须为 1~10。")
     )
 
 # Video grouping keeps the historical date mode and adds a configurable
@@ -466,7 +465,7 @@ VIDEO_GROUP_MODE = str(
 ).strip().lower()
 if VIDEO_GROUP_MODE not in {"date", "fixed"}:
     raise RuntimeError(
-        '[video].group_mode 只能是 "date" 或 "fixed"。'
+        tr('[video].group_mode 只能是 "date" 或 "fixed"。')
     )
 
 if not VIDEO_READ_DATES:
@@ -523,7 +522,7 @@ if VIDEO_COMPATIBILITY_POLICY not in {"remux", "original"}:
         VIDEO_COMPATIBILITY_POLICY = "remux"
     else:
         raise RuntimeError(
-            '[video].compatibility_policy 只能是 "remux" 或 "original"。'
+            tr('[video].compatibility_policy 只能是 "remux" 或 "original"。')
         )
 VIDEO_TRANSCODE_POLICY = VIDEO_COMPATIBILITY_POLICY
 
@@ -552,13 +551,13 @@ if not (
     10
 ):
     raise RuntimeError(
-        "[image].album_size 必须为 1~10。"
+        tr("[image].album_size 必须为 1~10。")
     )
 
 IMAGE_ALBUM_NUMBERING = _boolean("image.album_numbering", image.get("album_numbering", True))
 IMAGE_ALBUM_NUMBER_START = _integer("IMAGE_ALBUM_NUMBER_START", image.get("album_number_start", 1))
 if IMAGE_ALBUM_NUMBER_START < 1:
-    raise RuntimeError("[image].album_number_start 必须大于等于 1。")
+    raise RuntimeError(tr("[image].album_number_start 必须大于等于 1。"))
 IMAGE_ALBUM_CAPTION_SEPARATOR = str(
     image.get("album_caption_separator", " · ")
 )
@@ -587,11 +586,11 @@ if IMAGE_SORT_MODE == "path":
     # Normalize it immediately so newly written configuration is consistent.
     IMAGE_SORT_MODE = "name"
 if IMAGE_SORT_MODE not in {"mtime", "mtime_desc", "taken", "taken_desc", "name"}:
-    raise RuntimeError('[image].sort_mode 只能是 mtime、mtime_desc、taken、taken_desc 或 name。')
+    raise RuntimeError(tr('[image].sort_mode 只能是 mtime、mtime_desc、taken、taken_desc 或 name。'))
 
 IMAGE_GROUP_MODE = str(image.get("group_mode", "fixed")).strip().lower()
 if IMAGE_GROUP_MODE not in {"fixed", "month", "day"}:
-    raise RuntimeError('[image].group_mode 只能是 fixed、month 或 day。')
+    raise RuntimeError(tr('[image].group_mode 只能是 fixed、month 或 day。'))
 
 IMAGE_VERIFY_ALL_IMAGES = _boolean("image.verify_all_images_before_upload", image.get("verify_all_images_before_upload",
         image.get("validate_media", False),
@@ -603,7 +602,7 @@ IMAGE_EXTREME_ASPECT_POLICY = str(
 ).strip().lower()
 if IMAGE_EXTREME_ASPECT_POLICY not in {"pad", "skip"}:
     raise RuntimeError(
-        '[image].extreme_aspect_policy 只能是 "pad" 或 "skip"。'
+        tr('[image].extreme_aspect_policy 只能是 "pad" 或 "skip"。')
     )
 
 IMAGE_TRANSPARENCY_BACKGROUND = str(
@@ -683,10 +682,10 @@ MIXED_VIDEO_EXTENSIONS = set(VIDEO_EXTENSIONS)
 MIXED_EXTENSIONS = MIXED_IMAGE_EXTENSIONS | MIXED_VIDEO_EXTENSIONS
 MIXED_ALBUM_SIZE = _integer("MIXED_ALBUM_SIZE", mixed.get("album_size", 10))
 if not 1 <= MIXED_ALBUM_SIZE <= 10:
-    raise RuntimeError("[mixed].album_size 必须为 1~10。")
+    raise RuntimeError(tr("[mixed].album_size 必须为 1~10。"))
 MIXED_SORT_MODE = str(mixed.get("sort_mode", "name")).strip().lower()
 if MIXED_SORT_MODE not in {"name", "mtime"}:
-    raise RuntimeError('[mixed].sort_mode 只能是 "name" 或 "mtime"。')
+    raise RuntimeError(tr('[mixed].sort_mode 只能是 "name" 或 "mtime"。'))
 MIXED_CAPTION_INCLUDE_GROUP_TITLE = _boolean("mixed.caption_include_group_title", mixed.get("caption_include_group_title", True)
 )
 MIXED_CAPTION_INCLUDE_FILENAMES = _boolean("mixed.caption_include_filenames", mixed.get("caption_include_filenames", False)
@@ -715,11 +714,11 @@ STAGING_MODE = str(
     staging.get("mode", "always" if _legacy_staging_enabled else "off")
 ).strip().lower()
 if STAGING_MODE not in {"off", "network", "always"}:
-    raise RuntimeError('[staging].mode 只能是 "off"、"network" 或 "always"。')
+    raise RuntimeError(tr('[staging].mode 只能是 "off"、"network" 或 "always"。'))
 STAGING_ENABLED = STAGING_MODE != "off"
 _staging_value = str(staging.get("directory", "cache/staging")).strip()
 if not _staging_value:
-    raise RuntimeError("config.toml 中的 staging.directory 不能为空。")
+    raise RuntimeError(tr("config.toml 中的 staging.directory 不能为空。"))
 STAGING_DIR = Path(os.path.expandvars(os.path.expanduser(_staging_value)))
 if not STAGING_DIR.is_absolute():
     STAGING_DIR = DATA_DIR / STAGING_DIR
@@ -762,7 +761,7 @@ EXTENSION_CONFLICTS = IMAGE_EXTENSIONS & VIDEO_EXTENSIONS
 if EXTENSION_CONFLICTS:
     values = ", ".join(sorted(EXTENSION_CONFLICTS))
     raise RuntimeError(
-        f"图片和视频扩展名不能重复（{values}）。请从 [image].extensions 或 [video].extensions 中移除冲突项。"
+        tr('图片和视频扩展名不能重复（{0}）。请从 [image].extensions 或 [video].extensions 中移除冲突项。').format(values)
     )
 
 
@@ -774,7 +773,7 @@ try:
     PROXY_PORT = _integer("PROXY_PORT", proxy.get("port", 1080))
 except (TypeError, ValueError) as exc:
     if PROXY_ENABLED:
-        raise RuntimeError("启用代理时 [proxy].port 必须是整数。") from exc
+        raise RuntimeError(tr("启用代理时 [proxy].port 必须是整数。")) from exc
     PROXY_PORT = 1080
 PROXY_USERNAME = str(proxy.get("username", ""))
 PROXY_PASSWORD = str(proxy.get("password", ""))
@@ -784,20 +783,20 @@ PROXY_HTTP_ONLY = _boolean("proxy.http_only", proxy.get("http_only", False))
 if PROXY_TYPE not in {"socks5", "http", "mtproto"}:
     if PROXY_ENABLED:
         raise RuntimeError(
-            '[proxy].type 只能是 "socks5"、"http" 或 "mtproto"。'
+            tr('[proxy].type 只能是 "socks5"、"http" 或 "mtproto"。')
         )
     PROXY_TYPE = "socks5"
 
 if not 1 <= PROXY_PORT <= 65535:
     if PROXY_ENABLED:
-        raise RuntimeError("[proxy].port 必须为 1~65535。")
+        raise RuntimeError(tr("[proxy].port 必须为 1~65535。"))
     PROXY_PORT = 1080
 
 if PROXY_ENABLED:
     if not PROXY_SERVER:
-        raise RuntimeError("启用代理时必须填写 [proxy].server。")
+        raise RuntimeError(tr("启用代理时必须填写 [proxy].server。"))
     if PROXY_TYPE == "mtproto" and not PROXY_SECRET:
-        raise RuntimeError("使用 MTProto 代理时必须填写 [proxy].secret。")
+        raise RuntimeError(tr("使用 MTProto 代理时必须填写 [proxy].secret。"))
 
 
 # TDLib
@@ -824,7 +823,7 @@ TDLIB_MESSAGE_SEND_TIMEOUT = _integer("TDLIB_MESSAGE_SEND_TIMEOUT",
 
 TDLIB_ENABLE_PRELIMINARY_UPLOAD = tdlib.get("enable_preliminary_upload", False)
 if type(TDLIB_ENABLE_PRELIMINARY_UPLOAD) is not bool:
-    raise RuntimeError("config.toml 中的 tdlib.enable_preliminary_upload 必须是布尔值。")
+    raise RuntimeError(tr("config.toml 中的 tdlib.enable_preliminary_upload 必须是布尔值。"))
 TDLIB_MAX_CONCURRENT_FILE_UPLOADS = _bounded_int(tdlib, "max_concurrent_file_uploads", 4, 1, 16)
 TDLIB_PRELIMINARY_WAIT_SECONDS = _bounded_int(tdlib, "preliminary_wait_seconds", 30, 1, 600)
 

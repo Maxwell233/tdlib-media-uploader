@@ -1,4 +1,6 @@
 """Per-task configuration snapshots; editing settings cannot retarget a send."""
+
+from ..i18n import tr
 from copy import deepcopy
 from types import SimpleNamespace, MappingProxyType
 from collections.abc import Mapping
@@ -32,10 +34,10 @@ class FrozenConfig(SimpleNamespace):
         super().__init__(**{key: _freeze(value) for key, value in values.items()})
 
     def __setattr__(self, name, value):
-        raise AttributeError("运行中的任务配置不可修改")
+        raise AttributeError(tr("运行中的任务配置不可修改"))
 
     def __delattr__(self, name):
-        raise AttributeError("运行中的任务配置不可修改")
+        raise AttributeError(tr("运行中的任务配置不可修改"))
 
 
 def snapshot_config(config, kind=None, target=None, *, immutable=False, overrides=None):

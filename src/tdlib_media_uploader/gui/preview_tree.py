@@ -1,5 +1,7 @@
 """Scan preview model with stable item indexes and in-place status updates."""
 
+from ..i18n import tr
+
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt
 from PySide6.QtGui import QColor, QFont
 
@@ -42,7 +44,7 @@ class PreviewRow:
 
 
 class PreviewTreeModel(QAbstractItemModel):
-    headers = ("状态", "日期 / 分组", "大小", "文件路径")
+    headers = (tr("状态"), tr("日期 / 分组"), tr("大小"), tr("文件路径"))
 
     def __init__(self, load_files, parent=None):
         super().__init__(parent)
@@ -104,9 +106,9 @@ class PreviewTreeModel(QAbstractItemModel):
             return row.tooltips.get(index.column())
         if role == Qt.ItemDataRole.ForegroundRole and index.column() == 0:
             label = str(row.values[0] or "")
-            if label and label != "分组":
+            if label and label != tr("分组"):
                 return QColor(status_color(label))
-        if role == Qt.ItemDataRole.FontRole and row.values[0] == "分组" and index.column() in (0, 1):
+        if role == Qt.ItemDataRole.FontRole and row.values[0] == tr("分组") and index.column() in (0, 1):
             font = QFont()
             font.setBold(True)
             return font
@@ -178,7 +180,7 @@ class PreviewTreeFilter(QSortFilterProxyModel):
         status = row.delivery_status or row.values[0]
         return match and (
             not pending_only
-            or (not row.excluded and status not in {"已完成", "已跳过"})
+            or (not row.excluded and status not in {tr("已完成"), tr("已跳过")})
         )
 
     def _visit_subtree(self, row: PreviewRow, inherited: bool, query: str, pending_only: bool, visible: set):

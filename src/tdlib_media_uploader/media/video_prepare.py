@@ -8,6 +8,8 @@ and cleanup guarantees without modifying source files.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from dataclasses import dataclass
 import hashlib
 import json
@@ -61,7 +63,7 @@ def _optional_thumbnail(path, *, cancel_event=None, **kwargs):
         raise_if_cancelled(cancel_event=cancel_event)
         if getattr(exc, "cancelled", False):
             raise
-        UI.warning(f"视频封面生成失败，将继续上传并由 Telegram 生成封面：{Path(path).name} · {exc}")
+        UI.warning(tr('视频封面生成失败，将继续上传并由 Telegram 生成封面：{0} · {1}').format(Path(path).name, exc))
         return None, 0, 0
     raise_if_cancelled(cancel_event=cancel_event)
     return result
@@ -177,7 +179,7 @@ def resolve_processed_filename(
                 if p.name != MANIFEST_FILE_NAME:
                     disk_by_fold[p.name.casefold()] = p.name
         except OSError as exc:
-            raise RuntimeError(f"无法检查已处理视频目录，已停止分配文件名：{group_dir}") from exc
+            raise RuntimeError(tr('无法检查已处理视频目录，已停止分配文件名：{0}').format(group_dir)) from exc
 
     # 3. Candidate generator:
     # Candidate 0: <stem>.mp4
@@ -250,14 +252,14 @@ def remux_video_lossless(
     Any temporary file is deleted immediately on error or cancellation.
     """
     if cancel_event is not None and cancel_event.is_set():
-        raise TimeoutError("视频重新封装已取消")
+        raise TimeoutError(tr("视频重新封装已取消"))
 
     target_dir = target_path.parent
     target_dir.mkdir(parents=True, exist_ok=True)
 
     ffmpeg_exe = find_ffmpeg()
     if not ffmpeg_exe:
-        raise RuntimeError("未找到 FFmpeg 可执行文件，无法进行视频无损重新封装")
+        raise RuntimeError(tr("未找到 FFmpeg 可执行文件，无法进行视频无损重新封装"))
 
     with atomic_artifact(target_path, suffix=".mp4") as temp_path:
         command = [
@@ -295,21 +297,21 @@ def remux_video_lossless(
             raise
         except Exception as exc:
             if cancel_event is not None and cancel_event.is_set():
-                raise TimeoutError("视频重新封装已取消") from exc
-            raise RuntimeError(f"FFmpeg 重新封装失败：{source_path.name}\n{exc}") from exc
+                raise TimeoutError(tr("视频重新封装已取消")) from exc
+            raise RuntimeError(tr('FFmpeg 重新封装失败：{0}\n{1}').format(source_path.name, exc)) from exc
 
         if result.returncode != 0:
-            err = result.stderr.strip() or f"FFmpeg 退出码 {result.returncode}"
-            raise RuntimeError(f"FFmpeg 重新封装失败：{source_path.name}\n{err}")
+            err = result.stderr.strip() or tr('FFmpeg 退出码 {0}').format(result.returncode)
+            raise RuntimeError(tr('FFmpeg 重新封装失败：{0}\n{1}').format(source_path.name, err))
 
         if not temp_path.is_file() or temp_path.stat().st_size <= 0:
-            raise RuntimeError(f"FFmpeg 重新封装未生成有效文件：{source_path.name}")
+            raise RuntimeError(tr('FFmpeg 重新封装未生成有效文件：{0}').format(source_path.name))
 
         verified_info = probe_video(temp_path, cancel_event=cancel_event)
         raise_if_cancelled(cancel_event=cancel_event)
         if not _valid_stream_copy(verified_info, expected_info):
             raise RuntimeError(
-                f"重新封装后的 MP4 验证失败（兼容性：{verified_info.compatibility}）：{source_path.name}"
+                tr('重新封装后的 MP4 验证失败（兼容性：{0}）：{1}').format(verified_info.compatibility, source_path.name)
             )
     return target_path
 
@@ -344,7 +346,7 @@ def prepare_video_for_telegram(
     settings = cfg if config is None else config
     w_path = Path(working_path)
     if not w_path.is_file():
-        raise RuntimeError(f"视频文件不存在：{w_path}")
+        raise RuntimeError(tr('视频文件不存在：{0}').format(w_path))
 
     orig_path = Path(original_path) if original_path is not None else w_path
     working_snapshot = capture_snapshot(w_path)
@@ -379,8 +381,7 @@ def prepare_video_for_telegram(
         if size > effective_max:
             from .video_pipeline import format_size, video_limit_text
             raise VideoSizeLimitError(
-                f"文件大小 {format_size(size)} 超过 Telegram 视频上限 "
-                f"{video_limit_text(effective_max)}"
+                tr('文件大小 {0} 超过 Telegram 视频上限 {1}').format(format_size(size), video_limit_text(effective_max))
             )
 
         thumb_path, tw, th = None, 0, 0
@@ -422,7 +423,7 @@ def prepare_video_for_telegram(
         ).strip().lower()
         if policy == "original":
             raise RuntimeError(
-                f"视频格式为 {info.container.upper()}，当前策略配置为 original（仅允许原生格式），已跳过：{orig_path.name}"
+                tr('视频格式为 {0}，当前策略配置为 original（仅允许原生格式），已跳过：{1}').format(info.container.upper(), orig_path.name)
             )
 
         validate_snapshots(source_snapshots)
@@ -475,8 +476,7 @@ def prepare_video_for_telegram(
         if p_size > effective_max:
             from .video_pipeline import format_size, video_limit_text
             raise VideoSizeLimitError(
-                f"重新封装后的文件大小 {format_size(p_size)} 超过 Telegram 视频上限 "
-                f"{video_limit_text(effective_max)}"
+                tr('重新封装后的文件大小 {0} 超过 Telegram 视频上限 {1}').format(format_size(p_size), video_limit_text(effective_max))
             )
 
         thumb_path, tw, th = None, 0, 0

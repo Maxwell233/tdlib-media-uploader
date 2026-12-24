@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import hashlib
 import json
 import os
@@ -60,7 +62,7 @@ def _linked_component(path: Path) -> bool:
 
 def _assert_safe_component(path: Path, label: str) -> None:
     if _linked_component(path):
-        message = f"{label} 不能包含符号链接或 junction：{path}"
+        message = tr('{0} 不能包含符号链接或 junction：{1}').format(label, path)
         _log_staging_warning(message)
         raise RuntimeError(message)
 
@@ -82,26 +84,26 @@ def ensure_managed_staging_dir(staging_dir: Path, *, base_dir: Path | None = Non
 
     root = Path(staging_dir)
     if base_dir is not None:
-        _assert_safe_component(Path(base_dir), "暂存目录基准")
-    _assert_safe_component(root, "暂存目录")
+        _assert_safe_component(Path(base_dir), tr("暂存目录基准"))
+    _assert_safe_component(root, tr("暂存目录"))
     root.mkdir(parents=True, exist_ok=True)
-    _assert_safe_component(root, "暂存目录")
+    _assert_safe_component(root, tr("暂存目录"))
     marker = root / MARKER_NAME
     if os.path.lexists(marker):
-        _assert_safe_component(marker, "暂存目录标记")
+        _assert_safe_component(marker, tr("暂存目录标记"))
         try:
             value = json.loads(marker.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError, OverflowError) as exc:
-            raise RuntimeError(f"暂存目录标记无效：{marker}") from exc
+            raise RuntimeError(tr('暂存目录标记无效：{0}').format(marker)) from exc
         if not isinstance(value, dict) or value.get("application") != MARKER_APP or int(value.get("schema", 0)) != MARKER_SCHEMA:
-            raise RuntimeError(f"暂存目录不是本程序管理的目录：{root}")
+            raise RuntimeError(tr('暂存目录不是本程序管理的目录：{0}').format(root))
         return root
     payload = {"application": MARKER_APP, "schema": MARKER_SCHEMA, "created_at": time.time()}
     temporary = marker.with_suffix(marker.suffix + ".tmp")
-    _assert_safe_component(temporary, "暂存目录标记")
+    _assert_safe_component(temporary, tr("暂存目录标记"))
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(temporary, marker)
-    _assert_safe_component(marker, "暂存目录标记")
+    _assert_safe_component(marker, tr("暂存目录标记"))
     return root
 
 
@@ -157,7 +159,7 @@ def _snapshot_values(snapshot) -> tuple[int, int]:
     if isinstance(snapshot, FileSnapshot):
         return snapshot.size, snapshot.mtime_ns
     if snapshot is None:
-        raise OSError("缺少文件快照")
+        raise OSError(tr("缺少文件快照"))
     return int(snapshot[0]), int(snapshot[1])
 
 
@@ -189,9 +191,9 @@ def stage_file(
     )
     source_snapshot = snapshot_file(source) if snapshot is None else snapshot
     if source_snapshot is None:
-        raise OSError(f"文件暂时不可读取或已被删除：{source}")
+        raise OSError(tr('文件暂时不可读取或已被删除：{0}').format(source))
     target = _stage_target(source, source_snapshot, root, namespace)
-    _assert_safe_component(target, "暂存文件")
+    _assert_safe_component(target, tr("暂存文件"))
     if target.is_file():
         try:
             if target.stat().st_size == _snapshot_values(source_snapshot)[0]:
@@ -200,22 +202,22 @@ def stage_file(
         except OSError:
             pass
 
-    _assert_safe_component(target.parent, "暂存分片目录")
+    _assert_safe_component(target.parent, tr("暂存分片目录"))
     target.parent.mkdir(parents=True, exist_ok=True)
-    _assert_safe_component(target.parent, "暂存分片目录")
+    _assert_safe_component(target.parent, tr("暂存分片目录"))
     temporary = target.with_suffix(target.suffix + ".tmp")
-    _assert_safe_component(temporary, "暂存临时文件")
+    _assert_safe_component(temporary, tr("暂存临时文件"))
     try:
         temporary.unlink(missing_ok=True)
     except OSError as exc:
-        raise RuntimeError(f"无法准备暂存临时文件：{temporary}") from exc
+        raise RuntimeError(tr('无法准备暂存临时文件：{0}').format(temporary)) from exc
     try:
         # ``xb`` prevents a concurrent replacement from turning the temporary
         # path into an attacker-controlled link between unlink and open.
         with source.open("rb") as input_file, temporary.open("xb") as output_file:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
-                    raise TimeoutError("本地暂存已取消")
+                    raise TimeoutError(tr("本地暂存已取消"))
                 chunk = input_file.read(max(64 * 1024, int(buffer_size)))
                 if not chunk:
                     break
@@ -226,14 +228,14 @@ def stage_file(
         expected_size, _ = _snapshot_values(source_snapshot)
         if copied_size != expected_size:
             raise OSError(
-                f"暂存文件大小不一致：{source} ({copied_size} != {expected_size})"
+                tr('暂存文件大小不一致：{0} ({1} != {2})').format(source, copied_size, expected_size)
             )
         # A source that changes during the copy must be retried on the next
         # upload attempt rather than silently sending a partial version.
         current = snapshot_file(source)
         if current is None or current.as_tuple() != _snapshot_values(source_snapshot):
-            raise OSError(f"文件在暂存期间发生变化：{source}")
-        _assert_safe_component(target, "暂存文件")
+            raise OSError(tr('文件在暂存期间发生变化：{0}').format(source))
+        _assert_safe_component(target, tr("暂存文件"))
         os.replace(temporary, target)
         probe_readable(target, probe_bytes=min(buffer_size, 64 * 1024))
         return target
@@ -267,10 +269,10 @@ def cleanup_staging(
     if staging_base_dir is not None:
         base = Path(staging_base_dir)
         if os.path.lexists(base) and _linked_component(base):
-            _log_staging_warning(f"拒绝使用包含符号链接或 junction 的暂存目录基准：{base}")
+            _log_staging_warning(tr('拒绝使用包含符号链接或 junction 的暂存目录基准：{0}').format(base))
             return
     if os.path.lexists(root) and _linked_component(root):
-        _log_staging_warning(f"拒绝使用包含符号链接或 junction 的暂存目录：{root}")
+        _log_staging_warning(tr('拒绝使用包含符号链接或 junction 的暂存目录：{0}').format(root))
         return
     if not root.exists() or not _is_managed_staging_dir(root):
         return
@@ -287,7 +289,7 @@ def cleanup_staging(
             if not _SHARD_RE.fullmatch(directory.name) or not directory.is_dir():
                 continue
             if _linked_component(directory):
-                _log_staging_warning(f"跳过链接暂存分片目录：{directory}")
+                _log_staging_warning(tr('跳过链接暂存分片目录：{0}').format(directory))
                 continue
             for item in directory.iterdir():
                 if cancel_event is not None and cancel_event.is_set():
@@ -295,7 +297,7 @@ def cleanup_staging(
                 if progress is not None:
                     progress(str(item))
                 if _linked_component(item):
-                    _log_staging_warning(f"跳过链接暂存文件：{item}")
+                    _log_staging_warning(tr('跳过链接暂存文件：{0}').format(item))
                     continue
                 if not item.is_file():
                     continue
@@ -357,7 +359,7 @@ class LocalStager:
         if not sources:
             return plan
         if self.directory is None:
-            raise ValueError("已启用本地暂存，但未配置暂存目录")
+            raise ValueError(tr("已启用本地暂存，但未配置暂存目录"))
 
         class CancelEvent:
             def is_set(self):
@@ -396,7 +398,7 @@ class LocalStager:
         if not confirmed or self.cleanup_after_success:
             for path in paths.values():
                 if not remove_staged_file(path):
-                    _log_staging_warning(f"无法删除本地暂存文件：{path}")
+                    _log_staging_warning(tr('无法删除本地暂存文件：{0}').format(path))
 
 
 __all__ = [

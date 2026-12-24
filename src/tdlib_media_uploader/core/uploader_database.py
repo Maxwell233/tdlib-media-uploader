@@ -1,5 +1,7 @@
 """Shared durable storage for delivery checkpoints, journal and queue."""
 
+from ..i18n import tr
+
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -101,13 +103,13 @@ class UploaderDatabase:
             with closing(self._connect()) as connection:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
                 if version not in (0, 1):
-                    raise RuntimeError(f"上传数据库版本不受支持：{version}")
+                    raise RuntimeError(tr('上传数据库版本不受支持：{0}').format(version))
                 mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
                 if mode != "wal":
-                    raise RuntimeError(f"无法启用 SQLite WAL：{self.path}")
+                    raise RuntimeError(tr('无法启用 SQLite WAL：{0}').format(self.path))
                 connection.executescript(_SCHEMA)
         except sqlite3.Error as exc:
-            raise RuntimeError(f"无法初始化上传数据库 {self.path}：{exc}") from exc
+            raise RuntimeError(tr('无法初始化上传数据库 {0}：{1}').format(self.path, exc)) from exc
 
     def _connect(self):
         connection = sqlite3.connect(self.path, isolation_level=None)
@@ -133,7 +135,7 @@ class UploaderDatabase:
             with closing(self._connect()) as connection:
                 yield connection
         except sqlite3.Error as exc:
-            raise RuntimeError(f"无法读取上传数据库 {self.path}：{exc}") from exc
+            raise RuntimeError(tr('无法读取上传数据库 {0}：{1}').format(self.path, exc)) from exc
 
     @contextmanager
     def write(self):
@@ -151,7 +153,7 @@ class UploaderDatabase:
                 finally:
                     _transaction.reset(token)
         except sqlite3.Error as exc:
-            raise RuntimeError(f"无法保存上传数据库 {self.path}：{exc}") from exc
+            raise RuntimeError(tr('无法保存上传数据库 {0}：{1}').format(self.path, exc)) from exc
 
     def migrate(self, scope, source_key, import_records):
         query = "SELECT 1 FROM legacy_imports WHERE scope=? AND source_key=?"

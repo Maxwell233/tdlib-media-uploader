@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -45,26 +47,26 @@ class TelegramPanel(SettingsPanel):
         layout.setSpacing(16)
 
         # 1. Telegram API Credentials Card
-        cred_card, cred_layout = self.create_card("Telegram API 凭据")
+        cred_card, cred_layout = self.create_card(tr("Telegram API 凭据"))
         cred_form = QFormLayout()
         cred_form.setSpacing(10)
 
         self.api_id = QLineEdit()
-        self.api_id.setPlaceholderText("例如 12345678")
+        self.api_id.setPlaceholderText(tr("例如 12345678"))
         cred_form.addRow("API ID", self.api_id)
 
         self.api_hash = QLineEdit()
         self.api_hash.setEchoMode(QLineEdit.EchoMode.Password)
-        self.api_hash.setPlaceholderText("例如 0123456789abcdef0123456789abcdef")
+        self.api_hash.setPlaceholderText(tr("例如 0123456789abcdef0123456789abcdef"))
 
         api_hash_row, self.toggle_hash_btn = self._make_password_row(self.api_hash)
         cred_form.addRow("API Hash", api_hash_row)
 
         helper_label = QLabel(
-            '获取官方 API ID 与 API Hash：'
+            tr('获取官方 API ID 与 API Hash：'
             '<a href="https://my.telegram.org">my.telegram.org</a><br>'
             'API Hash 与代理凭据会以明文保存在本机 data/config.toml，'
-            '登录会话保存在 data/telegram。请勿分享这些文件或目录。'
+            '登录会话保存在 data/telegram。请勿分享这些文件或目录。')
         )
         helper_label.setObjectName("mutedLabel")
         helper_label.setWordWrap(True)
@@ -76,51 +78,51 @@ class TelegramPanel(SettingsPanel):
         layout.addWidget(cred_card)
 
         # 2. Network Proxy Card
-        proxy_card, proxy_layout = self.create_card("网络专线与代理")
+        proxy_card, proxy_layout = self.create_card(tr("网络专线与代理"))
         proxy_form = QFormLayout()
         proxy_form.setSpacing(10)
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(14)
         self.mode_group = QButtonGroup(self)
-        self.radio_direct = QRadioButton("直连 Telegram")
-        self.radio_proxy = QRadioButton("使用网络代理")
+        self.radio_direct = QRadioButton(tr("直连 Telegram"))
+        self.radio_proxy = QRadioButton(tr("使用网络代理"))
         self.mode_group.addButton(self.radio_direct, 0)
         self.mode_group.addButton(self.radio_proxy, 1)
         mode_row.addWidget(self.radio_direct)
         mode_row.addWidget(self.radio_proxy)
         mode_row.addStretch(1)
-        proxy_form.addRow("连接方式", mode_row)
+        proxy_form.addRow(tr("连接方式"), mode_row)
 
         self.proxy_type = QComboBox()
         self.proxy_type.addItem("SOCKS5", "socks5")
         self.proxy_type.addItem("HTTP", "http")
         self.proxy_type.addItem("MTProto", "mtproto")
-        self.proxy_type_label = QLabel("代理类型")
+        self.proxy_type_label = QLabel(tr("代理类型"))
         proxy_form.addRow(self.proxy_type_label, self.proxy_type)
 
         self.proxy_server = QLineEdit()
-        self.proxy_server.setPlaceholderText("例如 127.0.0.1 或 proxy.example.com")
-        self.proxy_server_label = QLabel("代理服务器")
+        self.proxy_server.setPlaceholderText(tr("例如 127.0.0.1 或 proxy.example.com"))
+        self.proxy_server_label = QLabel(tr("代理服务器"))
         proxy_form.addRow(self.proxy_server_label, self.proxy_server)
 
         self.proxy_port = QSpinBox()
         self.proxy_port.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.proxy_port.setRange(1, 65535)
         self.proxy_port.setValue(1080)
-        self.proxy_port_label = QLabel("代理端口")
+        self.proxy_port_label = QLabel(tr("代理端口"))
         proxy_form.addRow(self.proxy_port_label, self.proxy_port)
 
         self.proxy_username = QLineEdit()
-        self.proxy_username.setPlaceholderText("选填")
-        self.proxy_username_label = QLabel("代理用户名")
+        self.proxy_username.setPlaceholderText(tr("选填"))
+        self.proxy_username_label = QLabel(tr("代理用户名"))
         proxy_form.addRow(self.proxy_username_label, self.proxy_username)
 
         self.proxy_password = QLineEdit()
         self.proxy_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.proxy_password.setPlaceholderText("选填")
+        self.proxy_password.setPlaceholderText(tr("选填"))
         pwd_row, self.toggle_pwd_btn = self._make_password_row(self.proxy_password)
-        self.proxy_password_label = QLabel("代理密码")
+        self.proxy_password_label = QLabel(tr("代理密码"))
         self.proxy_password_row_widget = QWidget()
         pwd_inner = QHBoxLayout(self.proxy_password_row_widget)
         pwd_inner.setContentsMargins(0, 0, 0, 0)
@@ -129,7 +131,7 @@ class TelegramPanel(SettingsPanel):
 
         self.proxy_secret = QLineEdit()
         self.proxy_secret.setEchoMode(QLineEdit.EchoMode.Password)
-        self.proxy_secret.setPlaceholderText("16 字节十六进制字符或 dd 前缀密钥")
+        self.proxy_secret.setPlaceholderText(tr("16 字节十六进制字符或 dd 前缀密钥"))
         secret_row, self.toggle_secret_btn = self._make_password_row(self.proxy_secret)
         self.proxy_secret_label = QLabel("MTProto Secret")
         self.proxy_secret_row_widget = QWidget()
@@ -138,12 +140,12 @@ class TelegramPanel(SettingsPanel):
         secret_inner.addLayout(secret_row)
         proxy_form.addRow(self.proxy_secret_label, self.proxy_secret_row_widget)
 
-        self.proxy_http_only = QCheckBox("仅支持 HTTP 请求（不支持 CONNECT 隧道）")
-        self.proxy_http_only_label = QLabel("HTTP 选项")
+        self.proxy_http_only = QCheckBox(tr("仅支持 HTTP 请求（不支持 CONNECT 隧道）"))
+        self.proxy_http_only_label = QLabel(tr("HTTP 选项"))
         proxy_form.addRow(self.proxy_http_only_label, self.proxy_http_only)
 
         proxy_hint = QLabel(
-            "API Hash、代理认证凭据与 MTProto Secret 以明文保存在本机 config.toml 中，请勿分享该文件。"
+            tr("API Hash、代理认证凭据与 MTProto Secret 以明文保存在本机 config.toml 中，请勿分享该文件。")
         )
         proxy_hint.setObjectName("mutedLabel")
         proxy_hint.setWordWrap(True)
@@ -151,19 +153,19 @@ class TelegramPanel(SettingsPanel):
         proxy_layout.addWidget(proxy_hint)
         layout.addWidget(proxy_card)
 
-        upload_card, upload_layout = self.create_card("TDLib 预上传")
+        upload_card, upload_layout = self.create_card(tr("TDLib 预上传"))
         upload_form = QFormLayout()
-        self.preliminary_enabled = QCheckBox("启用实验性预上传")
+        self.preliminary_enabled = QCheckBox(tr("启用实验性预上传"))
         self.preliminary_workers = QSpinBox()
         self.preliminary_workers.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.preliminary_workers.setRange(1, 16)
         self.preliminary_timeout = QSpinBox()
         self.preliminary_timeout.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.preliminary_timeout.setRange(1, 600)
-        self.preliminary_timeout.setSuffix(" 秒")
+        self.preliminary_timeout.setSuffix(tr(" 秒"))
         upload_form.addRow(self.preliminary_enabled)
-        upload_form.addRow("文件并发上限", self.preliminary_workers)
-        upload_form.addRow("无字节进展超时", self.preliminary_timeout)
+        upload_form.addRow(tr("文件并发上限"), self.preliminary_workers)
+        upload_form.addRow(tr("无字节进展超时"), self.preliminary_timeout)
         upload_layout.addLayout(upload_form)
         layout.addWidget(upload_card)
 
@@ -201,14 +203,14 @@ class TelegramPanel(SettingsPanel):
         row.setSpacing(8)
         row.addWidget(line_edit, 1)
 
-        btn = QPushButton("显示")
+        btn = QPushButton(tr("显示"))
         btn.setObjectName("secondaryButton")
         set_themed_icon(btn, "eye")
         btn.setCheckable(True)
 
         def toggle_echo(checked):
             line_edit.setEchoMode(QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password)
-            btn.setText("隐藏" if checked else "显示")
+            btn.setText(tr("隐藏") if checked else tr("显示"))
             set_themed_icon(btn, "eye-off" if checked else "eye")
 
         btn.toggled.connect(toggle_echo)
@@ -275,7 +277,7 @@ class TelegramPanel(SettingsPanel):
         ):
             btn.setChecked(False)
             edit.setEchoMode(QLineEdit.EchoMode.Password)
-            btn.setText("显示")
+            btn.setText(tr("显示"))
             set_themed_icon(btn, "eye")
 
         self.blockSignals(False)
@@ -308,24 +310,24 @@ class TelegramPanel(SettingsPanel):
     def validate(self) -> tuple[bool, str]:
         text_id = self.api_id.text().strip()
         if not text_id:
-            return False, "API ID 不能为空。"
+            return False, tr("API ID 不能为空。")
         try:
             val = int(text_id)
             if val <= 0:
-                return False, "API ID 必须是正整数。"
+                return False, tr("API ID 必须是正整数。")
         except ValueError:
-            return False, "API ID 必须是正整数。"
+            return False, tr("API ID 必须是正整数。")
 
         api_hash = self.api_hash.text().strip()
         if not api_hash or api_hash == "YOUR_API_HASH":
-            return False, "API Hash 不能为空或示例值。"
+            return False, tr("API Hash 不能为空或示例值。")
 
         if self.radio_proxy.isChecked():
             if not self.proxy_server.text().strip():
-                return False, "启用代理时必须填写代理服务器。"
+                return False, tr("启用代理时必须填写代理服务器。")
             p_type = self.proxy_type.currentData() or "socks5"
             if p_type == "mtproto" and not self.proxy_secret.text().strip():
-                return False, "使用 MTProto 代理时必须填写 Secret。"
+                return False, tr("使用 MTProto 代理时必须填写 Secret。")
         return True, ""
 
     def collect_values(self) -> dict:

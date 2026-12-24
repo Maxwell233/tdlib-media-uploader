@@ -10,6 +10,8 @@ Album can safely be sent to another topic/channel.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from contextlib import contextmanager, nullcontext
 import copy
 import hashlib
@@ -498,26 +500,26 @@ class InflightJournal:
             if existing is not None:
                 status = str(existing.get("status", "")).upper()
                 if status == CORRUPT:
-                    raise RuntimeError(f"损坏的上传记录：{existing.get('journal_path')}")
+                    raise RuntimeError(tr('损坏的上传记录：{0}').format(existing.get('journal_path')))
                 if status in UNRESOLVED:
                     raise RuntimeError(
-                        f"已有未确认上传记录：{kind} / {album_key}（{status}）"
+                        tr('已有未确认上传记录：{0} / {1}（{2}）').format(kind, album_key, status)
                     )
                 if existing_path is not None:
                     path = existing_path
             if existing is not None and self.unresolved(kind, album_key, target):
-                raise RuntimeError(f"已有未确认上传记录：{kind} / {album_key}")
+                raise RuntimeError(tr('已有未确认上传记录：{0} / {1}').format(kind, album_key))
             if attempt_number > 1:
                 if (not existing or existing.get("status") != FAILED
                         or existing.get("attempt_number") != attempt_number - 1):
-                    raise RuntimeError("找不到已结案的上一次 Album 发送记录")
+                    raise RuntimeError(tr("找不到已结案的上一次 Album 发送记录"))
                 summary = {key: existing.get(key) for key in (
                     "attempt_id", "attempt_number", "updated_at", "error", "failed_ids", "request_rejection"
                 )}
                 record["previous_attempts"] = [*existing.get("previous_attempts", []), summary]
             overlap = self.unresolved_for_items(kind, record["items"], target=target)
             if overlap is not None:
-                raise RuntimeError(f"源文件已有未确认上传记录：{overlap['album_key']}")
+                raise RuntimeError(tr('源文件已有未确认上传记录：{0}').format(overlap['album_key']))
             self._write(path, record)
         return record
 
@@ -540,12 +542,12 @@ class InflightJournal:
     ) -> dict:
         normalized = str(status).strip().upper()
         if normalized not in {PREPARED, SUBMITTED, CONFIRMED, FAILED, UNKNOWN}:
-            raise ValueError(f"未知上传日志状态：{status}")
+            raise ValueError(tr('未知上传日志状态：{0}').format(status))
         with self._mutation():
             existing_path, record = self.get_entry(kind, album_key, target)
             path = existing_path or self.path_for(kind, album_key, target)
             if record and record.get("status") == CORRUPT:
-                raise RuntimeError(f"损坏的上传记录：{record.get('journal_path')}")
+                raise RuntimeError(tr('损坏的上传记录：{0}').format(record.get('journal_path')))
             # The lookup target may match an older target-less record. Keep
             # that record's scope so any pending files stay protected.
             if record is None:
@@ -596,7 +598,7 @@ class InflightJournal:
             if path is None:
                 return False
             if _record.get("status") == CORRUPT:
-                raise RuntimeError("不能删除损坏的上传记录")
+                raise RuntimeError(tr("不能删除损坏的上传记录"))
             self._delete(path)
             return True
 
@@ -619,11 +621,11 @@ class InflightJournal:
         if self.database is None or state_database is None or self.database.path != state_database.path:
             return False
         if persist is None:
-            raise TypeError("上传状态不支持 SQLite Album 事务")
+            raise TypeError(tr("上传状态不支持 SQLite Album 事务"))
         with self._lock, self.database.write() as connection:
             path, record = self.get_entry(kind, album_key, target)
             if record is None or record["status"] == CORRUPT or (not reconcile and record["status"] != CONFIRMED):
-                raise RuntimeError(f"无法结案未确认的上传记录：{kind} / {album_key}")
+                raise RuntimeError(tr('无法结案未确认的上传记录：{0} / {1}').format(kind, album_key))
             if record["status"] != CONFIRMED:
                 self.mark_confirmed(kind, album_key, ids, target=target)
             publish = persist(connection, items, ids)
@@ -659,7 +661,7 @@ class InflightJournal:
         with self._mutation():
             path, _record = self.get_entry(kind, album_key, target)
             if _record and _record.get("status") in {CONFIRMED, CORRUPT}:
-                raise ValueError("Telegram 已确认或记录损坏，不能标记为未发送")
+                raise ValueError(tr("Telegram 已确认或记录损坏，不能标记为未发送"))
             if path is not None:
                 self._delete(path)
 

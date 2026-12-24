@@ -9,6 +9,8 @@ journaling, transport calls and checkpoints.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Mapping, Sequence
 import importlib
 from pathlib import Path
@@ -16,6 +18,7 @@ from typing import Any
 
 from .common import build_source_options
 from .runtime import media_scope, pipeline_value
+from .pipeline_adapter import PipelineAdapter
 from ..core.compat import call_supported as _call_compatible
 from ..contracts import CancelToken, EventSink, UploadContext
 from ..core.models import (
@@ -58,7 +61,7 @@ def _raise_if_cancelled(token: CancelToken | None) -> None:
     if callable(raiser):
         raiser()
     if _is_cancelled(token):
-        raise RuntimeError("混合媒体内容构建已取消")
+        raise RuntimeError(tr("混合媒体内容构建已取消"))
 
 
 class _LegacyCancelEvent:
@@ -77,7 +80,7 @@ class _EventUI(StrategyLogUI):
 
 
 def _raw_snapshot(raw: Mapping[str, Any], path: Path) -> FileSnapshot:
-    return _shared_raw_snapshot(raw, path, item_label="混合媒体")
+    return _shared_raw_snapshot(raw, path, item_label=tr("混合媒体"))
 
 
 def _raw_identity(raw: Any, default_source_root: Path) -> tuple[object, ...] | None:
@@ -151,7 +154,7 @@ class MixedMediaStrategy:
         source_root: Path | None = None,
     ):
         if legacy_module is not None and legacy is not None:
-            raise TypeError("legacy_module 和 legacy 只能指定一个")
+            raise TypeError(tr("legacy_module 和 legacy 只能指定一个"))
         # Injection keeps the adapter independently testable while the default
         # path explicitly reuses the production V1.9 implementation.
         self._legacy = (
@@ -161,6 +164,7 @@ class MixedMediaStrategy:
             if legacy is not None
             else _load_legacy_module()
         )
+        self.pipeline = PipelineAdapter(self._legacy, "mixed")
         self._config_override = config
         self.source_root = Path(source_root) if source_root is not None else None
 
@@ -221,7 +225,7 @@ class MixedMediaStrategy:
         if isinstance(raw, MediaItem):
             return raw
         if not isinstance(raw, Mapping) or raw.get("path") is None:
-            raise TypeError("legacy mixed scanner 返回了无效媒体项")
+            raise TypeError(tr("legacy mixed scanner 返回了无效媒体项"))
         path = Path(raw["path"])
         snapshot = _raw_snapshot(raw, path)
         metadata = raw.get("metadata")
@@ -258,9 +262,9 @@ class MixedMediaStrategy:
         if identity is not None and identity in lookup:
             return lookup[identity]
         if isinstance(raw, MediaItem):
-            raise ValueError(f"legacy mixed planner 返回了未知项：{raw.path}")
+            raise ValueError(tr('legacy mixed planner 返回了未知项：{0}').format(raw.path))
         if not isinstance(raw, Mapping):
-            raise ValueError(f"legacy mixed planner 返回了未知项：{raw!r}")
+            raise ValueError(tr('legacy mixed planner 返回了未知项：{0}').format(f'{raw!r}'))
         path = Path(raw.get("path")) if raw.get("path") is not None else None
         media_kind = str(raw.get("media_kind", "") or "")
         if path is not None:
@@ -273,7 +277,7 @@ class MixedMediaStrategy:
             if len(matches) == 1:
                 return matches[0]
         if path is None:
-            raise ValueError("legacy mixed planner 返回了缺少 path 的项")
+            raise ValueError(tr("legacy mixed planner 返回了缺少 path 的项"))
         path = Path(raw["path"])
         group_path = Path(raw.get("group_path") or source_root / group_name)
         return cls._media_item(
@@ -299,17 +303,17 @@ class MixedMediaStrategy:
         groups: dict[str, dict[str, Any]] = {}
         for item in items:
             if Path(item.source_root) != source_root:
-                raise ValueError("一个混合扫描结果不能包含多个 source_root")
+                raise ValueError(tr("一个混合扫描结果不能包含多个 source_root"))
             identity = _model_identity(item)
             if identity in lookup:
-                raise ValueError(f"混合 MediaItem identity 重复：{item.path}")
+                raise ValueError(tr('混合 MediaItem identity 重复：{0}').format(item.path))
             lookup[identity] = item
             group_name = str(item.group_name or "").strip()
             if not group_name:
                 try:
                     group_name = item.path.relative_to(source_root).parts[0]
                 except (ValueError, IndexError):
-                    raise ValueError(f"混合媒体项缺少一级分组：{item.path}") from None
+                    raise ValueError(tr('混合媒体项缺少一级分组：{0}').format(item.path)) from None
             metadata = item.metadata if isinstance(item.metadata, Mapping) else {}
             group_path = Path(metadata.get("group_path") or source_root / group_name)
             group = groups.setdefault(
@@ -349,24 +353,20 @@ class MixedMediaStrategy:
 
         if rejected_count:
             warnings.append(
-                f"扫描时跳过 {rejected_count} 个超过 Telegram 限制的混合媒体；"
-                "这些文件未加入上传计划。"
+                tr('扫描时跳过 {0} 个超过 Telegram 限制的混合媒体；这些文件未加入上传计划。').format(rejected_count)
             )
         if compressing_count:
             warnings.append(
-                f"扫描提醒：发现 {compressing_count} 个需规范化图片；"
-                "上传时将自动规范化生成临时副本（原文件不修改）。"
+                tr('扫描提醒：发现 {0} 个需规范化图片；上传时将自动规范化生成临时副本（原文件不修改）。').format(compressing_count)
             )
         if preflight_count:
             warnings.append(
-                f"已扫描到 {preflight_count} 个源文件超过视频大小上限；"
-                "上传前将检查能否无损转封装，并按输出大小复核。"
+                tr('已扫描到 {0} 个源文件超过视频大小上限；上传前将检查能否无损转封装，并按输出大小复核。').format(preflight_count)
             )
         ignored = list(pipeline_value(legacy, "LAST_SCAN_IGNORED_ROOT_MEDIA", ()))
         if ignored:
             warnings.append(
-                f"混合根目录中有 {len(ignored)} 个媒体已忽略；"
-                "请将文件移动到一级子文件夹后重新扫描。"
+                tr('混合根目录中有 {0} 个媒体已忽略；请将文件移动到一级子文件夹后重新扫描。').format(len(ignored))
             )
         return errors, tuple(warnings)
 
@@ -385,15 +385,12 @@ class MixedMediaStrategy:
         root = Path(source_root)
         cancel_event = _LegacyCancelEvent(cancel_token)
         with self._legacy_scope(root):
-            raw_groups = _call_compatible(
-                getattr(self._legacy, "scan_mixed_groups"),
-                cancel_event=cancel_event,
-            )
+            raw_groups = self.pipeline.scan(root, cancel_event)
             errors, warnings = self._scan_diagnostics(self._legacy)
             translated: list[MediaItem] = []
             for raw_group in raw_groups or ():
                 if not isinstance(raw_group, Mapping):
-                    raise TypeError("legacy mixed scanner 返回了无效分组")
+                    raise TypeError(tr("legacy mixed scanner 返回了无效分组"))
                 group_name = str(raw_group.get("group_name", "") or "")
                 group_path = Path(raw_group.get("group_path") or root / group_name)
                 for raw_item in raw_group.get("items", ()):
@@ -406,7 +403,7 @@ class MixedMediaStrategy:
                         )
                     )
         cancelled = _is_cancelled(cancel_token) or any(
-            "取消" in warning for warning in warnings
+            tr("取消") in warning for warning in warnings
         )
         emit = getattr(event_sink, "emit", None)
         if callable(emit):
@@ -417,7 +414,7 @@ class MixedMediaStrategy:
                         phase="scan",
                         completed=len(translated),
                         total=len(translated),
-                        message="扫描完成" if not cancelled else "扫描已取消",
+                        message=tr("扫描完成") if not cancelled else tr("扫描已取消"),
                     )
                 )
             except Exception:
@@ -441,7 +438,7 @@ class MixedMediaStrategy:
 
         del context
         if not isinstance(scan_result, ScanResult):
-            raise TypeError("MixedMediaStrategy.build_plans() 需要 ScanResult")
+            raise TypeError(tr("MixedMediaStrategy.build_plans() 需要 ScanResult"))
         groups, lookup, source_root = self._groups_for_scan(scan_result)
         if not groups:
             return ()
@@ -456,21 +453,17 @@ class MixedMediaStrategy:
             else None
         )
         with self._legacy_scope(source_root):
-            raw_plans = _call_compatible(
-                getattr(self._legacy, "build_album_plans"),
-                (groups,),
-                state=state_bridge,
-            )
+            raw_plans = self.pipeline.plans(groups,state=state_bridge)
         plans: list[AlbumPlan] = []
         for raw_plan in raw_plans or ():
             if not isinstance(raw_plan, Mapping):
-                raise TypeError("legacy mixed planner 返回了无效 Album")
+                raise TypeError(tr("legacy mixed planner 返回了无效 Album"))
             group_label = str(
                 raw_plan.get("group_name", raw_plan.get("group_label", "")) or ""
             )
             key = str(raw_plan.get("key", "") or "")
             if not key:
-                raise ValueError("legacy mixed planner 返回了缺少稳定 key 的 Album")
+                raise ValueError(tr("legacy mixed planner 返回了缺少稳定 key 的 Album"))
             full_items = tuple(
                 self._resolve_model(
                     raw_item,
@@ -562,7 +555,7 @@ class MixedMediaStrategy:
                 matched = path_lookup[raw_path_str]
                 if matched is not None:
                     return matched
-        raise ValueError(f"legacy mixed builder 返回了未知 outcome：{raw_item!r}")
+        raise ValueError(tr('legacy mixed builder 返回了未知 outcome：{0}').format(f'{raw_item!r}'))
 
     def _normalize_contents(
         self,
@@ -572,12 +565,12 @@ class MixedMediaStrategy:
         context: UploadContext | None,
     ) -> ContentBuildResult:
         if not isinstance(result, Sequence) or len(result) != 3:
-            raise TypeError("legacy mixed builder 必须返回 (contents, valid, skipped)")
+            raise TypeError(tr("legacy mixed builder 必须返回 (contents, valid, skipped)"))
         raw_contents, raw_valid, raw_skipped = result
         pending = tuple(plan.pending_items)
         pending_lookup = {_model_identity(item): item for item in pending}
         if len(pending_lookup) != len(pending):
-            raise ValueError("Album 待上传项 identity 重复")
+            raise ValueError(tr("Album 待上传项 identity 重复"))
 
         path_lookup: dict[str, MediaItem | None] = {}
         for item in pending:
@@ -591,7 +584,7 @@ class MixedMediaStrategy:
         for raw_item in raw_valid or ():
             identity = _raw_identity(raw_item, plan.source_root)
             if identity is None or identity not in pending_lookup:
-                raise ValueError("legacy mixed builder 返回了不属于当前 Album 的 ready 项")
+                raise ValueError(tr("legacy mixed builder 返回了不属于当前 Album 的 ready 项"))
             ready.append(pending_lookup[identity])
 
         def resolve_skipped(record):
@@ -612,7 +605,7 @@ class MixedMediaStrategy:
             caption = self._caption_for_items(plan, ready, context=context)
             formatter = getattr(self._legacy, "formatted_text", None)
             if not callable(formatter):
-                raise AttributeError("legacy mixed module 缺少 formatted_text()")
+                raise AttributeError(tr("legacy mixed module 缺少 formatted_text()"))
             first = dict(contents[0])
             first["caption"] = formatter(caption)
             contents = (first, *contents[1:])
@@ -636,9 +629,9 @@ class MixedMediaStrategy:
         """Delegate mixed photo/video content construction without sending."""
 
         if not isinstance(plan, AlbumPlan):
-            raise TypeError("MixedMediaStrategy.build_contents() 需要 AlbumPlan")
+            raise TypeError(tr("MixedMediaStrategy.build_contents() 需要 AlbumPlan"))
         if str(plan.kind).strip().lower() != self.kind:
-            raise ValueError(f"混合策略不能构建 {plan.kind!r} Album")
+            raise ValueError(tr('混合策略不能构建 {0} Album').format(f'{plan.kind!r}'))
         if not plan.pending_items:
             return ContentBuildResult(ready_items=())
 
@@ -657,9 +650,7 @@ class MixedMediaStrategy:
                 )
 
         with self._legacy_scope(Path(plan.source_root)):
-            result = _call_compatible(
-                getattr(self._legacy, "build_mixed_contents"),
-                (legacy_items, caption),
+            result = self.pipeline.build(legacy_items,caption,
                 ui=ui,
                 cancel_event=cancel_event,
                 group_key=plan.key,
@@ -675,17 +666,14 @@ class MixedMediaStrategy:
         if not items:
             return ()
         if any(not isinstance(item, MediaItem) or item.media_kind not in {"image", "video"} for item in items):
-            raise TypeError("混合媒体预检收到不匹配的 MediaItem")
+            raise TypeError(tr("混合媒体预检收到不匹配的 MediaItem"))
         token = context.cancel_token if context is not None else None
         sink = context.event_sink if context is not None else None
         executor = context.metadata.get("io_executor") if context is not None else None
         _raise_if_cancelled(token)
-        checker = getattr(self._legacy, "preflight_mixed", None)
-        if not callable(checker):
-            return tuple({"status": "READY"} for _ in items)
+
         with self._legacy_scope(items[0].source_root):
-            skipped = _call_compatible(
-                checker, (tuple(self._legacy_item(item) for item in items),),
+            skipped = self.pipeline.preflight(tuple(self._legacy_item(item) for item in items),
                 ui=_EventUI(sink), cancel_event=_LegacyCancelEvent(token), executor=executor,
             )
         _raise_if_cancelled(token)
@@ -698,7 +686,7 @@ class MixedMediaStrategy:
                 continue
             decisions.append({
                 "status": skipped_media_status(record),
-                "reason": str(record.get("reason") or "混合媒体预检失败"),
+                "reason": str(record.get("reason") or tr("混合媒体预检失败")),
             })
         return tuple(decisions)
 

@@ -1,5 +1,7 @@
 """Persist queue transactions before exposing them to the scheduler."""
 
+from ..i18n import tr
+
 import json
 from dataclasses import replace
 from functools import wraps
@@ -26,7 +28,7 @@ def _queue_write(action):
     @wraps(action)
     def guarded(self, *args, **kwargs):
         if not self._writer.acquire(blocking=False):
-            raise RuntimeError("正在处理队列事务，请等待当前操作结束")
+            raise RuntimeError(tr("正在处理队列事务，请等待当前操作结束"))
         try:
             if self.error:
                 raise RuntimeError(self.error)
@@ -81,7 +83,7 @@ class UploadQueue:
                 self._commit(recovered, True)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
             self.paused = True
-            self.error = f"无法恢复上传队列（{path}）：{exc}"
+            self.error = tr('无法恢复上传队列（{0}）：{1}').format(path, exc)
 
     def _read_legacy(self):
         try:
@@ -92,10 +94,10 @@ class UploadQueue:
     @staticmethod
     def _read_tasks(raw):
         if raw["schema_version"] != 1 or type(raw["paused"]) is not bool:
-            raise ValueError("队列文件版本或格式不受支持")
+            raise ValueError(tr("队列文件版本或格式不受支持"))
         tasks = tuple(UploadTask.from_record(entry) for entry in raw["tasks"])
         if len({task.task_id for task in tasks}) != len(tasks):
-            raise ValueError("队列包含重复任务 ID")
+            raise ValueError(tr("队列包含重复任务 ID"))
         return tasks
 
     def _import_legacy(self, connection):
@@ -141,20 +143,20 @@ class UploadQueue:
                 connection.execute("INSERT INTO upload_queue_task_states VALUES (?, ?, ?)", (*identity, state))
             else:
                 if old.manifest_digest != task.manifest_digest:
-                    raise QueueRecoveryConflict("不能修改已入队任务的清单")
+                    raise QueueRecoveryConflict(tr("不能修改已入队任务的清单"))
                 updated = connection.execute(
                     "UPDATE upload_queue_task_states SET state=? WHERE queue_key=? AND task_id=?",
                     (state, *identity),
                 )
                 if updated.rowcount != 1:
-                    raise self._disk_conflict("磁盘上的队列任务已丢失")
+                    raise self._disk_conflict(tr("磁盘上的队列任务已丢失"))
         connection.executemany("DELETE FROM upload_queue_tasks WHERE queue_key=? AND task_id=?",
                                ((self._queue_key, key) for key in previous))
         connection.executemany("DELETE FROM queue_album_receipts WHERE task_id=?", ((key,) for key in previous))
 
     def _database_tasks(self, connection, raw):
         if raw["schema_version"] != 2 or type(raw["paused"]) is not bool:
-            raise ValueError("队列数据库版本或格式不受支持")
+            raise ValueError(tr("队列数据库版本或格式不受支持"))
         ids = raw["task_ids"]
         records = {key: (manifest, state) for key, manifest, state in connection.execute(
             "SELECT task_id, manifest, state FROM upload_queue_tasks "
@@ -162,12 +164,12 @@ class UploadQueue:
         )}
         if (not isinstance(ids, list) or not all(isinstance(key, str) for key in ids)
                 or len(ids) != len(records) or set(ids) != records.keys()):
-            raise ValueError("队列顺序与已保存的任务不一致")
+            raise ValueError(tr("队列顺序与已保存的任务不一致"))
         tasks = []
         for key in ids:
             manifest, state = map(json.loads, records[key])
             if manifest["task_id"] != key or "manifest_digest" not in manifest or manifest.keys() & state.keys():
-                raise ValueError("队列任务清单或状态格式无效")
+                raise ValueError(tr("队列任务清单或状态格式无效"))
             task = UploadTask.from_record({**manifest, **state})
             tasks.append(self._incorporate_receipts(connection, task))
         return tuple(tasks)
@@ -189,7 +191,7 @@ class UploadQueue:
                     or not isinstance(paths, list) or not paths
                     or not all(isinstance(p, str) and p in members[album] for p in paths)
                     or len(set(paths)) != len(paths)):
-                raise ValueError(f"上传回执与原始任务不一致，请核对：{task.task_id} / {key}")
+                raise ValueError(tr('上传回执与原始任务不一致，请核对：{0} / {1}').format(task.task_id, key))
             confirmed.update(paths)
         return task.with_confirmed_paths(tuple(sorted(confirmed)))
 
@@ -219,9 +221,9 @@ class UploadQueue:
     @_queue_write
     def enqueue(self, task):
         if any(entry.status in ACTIVE | {TaskStatus.PENDING} and entry.overlaps(task) for entry in self.tasks):
-            raise ValueError("队列已有同类型、同目录、同目标且文件范围重叠的任务")
+            raise ValueError(tr("队列已有同类型、同目录、同目标且文件范围重叠的任务"))
         if task.status is not TaskStatus.PENDING or any(entry.task_id == task.task_id for entry in self.tasks):
-            raise ValueError("任务状态或 ID 无效")
+            raise ValueError(tr("任务状态或 ID 无效"))
         self._commit((*self.tasks, task), self.paused)
 
     def _review_task(self):
@@ -231,10 +233,10 @@ class UploadQueue:
     def blocked_reason(self):
         review = self._review_task()
         if review is not None:
-            return f"队列无法继续。{review.source_root} 的任务待核对，请先处理未确认上传记录。"
+            return tr('队列无法继续。{0} 的任务待核对，请先处理未确认上传记录。').format(review.source_root)
         first = self._head()
         if first is not None and first.status in RECOVERABLE:
-            return f"队列无法继续。请选择恢复或跳过 {first.source_root} 的任务。"
+            return tr('队列无法继续。请选择恢复或跳过 {0} 的任务。').format(first.source_root)
         return None
 
     def _head(self):
@@ -252,23 +254,33 @@ class UploadQueue:
         if (self._recovering or self.paused or self.error or self.blocked_reason
                 or any(task.status in ACTIVE for task in self.tasks)):
             return None
-        return self._head()
+        from .schedule import choose
+        from itertools import takewhile
+        available = takewhile(lambda t: t.status not in RECOVERABLE, self.tasks)
+        return choose(t for t in available if t.status is TaskStatus.PENDING)
+
+    @_queue_write
+    def reschedule(self, task_id, schedule):
+        task = next((t for t in self.tasks if t.task_id == task_id and t.status is TaskStatus.PENDING), None)
+        if task is None:
+            raise ValueError(tr("只能调整等待中的任务"))
+        return self._replace(replace(task, schedule=schedule), paused=self.paused)
 
     def _action_task(self, task_id, allowed):
         if any(task.status in ACTIVE for task in self.tasks):
-            raise ValueError("请等待当前上传结束后再处理任务")
+            raise ValueError(tr("请等待当前上传结束后再处理任务"))
         task = next((task for task in self.tasks if task.task_id == task_id), None)
         if task is None or task.status not in allowed:
-            raise ValueError("该任务状态不支持此操作")
+            raise ValueError(tr("该任务状态不支持此操作"))
         return task
 
     def _check_revision(self, revision):
         if self.revision != revision:
-            raise QueueRecoveryConflict("队列状态已变化，请重新验证任务")
+            raise QueueRecoveryConflict(tr("队列状态已变化，请重新验证任务"))
 
     def _disk_conflict(self, detail):
         # Prevent later mutations from overwriting this file with the stale in-memory queue.
-        self.error = f"无法确认磁盘上的队列文件，请重启后再次核对：{detail}"
+        self.error = tr('无法确认磁盘上的队列文件，请重启后再次核对：{0}').format(detail)
         return QueueRecoveryConflict(self.error)
 
     def _read_recovery_queue(self):
@@ -278,19 +290,19 @@ class UploadQueue:
             raise self._disk_conflict(exc) from exc
 
     def _commit_recovery(self, tasks, verified, revision, cancel_event, progress):
-        progress("正在准备保存队列状态…", True)
+        progress(tr("正在准备保存队列状态…"), True)
         if self.database is not None:
             raise_if_cancelled(cancel_event=cancel_event)
-            progress("正在保存队列状态…", False)
+            progress(tr("正在保存队列状态…"), False)
             with self.database.write() as connection:
                 self._check_revision(revision)
                 saved = self._read_database(connection)
                 if (saved is None or saved["paused"] is not self.paused
                         or self._database_tasks(connection, saved) != self.tasks):
-                    raise self._disk_conflict("磁盘上的队列状态已变化")
+                    raise self._disk_conflict(tr("磁盘上的队列状态已变化"))
                 for task, expected in verified:
                     if verify_delivery(task, self.runtime_paths, database=self.database) != expected:
-                        raise QueueRecoveryConflict("上传断点已变化，请重新验证任务")
+                        raise QueueRecoveryConflict(tr("上传断点已变化，请重新验证任务"))
                 self._write_database(connection, tasks, paused=True)
             self._publish(tasks, paused=True)
             return
@@ -304,7 +316,7 @@ class UploadQueue:
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             raise self._disk_conflict(exc) from exc
         if not matches:
-            raise self._disk_conflict("磁盘上的队列文件已变化")
+            raise self._disk_conflict(tr("磁盘上的队列文件已变化"))
         replacement = self._record(tasks, paused=True)
         replace_attempted = False
 
@@ -312,25 +324,25 @@ class UploadQueue:
             self._check_revision(revision)
             for task, expected in verified:
                 if verify_delivery(task, self.runtime_paths) != expected:
-                    raise QueueRecoveryConflict("上传断点已变化，请重新验证任务")
+                    raise QueueRecoveryConflict(tr("上传断点已变化，请重新验证任务"))
 
         def before_replace():
             nonlocal replace_attempted
             check_delivery()
             if self._read_recovery_queue() != previous:
-                raise self._disk_conflict("磁盘上的队列文件已变化")
+                raise self._disk_conflict(tr("磁盘上的队列文件已变化"))
             # After this point only roll back a copy of our own replacement.
             replace_attempted = True
 
         raise_if_cancelled(cancel_event=cancel_event)
-        progress("正在保存队列状态…", False)
+        progress(tr("正在保存队列状态…"), False)
         try:
             atomic_write_json(self.path, replacement, before_replace=before_replace)
             # A concurrent external journal change during directory fsync
             # must not publish a result based on the earlier validation.
             check_delivery()
             if json.loads(self._read_recovery_queue()) != replacement:
-                raise self._disk_conflict("保存时磁盘上的队列文件已变化")
+                raise self._disk_conflict(tr("保存时磁盘上的队列文件已变化"))
         except (OSError, ValueError, TypeError, RuntimeError):
             if replace_attempted:
                 self._rollback_recovery(previous, replacement)
@@ -342,10 +354,10 @@ class UploadQueue:
             current = self.path.read_bytes()
             if current != previous:
                 if json.loads(current) != replacement:
-                    raise QueueRecoveryConflict("磁盘上的队列已被修改")
+                    raise QueueRecoveryConflict(tr("磁盘上的队列已被修改"))
                 atomic_write_text(self.path, previous.decode("utf-8"))
         except (OSError, ValueError) as exc:
-            self.error = f"无法确认队列文件已恢复：{exc}"
+            self.error = tr('无法确认队列文件已恢复：{0}').format(exc)
             self.paused = True
 
     @_queue_write
@@ -358,7 +370,7 @@ class UploadQueue:
         try:
             if progress is None:
                 progress = lambda _message, _cancelable: None
-            progress("正在验证任务…", True)
+            progress(tr("正在验证任务…"), True)
             raise_if_cancelled(cancel_event=cancel_event)
             if action == "refresh_reviews":
                 updates = self._review_updates(subject, cancel_event, progress)
@@ -386,7 +398,7 @@ class UploadQueue:
         if action in {"restore", "retry_album"} and any(
             entry.status is TaskStatus.PENDING and entry.overlaps(task) for entry in self.tasks
         ):
-            raise ValueError("队列中有重叠的等待任务，请先移除重复项")
+            raise ValueError(tr("队列中有重叠的等待任务，请先移除重复项"))
         confirmed = verify_task(
             task, self.runtime_paths, verify_source=action == "restore",
             cancel_event=cancel_event, progress=progress, database=self.database,
@@ -426,10 +438,10 @@ class UploadQueue:
                            started_at=None, finished_at=None, outcome=None, error=None, paused_by_policy=False)
         if action == "skip":
             return replace(task, status=TaskStatus.SKIPPED,
-                           finished_at=now(), outcome="SKIPPED", error="用户选择跳过未完成的任务。",
+                           finished_at=now(), outcome="SKIPPED", error=tr("用户选择跳过未完成的任务。"),
                            paused_by_policy=False)
         return replace(task, status=TaskStatus.INTERRUPTED, album_outcomes=outcomes,
-                       error="发送记录和断点已核对。请选择恢复或跳过此任务。")
+                       error=tr("发送记录和断点已核对。请选择恢复或跳过此任务。"))
 
     def _review_updates(self, record, cancel_event, progress):
         updates = {}
@@ -467,7 +479,7 @@ class UploadQueue:
         for index, task in enumerate(self.tasks):
             if task.task_id == task_id and task.status is TaskStatus.PENDING:
                 return index
-        raise ValueError("只能操作等待中的任务")
+        raise ValueError(tr("只能操作等待中的任务"))
 
     @_queue_write
     def remove(self, task_id):
@@ -513,18 +525,25 @@ class UploadQueue:
     @_queue_write
     def prepare(self, task):
         if self.next_pending() != task:
-            raise ValueError("任务当前不能启动")
+            raise ValueError(tr("任务当前不能启动"))
         return self._replace(replace(task, status=TaskStatus.PREPARING, started_at=now()), paused=self.paused)
 
     @_queue_write
-    def start(self, task):
+    def start(self, task, *, account=0):
         if task.status is not TaskStatus.PREPARING or task not in self.tasks or self._review_task() is not None:
-            raise ValueError("任务尚未进入准备状态")
-        return self._replace(replace(task, status=TaskStatus.RUNNING), paused=self.paused)
+            raise ValueError(tr("任务尚未进入准备状态"))
+        return self._replace(replace(task, status=TaskStatus.RUNNING, account_id=account or task.account_id), paused=self.paused)
 
     @_queue_write
-    def finish(self, task, result):
+    def finish(self, task, result, *, timed=False):
         if task.status not in ACTIVE or task not in self.tasks:
-            raise ValueError("任务已结束或不存在")
+            raise ValueError(tr("任务已结束或不存在"))
         finished = finish_task(task, result)
+        if (timed and finished.status == TaskStatus.INTERRUPTED and result.status == "CANCELLED"
+                and not result.failed_items and not result.deferred_items and not result.paused
+                and all(b.status.value == "CONFIRMED" and not b.error for b in result.batches)):
+            # Keep the original manifest and durable confirmations. Never revive
+            # uncertain sends, failures or operator-requested pauses.
+            return self._replace(replace(finished, status=TaskStatus.PENDING,
+                                         outcome="WINDOW_CLOSED", error=None), paused=self.paused)
         return self._replace(finished, paused=self.paused or result.paused or finished.status is not TaskStatus.COMPLETED)

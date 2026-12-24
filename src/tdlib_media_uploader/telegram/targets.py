@@ -1,5 +1,7 @@
 """Read-only TDLib discovery and validation for channel and forum destinations."""
 
+from ..i18n import tr
+
 from dataclasses import dataclass
 
 from ..core.filesystem import stable_path
@@ -28,17 +30,17 @@ def check_media_permissions(chat, group, media_kinds, *, channel):
     status = group.get("status") or {}
     role = status.get("@type")
     if role == "chatMemberStatusBanned":
-        raise TargetRejected("当前 Telegram 账号已被该聊天封禁")
+        raise TargetRejected(tr("当前 Telegram 账号已被该聊天封禁"))
     if role == "chatMemberStatusCreator":
         return True
     if channel:
         if role == "chatMemberStatusAdministrator":
             can_post = (status.get("rights") or {}).get("can_post_messages")
             if can_post is False:
-                raise TargetRejected("当前 Telegram 管理员没有在此频道发帖的权限")
+                raise TargetRejected(tr("当前 Telegram 管理员没有在此频道发帖的权限"))
             return can_post is True
         if role in {"chatMemberStatusMember", "chatMemberStatusRestricted", "chatMemberStatusLeft"}:
-            raise TargetRejected("当前 Telegram 账号没有在此频道发帖的权限")
+            raise TargetRejected(tr("当前 Telegram 账号没有在此频道发帖的权限"))
         return False
 
     if role == "chatMemberStatusAdministrator":
@@ -46,10 +48,10 @@ def check_media_permissions(chat, group, media_kinds, *, channel):
     if group.get("is_broadcast_group") is True and role in {
         "chatMemberStatusMember", "chatMemberStatusRestricted", "chatMemberStatusLeft",
     }:
-        raise TargetRejected("此超级群只允许管理员发送消息")
+        raise TargetRejected(tr("此超级群只允许管理员发送消息"))
     if (role == "chatMemberStatusLeft" or status.get("is_member") is False
             ) and group.get("join_to_send_messages") is True:
-        raise TargetRejected("当前 Telegram 账号需要加入此群组才能发送媒体")
+        raise TargetRejected(tr("当前 Telegram 账号需要加入此群组才能发送媒体"))
     if role == "chatMemberStatusRestricted":
         permissions = status.get("permissions") or {}
     elif role in {"chatMemberStatusMember", "chatMemberStatusLeft"}:
@@ -59,14 +61,14 @@ def check_media_permissions(chat, group, media_kinds, *, channel):
 
     verified = True
     for kind, field, label in (
-        ("text", "can_send_basic_messages", "文字"),
-        ("image", "can_send_photos", "图片"),
-        ("video", "can_send_videos", "视频"),
+        ("text", "can_send_basic_messages", tr("文字")),
+        ("image", "can_send_photos", tr("图片")),
+        ("video", "can_send_videos", tr("视频")),
     ):
         if kind in media_kinds:
             allowed = permissions.get(field)
             if allowed is False:
-                raise TargetRejected(f"当前 Telegram 账号不能在此群组发送{label}")
+                raise TargetRejected(tr('当前 Telegram 账号不能在此群组发送{0}').format(label))
             verified = verified and allowed is True
     return verified
 
@@ -94,7 +96,7 @@ class TargetDirectory:
         from .tdlib_common import TDLibError
 
         if target_mode not in {"channel", "forum_topic", "supergroup", "chat"}:
-            raise ValueError(f"未知 Telegram 目标类型：{target_mode}")
+            raise ValueError(tr('未知 Telegram 目标类型：{0}').format(target_mode))
         channels_only = target_mode == "channel"
         query = query.strip()
         by_id = query.startswith("-") and query.isascii() and query[1:].isdigit()
@@ -181,25 +183,25 @@ class TargetDirectory:
                 chat = self._chat(chat_id)
             except TDLibError as exc:
                 if exc.code == 403:
-                    raise TargetRejected(f"当前账号无法访问聊天 {chat_id}：{exc}") from exc
+                    raise TargetRejected(tr('当前账号无法访问聊天 {0}：{1}').format(chat_id, exc)) from exc
                 raise
         chat_type = chat.get("type") or {}
         channel = target["target_mode"] == "channel"
         if chat.get("id") != chat_id or chat_type.get("@type") != "chatTypeSupergroup":
-            raise TargetRejected(f"聊天 {chat_id} 不是可用的超级群组或频道")
+            raise TargetRejected(tr('聊天 {0} 不是可用的超级群组或频道').format(chat_id))
         if channel != (chat_type.get("is_channel") is True):
-            raise TargetRejected(f"聊天 {chat_id} 与所选目标类型不一致")
+            raise TargetRejected(tr('聊天 {0} 与所选目标类型不一致').format(chat_id))
 
         try:
             group = self._supergroup(chat_type)
         except TDLibError as exc:
             if exc.code == 403:
-                raise TargetRejected(f"当前账号无法访问聊天 {chat_id}：{exc}") from exc
+                raise TargetRejected(tr('当前账号无法访问聊天 {0}：{1}').format(chat_id, exc)) from exc
             if exc.code not in {400, 404}:
                 raise
             group = {}
         if not channel and group.get("is_forum") is False:
-            raise TargetRejected(f"超级群 {chat_id} 未启用话题")
+            raise TargetRejected(tr('超级群 {0} 未启用话题').format(chat_id))
 
         topic_name = ""
         if not channel:
@@ -207,11 +209,11 @@ class TargetDirectory:
                 topic = self.request({"@type": "getForumTopic", "chat_id": chat_id, "forum_topic_id": topic_id})
             except TDLibError as exc:
                 if exc.code in {400, 403, 404}:
-                    raise TargetRejected(f"无法访问群 {chat_id} 的话题 {topic_id}：{exc}") from exc
+                    raise TargetRejected(tr('无法访问群 {0} 的话题 {1}：{2}').format(chat_id, topic_id, exc)) from exc
                 raise
             info = topic.get("info") or {}
             if info.get("forum_topic_id") != topic_id:
-                raise TargetRejected(f"无法确认群 {chat_id} 的话题 {topic_id}")
+                raise TargetRejected(tr('无法确认群 {0} 的话题 {1}').format(chat_id, topic_id))
             topic_name = str(info.get("name") or "")
         status = self._own_status(chat_id, group.get("status"))
         verified = check_media_permissions(chat, {**group, "status": status}, media_kinds, channel=channel)

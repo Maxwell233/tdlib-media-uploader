@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QPushButton, QStatusBar
@@ -10,8 +12,8 @@ from PySide6.QtWidgets import QPushButton, QStatusBar
 from ..theme import THEME
 from .primitives import show_text_details
 
-_DANGER_WORDS = ("失败", "错误", "无法", "不可用", "拒绝", "损坏")
-_WARNING_WORDS = ("请", "等待", "正在", "暂停", "尚未")
+_DANGER_WORDS = (tr("失败"), tr("错误"), tr("无法"), tr("不可用"), tr("拒绝"), tr("损坏"))
+_WARNING_WORDS = (tr("请"), tr("等待"), tr("正在"), tr("暂停"), tr("尚未"))
 
 
 def _tone_for(message: str) -> str:
@@ -27,7 +29,7 @@ class AppStatusBar(QStatusBar):
         super().__init__(parent)
         self.setSizeGripEnabled(False)
         self._tone = ""
-        self._detail = QPushButton("状态详情")
+        self._detail = QPushButton(tr("状态详情"))
         self._detail.setObjectName("statusDetailButton")
         self._detail.setEnabled(False)
         self._detail.clicked.connect(self._show_details)
@@ -45,13 +47,13 @@ class AppStatusBar(QStatusBar):
             self.update()
 
     def _message_changed(self, message):
-        self.setAccessibleName(message or "状态栏")
+        self.setAccessibleName(message or tr("状态栏"))
         self._detail.setEnabled(bool(message))
 
     def _show_details(self):
         message = self.currentMessage()
         if message:
-            show_text_details(self, "状态详情", message)
+            show_text_details(self, tr("状态详情"), message)
 
     def paintEvent(self, _event):
         painter = QPainter(self)

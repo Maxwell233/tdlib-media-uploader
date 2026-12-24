@@ -6,6 +6,8 @@ for Telegram Video uploads using ffprobe JSON output with safe fallbacks.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 import json
@@ -44,7 +46,7 @@ class VideoMediaInfo(Mapping[str, Any]):
         try:
             return getattr(self, key)
         except AttributeError:
-            raise KeyError(key)
+            raise KeyError(key) from None
 
     def __iter__(self):
         return iter(
@@ -173,25 +175,21 @@ def determine_supports_streaming(info: Any) -> bool:
 
 def format_unsupported_reason(path: Path, info: VideoMediaInfo) -> str:
     """Format structured diagnostic reason for skipped videos."""
-    container_label = info.container.upper() if info.container else "未知"
-    video_codec_label = info.video_codec if info.video_codec else "未知"
-    audio_codec_label = info.audio_codec if info.audio_codec else "无"
+    container_label = info.container.upper() if info.container else tr("未知")
+    video_codec_label = info.video_codec if info.video_codec else tr("未知")
+    audio_codec_label = info.audio_codec if info.audio_codec else tr("无")
 
     if not info.has_video_stream:
-        cause = "文件缺少有效视频流"
+        cause = tr("文件缺少有效视频流")
     elif info.compatibility == "invalid":
-        cause = f"视频媒体属性异常（{info.width}x{info.height}，时长 {info.duration:.2f}s）或文件损坏"
+        cause = tr('视频媒体属性异常（{0}x{1}，时长 {2}s）或文件损坏').format(info.width, info.height, f'{info.duration:.2f}')
     elif info.video_codec in ("unknown", ""):
-        cause = "未找到 ffprobe，无法验证视频编码兼容性"
+        cause = tr("未找到 ffprobe，无法验证视频编码兼容性")
     else:
-        cause = "当前格式或编码不受支持，无法无损封装为可用的 MP4 视频"
+        cause = tr("当前格式或编码不受支持，无法无损封装为可用的 MP4 视频")
 
     return (
-        f"{path.name}\n"
-        f"容器：{container_label}\n"
-        f"视频编码：{video_codec_label}\n"
-        f"音频编码：{audio_codec_label}\n\n"
-        f"{cause}，已跳过。"
+        tr('{0}\n容器：{1}\n视频编码：{2}\n音频编码：{3}\n\n{4}，已跳过。').format(path.name, container_label, video_codec_label, audio_codec_label, cause)
     )
 
 
@@ -231,10 +229,10 @@ def _probe_with_ffprobe(
     except TimeoutError:
         raise
     except subprocess.TimeoutExpired as exc:
-        raise TimeoutError(f"读取视频媒体信息超时：{file_path.name}") from exc
+        raise TimeoutError(tr('读取视频媒体信息超时：{0}').format(file_path.name)) from exc
     except Exception as exc:
         raise RuntimeError(
-            f"无法读取视频媒体信息：{file_path.name}\n{type(exc).__name__}: {exc}"
+            tr('无法读取视频媒体信息：{0}\n{1}: {2}').format(file_path.name, type(exc).__name__, exc)
         ) from exc
 
     if result.returncode != 0:
@@ -477,10 +475,10 @@ def probe_video(
 ) -> VideoMediaInfo:
     """Probe video file and return structured VideoMediaInfo."""
     if cancel_event is not None and cancel_event.is_set():
-        raise TimeoutError("读取视频媒体信息已取消")
+        raise TimeoutError(tr("读取视频媒体信息已取消"))
     file_path = Path(path)
     if not file_path.is_file():
-        raise RuntimeError(f"视频文件不存在：{file_path}")
+        raise RuntimeError(tr('视频文件不存在：{0}').format(file_path))
 
     from ..core.source_snapshot import capture_snapshot, validate_snapshots
     snapshot = capture_snapshot(file_path)
@@ -501,7 +499,7 @@ def probe_video(
             else:
                 validate_snapshots((snapshot,))
                 if cancel_event is not None and cancel_event.is_set():
-                    raise TimeoutError("读取视频媒体信息已取消")
+                    raise TimeoutError(tr("读取视频媒体信息已取消"))
                 return result
         result = _probe_with_ffprobe(
             file_path, ffprobe, cancel_event=cancel_event, timeout=timeout

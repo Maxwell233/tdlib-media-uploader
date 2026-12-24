@@ -47,6 +47,7 @@ chmod 755 "$root/usr/bin/$package"
 install -Dm644 packaging/debian/$package.desktop "$root/usr/share/applications/$package.desktop"
 install -Dm644 assets/tdlib_media_uploader_icon.png "$root/usr/share/pixmaps/$package.png"
 install -Dm644 LICENSE "$root/usr/share/doc/$package/copyright"
+install -m644 README.md README.zh-CN.md CHANGELOG.md "$root/usr/share/doc/$package/"
 deb="TDLib.Media.Uploader-v$version-linux-amd64.deb"
 dpkg-deb --build --root-owner-group -Zzstd -z5 "$root" "dist/$deb"
 (cd dist && sha256sum "$deb" > "$deb.sha256")

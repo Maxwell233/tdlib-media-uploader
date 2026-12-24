@@ -7,6 +7,8 @@ making the page widgets know about strategy internals.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from functools import lru_cache
@@ -160,7 +162,7 @@ def _cancelled_result(bundle: Any) -> dict:
         "completed_paths": [],
         "source_dir": str(bundle.source_root),
         "state_path": str(getattr(bundle.state, "path", "") or ""),
-        "warning": "扫描已取消",
+        "warning": tr("扫描已取消"),
         "scan_errors": list(bundle.scan_result.errors),
         "scan_warnings": list(bundle.scan_result.warnings),
         "scan_size_skips": [],
@@ -244,15 +246,15 @@ def _format_scan_warnings(
         if logger is not None:
             logger(
                 "WARNING",
-                "目录扫描跳过项目：\n" + "\n".join(scan_errors),
+                tr("目录扫描跳过项目：\n") + "\n".join(scan_errors),
                 source=f"scan/{kind}",
             )
-        warning = f"扫描时跳过 {len(scan_errors)} 个暂时无法读取的项目（可能是 SMB 连接中断）。"
+        warning = tr('扫描时跳过 {0} 个暂时无法读取的项目（可能是 SMB 连接中断）。').format(len(scan_errors))
     if scan_warnings:
         if logger is not None:
             logger(
                 "WARNING",
-                "目录扫描提醒：\n" + "\n".join(scan_warnings),
+                tr("目录扫描提醒：\n") + "\n".join(scan_warnings),
                 source=f"scan/{kind}",
             )
         warning = "；".join(scan_warnings) + (f"；{warning}" if warning else "")
@@ -268,22 +270,22 @@ def _format_scan_warnings(
         if record.get("action") in {"compress", "normalize"}
     ]
     if rejected:
-        warning = f"扫描时跳过 {len(rejected)} 个超过 Telegram 限制的项目" + (
+        warning = tr('扫描时跳过 {0} 个超过 Telegram 限制的项目').format(len(rejected)) + (
             f"；{warning}" if warning else ""
         )
     if compressing:
         warning = (
-            f"发现 {len(compressing)} 个需规范化图片，将在上传时规范化生成临时副本（原文件不修改）"
+            tr('发现 {0} 个需规范化图片，将在上传时规范化生成临时副本（原文件不修改）').format(len(compressing))
             + (f"；{warning}" if warning else "")
         )
     if preflight_size:
         warning = (
-            f"已扫描到 {len(preflight_size)} 个源文件超过视频大小上限，上传前会检查能否无损转封装并按输出大小复核"
+            tr('已扫描到 {0} 个源文件超过视频大小上限，上传前会检查能否无损转封装并按输出大小复核').format(len(preflight_size))
             + (f"；{warning}" if warning else "")
         )
     if ignored_root_media:
         warning = (
-            f"混合根目录中有 {len(ignored_root_media)} 个媒体已忽略，请移动到一级子文件夹后重新扫描"
+            tr('混合根目录中有 {0} 个媒体已忽略，请移动到一级子文件夹后重新扫描').format(len(ignored_root_media))
             + (f"；{warning}" if warning else "")
         )
     return warning, rejected, compressing

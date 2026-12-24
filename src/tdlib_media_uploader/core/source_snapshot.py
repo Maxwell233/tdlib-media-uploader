@@ -1,4 +1,6 @@
 """Immutable file-stat checks shared by preparation and transport."""
+
+from ..i18n import tr
 from pathlib import Path
 from stat import S_ISREG
 
@@ -19,6 +21,6 @@ def validate_snapshots(snapshots):
         try:
             stat = path.stat()
             if not S_ISREG(stat.st_mode) or (stat.st_size, stat.st_mtime_ns) != (size, mtime):
-                raise OSError("文件已变化")
+                raise OSError(tr("文件已变化"))
         except OSError as exc:
-            raise SourceChanged(f"准备期间文件变化或不可读取，请重新扫描：{path}") from exc
+            raise SourceChanged(tr('准备期间文件变化或不可读取，请重新扫描：{0}').format(path)) from exc

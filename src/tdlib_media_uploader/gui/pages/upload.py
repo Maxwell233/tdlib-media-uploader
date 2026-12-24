@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -142,18 +144,18 @@ class UploadPage(QWidget):
         layout.setSpacing(SPACE["md"])
 
         # 1. Source & target
-        st_card = Panel("来源与目标")
+        st_card = Panel(tr("来源与目标"))
         source_row = QHBoxLayout()
         source_row.setContentsMargins(0, 0, 0, 0)
         source_row.setSpacing(SPACE["xs"])
-        source_lbl = QLabel("媒体来源")
+        source_lbl = QLabel(tr("媒体来源"))
         source_lbl.setObjectName("mutedLabel")
         source_lbl.setFixedWidth(72)
         self.source_edit = QLineEdit()
-        self.source_edit.setPlaceholderText("输入或粘贴媒体目录路径，按 Enter 保存；也可点击右侧浏览选择…")
+        self.source_edit.setPlaceholderText(tr("输入或粘贴媒体目录路径，按 Enter 保存；也可点击右侧浏览选择…"))
         self.source_edit.editingFinished.connect(self._commit_source)
 
-        self.browse_button = browse = QPushButton("选择目录")
+        self.browse_button = browse = QPushButton(tr("选择目录"))
         browse.setObjectName("secondaryButton")
         browse.setIcon(get_svg_icon("folder", 14, 14))
         browse.clicked.connect(self._browse)
@@ -166,28 +168,28 @@ class UploadPage(QWidget):
         target_row = QHBoxLayout()
         target_row.setContentsMargins(0, 0, 0, 0)
         target_row.setSpacing(SPACE["xs"])
-        target_lbl = QLabel("上传目标")
+        target_lbl = QLabel(tr("上传目标"))
         target_lbl.setObjectName("mutedLabel")
         target_lbl.setFixedWidth(72)
 
-        self.chat_label = ElidedLabel("未配置")
+        self.chat_label = ElidedLabel(tr("未配置"))
         self.chat_label.setObjectName("valueLabel")
         self.chat_label.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.topic_tag = QLabel("话题")
+        self.topic_tag = QLabel(tr("话题"))
         self.topic_tag.setObjectName("mutedLabel")
-        self.topic_label = ElidedLabel("未配置")
+        self.topic_label = ElidedLabel(tr("未配置"))
         self.topic_label.setObjectName("valueLabel")
         self.topic_label.setTextFormat(Qt.TextFormat.PlainText)
 
-        edit_target = QPushButton("修改目标")
+        edit_target = QPushButton(tr("修改目标"))
         edit_target.setObjectName("secondaryButton")
         edit_target.clicked.connect(lambda: self.edit_target_requested.emit(self.kind))
 
-        self.edit_params_button = QPushButton("上传参数")
+        self.edit_params_button = QPushButton(tr("上传参数"))
         self.edit_params_button.setObjectName("secondaryButton")
         self.edit_params_button.setIcon(get_svg_icon("sliders", 14, 14))
-        self.edit_params_button.setToolTip(f"跳转至设置页面调整{accent}分卷规则与高级参数")
+        self.edit_params_button.setToolTip(tr('跳转至设置页面调整{0}分卷规则与高级参数').format(accent))
         self.edit_params_button.clicked.connect(lambda: self.edit_parameters_requested.emit(self.kind))
 
         target_row.addWidget(target_lbl)
@@ -209,19 +211,19 @@ class UploadPage(QWidget):
         chips_row = QHBoxLayout()
         chips_row.setContentsMargins(0, 0, 0, 0)
         chips_row.setSpacing(SPACE["xs"])
-        self.chip_files = self._make_metric(chips_row, "文件总数")
-        self.chip_bytes = self._make_metric(chips_row, "数据总量")
-        self.chip_done = self._make_metric(chips_row, "已完成")
-        self.chip_pending = self._make_metric(chips_row, "待上传")
-        self.chip_albums = self._make_metric(chips_row, "Album 媒体组")
+        self.chip_files = self._make_metric(chips_row, tr("文件总数"))
+        self.chip_bytes = self._make_metric(chips_row, tr("数据总量"))
+        self.chip_done = self._make_metric(chips_row, tr("已完成"))
+        self.chip_pending = self._make_metric(chips_row, tr("待上传"))
+        self.chip_albums = self._make_metric(chips_row, tr("Album 媒体组"))
         layout.addLayout(chips_row)
 
         # 3. Preview
-        preview_container = Panel("预览")
-        expand_btn = QPushButton("展开全部")
+        preview_container = Panel(tr("预览"))
+        expand_btn = QPushButton(tr("展开全部"))
         expand_btn.setObjectName("ghostButton")
         expand_btn.setObjectName("compactButton")
-        collapse_btn = QPushButton("收起全部")
+        collapse_btn = QPushButton(tr("收起全部"))
         collapse_btn.setObjectName("compactButton")
         preview_container.add_header_widget(expand_btn)
         preview_container.add_header_widget(collapse_btn)
@@ -231,25 +233,25 @@ class UploadPage(QWidget):
         filters.setSpacing(SPACE["xs"])
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("搜索文件名、路径或标题…")
+        self.search_edit.setPlaceholderText(tr("搜索文件名、路径或标题…"))
         self.search_edit.setClearButtonEnabled(True)
         self._search_action = self.search_edit.addAction(
             get_svg_icon("search", 15, 15), QLineEdit.ActionPosition.LeadingPosition
         )
 
-        self.pending_only = QCheckBox("只看待上传")
+        self.pending_only = QCheckBox(tr("只看待上传"))
 
-        self.edit_caption_button = QPushButton("编辑标题", self)
+        self.edit_caption_button = QPushButton(tr("编辑标题"), self)
         self.edit_caption_button.setObjectName("secondaryButton")
         self.edit_caption_button.setIcon(get_svg_icon("edit", 14, 14))
-        self.edit_caption_button.setToolTip("编辑所选媒体组标题，也可双击媒体组")
+        self.edit_caption_button.setToolTip(tr("编辑所选媒体组标题，也可双击媒体组"))
         self.edit_caption_button.setEnabled(False)
         self.edit_caption_button.setVisible(True)
         self.edit_caption_button.clicked.connect(lambda: self._edit_album(self.tree.currentIndex()))
 
-        self.toggle_skip_button = QPushButton("跳过该组", self)
+        self.toggle_skip_button = QPushButton(tr("跳过该组"), self)
         self.toggle_skip_button.setObjectName("secondaryButton")
-        self.toggle_skip_button.setToolTip("在加入队列前跳过或恢复当前选中的 Album")
+        self.toggle_skip_button.setToolTip(tr("在加入队列前跳过或恢复当前选中的 Album"))
         self.toggle_skip_button.setEnabled(False)
         self.toggle_skip_button.clicked.connect(lambda: self._toggle_album_skip(self.tree.currentIndex()))
 
@@ -276,8 +278,8 @@ class UploadPage(QWidget):
 
         self.preview_empty = EmptyState(
             "search",
-            "尚未扫描目录",
-            "选择来源目录后点击“扫描目录”，这里会列出分组、文件与待上传状态。",
+            tr("尚未扫描目录"),
+            tr("选择来源目录后点击“扫描目录”，这里会列出分组、文件与待上传状态。"),
         )
 
         self.preview_stack = QStackedWidget()
@@ -295,7 +297,7 @@ class UploadPage(QWidget):
         self.search_edit.textChanged.connect(lambda: self.search_timer.start())
         self.pending_only.toggled.connect(self._filter_preview)
 
-        self.summary_label = ElidedLabel("尚未扫描目录")
+        self.summary_label = ElidedLabel(tr("尚未扫描目录"))
         self.summary_label.setObjectName("mutedLabel")
         preview_container.body.addWidget(self.summary_label)
         layout.addWidget(preview_container, 1)
@@ -305,19 +307,19 @@ class UploadPage(QWidget):
         bottom.setContentsMargins(SPACE["xl"], SPACE["sm"], SPACE["xl"], SPACE["md"])
         bottom.setSpacing(SPACE["xs"])
 
-        self.reset_state_button = QPushButton("重置断点")
+        self.reset_state_button = QPushButton(tr("重置断点"))
         self.reset_state_button.setObjectName("dangerGhostButton")
-        self.reset_state_button.setToolTip(f"重置当前目录和 Telegram 目标的{accent}上传断点")
+        self.reset_state_button.setToolTip(tr('重置当前目录和 Telegram 目标的{0}上传断点').format(accent))
         self.reset_state_button.clicked.connect(lambda: self.reset_state_requested.emit(self.kind))
 
-        self.status_label = ElidedLabel("就绪")
+        self.status_label = ElidedLabel(tr("就绪"))
         self.status_label.setObjectName("valueLabel")
 
-        self.scan_button = QPushButton("扫描目录")
+        self.scan_button = QPushButton(tr("扫描目录"))
         self.scan_button.setObjectName("scanButton")
         self.scan_button.clicked.connect(self._scan_button_clicked)
 
-        self.start_button = QPushButton("加入上传队列")
+        self.start_button = QPushButton(tr("加入上传队列"))
         self.start_button.setObjectName("primaryButton")
         self.start_button.setEnabled(False)
         self._refresh_scan_action()
@@ -345,21 +347,21 @@ class UploadPage(QWidget):
                 self.preview_stack.setCurrentWidget(self.tree)
             return
         if self._scanning:
-            title, hint = "正在扫描目录", "扫描完成后，这里会显示媒体和待上传状态。"
+            title, hint = tr("正在扫描目录"), tr("扫描完成后，这里会显示媒体和待上传状态。")
         elif self._scan_error is not None:
-            title, hint = "读取目录失败", self._scan_error
+            title, hint = tr("读取目录失败"), self._scan_error
         elif self._scan_cancelled:
-            title, hint = "扫描已取消", "重新扫描以获取完整的媒体列表。"
+            title, hint = tr("扫描已取消"), tr("重新扫描以获取完整的媒体列表。")
         elif self.result is None:
-            title, hint = "尚未扫描目录", "选择来源目录后点击“扫描目录”。"
+            title, hint = tr("尚未扫描目录"), tr("选择来源目录后点击“扫描目录”。")
         elif not self._preview_model.rowCount():
             warning = self.result.get("warning")
             if self.result.get("scan_errors"):
-                title, hint = "部分项目读取失败，未生成预览", warning or "检查来源目录的访问权限后重新扫描。"
+                title, hint = tr("部分项目读取失败，未生成预览"), warning or tr("检查来源目录的访问权限后重新扫描。")
             else:
-                title, hint = "扫描完成，未找到可预览的媒体", warning or "检查来源目录和当前媒体类型。"
+                title, hint = tr("扫描完成，未找到可预览的媒体"), warning or tr("检查来源目录和当前媒体类型。")
         else:
-            title, hint = "没有符合筛选条件的媒体", "清除搜索内容或取消“只看待上传”。"
+            title, hint = tr("没有符合筛选条件的媒体"), tr("清除搜索内容或取消“只看待上传”。")
         self.preview_empty.set_text(title, hint)
         self.preview_stack.setCurrentWidget(self.preview_empty)
 
@@ -374,9 +376,9 @@ class UploadPage(QWidget):
     def refresh_target_label(self):
         target = dict(self.services.target_getter(self.kind) or {})
         mode = str(target.get("target_mode", "forum_topic"))
-        target_name = "频道" if mode == "channel" else "群组"
-        chat_id = str(target.get("chat_id", "未配置"))
-        topic_id = str(target.get("forum_topic_id", "未配置"))
+        target_name = tr("频道") if mode == "channel" else tr("群组")
+        chat_id = str(target.get("chat_id", tr("未配置")))
+        topic_id = str(target.get("forum_topic_id", tr("未配置")))
         cached = dict(self._target_label_provider(target) or {}) if self._target_label_provider else {}
         chat_title = str(cached.get("chat_title", "") or "").strip()
         topic_name = str(cached.get("topic_name", "") or "").strip()
@@ -420,7 +422,7 @@ class UploadPage(QWidget):
     def _browse(self):
         path = self.services.file_dialog_class.getExistingDirectory(
             self,
-            "选择媒体来源目录",
+            tr("选择媒体来源目录"),
             self.source_edit.text() or str(self.services.project_dir),
         )
         if path:
@@ -435,27 +437,27 @@ class UploadPage(QWidget):
 
     def set_scanning(self, active: bool):
         self._scanning = active
-        self.scan_button.setText("停止扫描" if active else "扫描目录")
+        self.scan_button.setText(tr("停止扫描") if active else tr("扫描目录"))
         self._refresh_scan_action()
         self.reset_state_button.setEnabled(not active and not self._running)
         if active:
             self.clear_scan_result()
-            self.status_label.setText("正在扫描目录…")
+            self.status_label.setText(tr("正在扫描目录…"))
         self._update_edit_button()
         self._sync_preview_empty_state()
 
     def set_scan_failed(self, message: str):
         self.set_scanning(False)
         self.clear_scan_result()
-        self._scan_error = message or "扫描线程没有返回结果"
-        self.summary_label.setText("扫描失败")
+        self._scan_error = message or tr("扫描线程没有返回结果")
+        self.summary_label.setText(tr("扫描失败"))
         self.status_label.setText(self._scan_error)
         self._sync_preview_empty_state()
 
     @staticmethod
     def _combined_status(delivery_status: str, excluded: bool) -> str:
-        if excluded and delivery_status not in {"已完成", "已跳过"}:
-            return f"{delivery_status} · 已排除"
+        if excluded and delivery_status not in {tr("已完成"), tr("已跳过")}:
+            return tr('{0} · 已排除').format(delivery_status)
         return delivery_status
 
     def _unfinished_items(self, plan: Mapping[str, Any], completed: set[str]) -> list[Any]:
@@ -481,7 +483,7 @@ class UploadPage(QWidget):
                 caption = self.services.render_caption(caption, pending, *filenames, account_limit=self.caption_limit)
             except CaptionLimitError as exc:
                 return str(exc)
-        return caption or "无标题"
+        return caption or tr("无标题")
 
     @staticmethod
     def _item_snapshot(item: Any) -> tuple[int, int] | None:
@@ -509,52 +511,49 @@ class UploadPage(QWidget):
         skipped_albums = int(result.get("skipped_albums", 0) or 0)
         album_count = int(result.get("album_count", 0) or 0)
 
-        self.chip_files.setText(f"{total_files} 个")
+        self.chip_files.setText(tr('{0} 个').format(total_files))
         self.chip_bytes.setText(self.services.size_formatter(total_bytes))
-        self.chip_done.setText(f"{completed_files} 个")
+        self.chip_done.setText(tr('{0} 个').format(completed_files))
         self.chip_pending.setText(
-            f"{pending_files} 个（跳过 {skipped_files}）" if skipped_files else f"{pending_files} 个"
+            tr('{0} 个（跳过 {1}）').format(pending_files, skipped_files) if skipped_files else tr('{0} 个').format(pending_files)
         )
         self.chip_albums.setText(
-            f"{album_count} 组（跳过 {skipped_albums}）" if skipped_albums else f"{album_count} 组"
+            tr('{0} 组（跳过 {1}）').format(album_count, skipped_albums) if skipped_albums else tr('{0} 组').format(album_count)
         )
 
         summary_text = (
-            f"共 {total_files} 个 · {self.services.size_formatter(total_bytes)} · "
-            f"已完成 {completed_files} · 待上传 {pending_files}"
-            f"（{self.services.size_formatter(pending_bytes)}） · "
-            f"{album_count} 组待上传"
+            tr('共 {0} 个 · {1} · 已完成 {2} · 待上传 {3}（{4}） · {5} 组待上传').format(total_files, self.services.size_formatter(total_bytes), completed_files, pending_files, self.services.size_formatter(pending_bytes), album_count)
         )
         if skipped_albums or skipped_files:
-            summary_text += f" · 已跳过 {skipped_albums} 组（{skipped_files} 个文件）"
+            summary_text += tr(' · 已跳过 {0} 组（{1} 个文件）').format(skipped_albums, skipped_files)
         if result.get("missing"):
-            summary_text += f" · 缺失日期 {len(result['missing'])}"
+            summary_text += tr(' · 缺失日期 {0}').format(len(result['missing']))
         if result.get("scan_skipped_files"):
-            summary_text += f" · 扫描跳过超限 {result['scan_skipped_files']} 个"
+            summary_text += tr(' · 扫描跳过超限 {0} 个').format(result['scan_skipped_files'])
         if result.get("scan_compress_files"):
-            summary_text += f" · 上传时压缩 {result['scan_compress_files']} 个"
+            summary_text += tr(' · 上传时压缩 {0} 个').format(result['scan_compress_files'])
         self.summary_label.setText(summary_text)
 
-        unknown_albums = sum(1 for status in self._album_delivery.values() if status == "待核对")
+        unknown_albums = sum(1 for status in self._album_delivery.values() if status == tr("待核对"))
         if total_files == 0:
-            self.status_label.setText(result.get("warning") or "未找到可上传媒体，请检查目录或文件格式")
+            self.status_label.setText(result.get("warning") or tr("未找到可上传媒体，请检查目录或文件格式"))
         elif unknown_albums:
-            extra = f"（已排除 {skipped_albums} 组）" if skipped_albums else ""
+            extra = tr('（已排除 {0} 组）').format(skipped_albums) if skipped_albums else ""
             self.status_label.setText(
-                f"存在待核对记录（{unknown_albums} 组{extra}），请先在“未确认上传”核对保护记录"
+                tr('存在待核对记录（{0} 组{1}），请先在“未确认上传”核对保护记录').format(unknown_albums, extra)
             )
         elif result.get("warning"):
             self.status_label.setText(result["warning"])
         elif pending_files == 0 and skipped_files == 0:
-            self.status_label.setText("全部项目已上传")
+            self.status_label.setText(tr("全部项目已上传"))
         elif pending_files == 0 and skipped_files > 0:
-            self.status_label.setText("所有待上传 Album 已跳过")
+            self.status_label.setText(tr("所有待上传 Album 已跳过"))
         elif skipped_albums > 0:
             self.status_label.setText(
-                f"待上传 {pending_files} 个（{album_count} 组），已跳过 {skipped_files} 个（{skipped_albums} 组）"
+                tr('待上传 {0} 个（{1} 组），已跳过 {2} 个（{3} 组）').format(pending_files, album_count, skipped_files, skipped_albums)
             )
         else:
-            self.status_label.setText("扫描完成，可加入上传队列")
+            self.status_label.setText(tr("扫描完成，可加入上传队列"))
         self.start_button.setEnabled(
             bool(
                 pending_files
@@ -615,7 +614,10 @@ class UploadPage(QWidget):
         total_done = total_albums = total_pending_files = total_pending_bytes = total_skipped_albums = total_skipped_files = 0
         for group_idx, group in enumerate(result["groups"]):
             grouped = self.kind != "image" or group.get("date_group")
-            top = PreviewRow(["分组", group["label"], "", ""], root) if grouped else root
+            label = group["label"]
+            if self.kind != "mixed" and label in {"全部视频（按顺序分组）", "日期未知"}:
+                label = tr(label)
+            top = PreviewRow([tr("分组"), label, "", ""], root) if grouped else root
             self._group_rows.append(top if grouped else None)
             g_done = g_pending = g_albums = g_skipped = 0
             for plan in group["album_plans"]:
@@ -634,16 +636,16 @@ class UploadPage(QWidget):
                     if self._stable(_item_path(item)) in completed_paths:
                         completed_count += 1
                 album_delivery = (
-                    "已完成"
+                    tr("已完成")
                     if not unfinished
-                    else ("部分完成" if completed_count else "待上传")
+                    else (tr("部分完成") if completed_count else tr("待上传"))
                 )
                 self._album_delivery[key] = album_delivery
                 album_status = self._combined_status(album_delivery, album_excluded)
                 album_tooltip = f"{album_status}"
-                desc = f"{len(album_items)} 个文件 · 已完成 {completed_count} · 待上传 {selected_count}"
+                desc = tr('{0} 个文件 · 已完成 {1} · 待上传 {2}').format(len(album_items), completed_count, selected_count)
                 if excluded_count:
-                    desc += f" · 已跳过 {excluded_count}"
+                    desc += tr(' · 已跳过 {0}').format(excluded_count)
                 album_row = PreviewRow(
                     [
                         album_status,
@@ -669,7 +671,7 @@ class UploadPage(QWidget):
                     file_keys.append(stable)
                     self._path_to_album_key[stable] = key
                     self._preview_item_snaps[stable] = self._item_snapshot(item)
-                    self._file_delivery[stable] = "已完成" if stable in completed_paths else "待上传"
+                    self._file_delivery[stable] = tr("已完成") if stable in completed_paths else tr("待上传")
                 album_row.file_keys = tuple(file_keys)
                 active_flag = 1 if (unfinished and not album_excluded) else 0
                 selected_bytes = 0 if album_excluded else pending_bytes
@@ -698,11 +700,10 @@ class UploadPage(QWidget):
             self._group_metrics.append([g_done, g_pending, g_albums, g_skipped])
             if top is not root:
                 group_desc = (
-                    f"{group['label']} · {len(group['items'])} 个 · 已完成 {g_done} · "
-                    f"待上传 {g_pending} · {g_albums} 组待上传"
+                    tr('{0} · {1} 个 · 已完成 {2} · 待上传 {3} · {4} 组待上传').format(top.values[1], len(group['items']), g_done, g_pending, g_albums)
                 )
                 if g_skipped:
-                    group_desc += f" · 已跳过 {g_skipped}"
+                    group_desc += tr(' · 已跳过 {0}').format(g_skipped)
                 top.values[3] = group_desc
 
         if not result.get("groups"):
@@ -747,7 +748,7 @@ class UploadPage(QWidget):
         if isinstance(item, Mapping):
             date_value = item.get("capture_time")
             if self.kind == "mixed":
-                date_value = "图片" if item.get("media_kind") == "image" else "视频"
+                date_value = tr("图片") if item.get("media_kind") == "image" else tr("视频")
         date = self._format_date(date_value)
         return (status, date, self.services.size_formatter(self._size(item)), self._display_path(path, source_root))
 
@@ -756,23 +757,23 @@ class UploadPage(QWidget):
         for key, item in zip(album.file_keys, album.plan["items"]):
             path = _item_path(item)
             delivery = self._file_delivery[key]
-            excluded = album.excluded and delivery != "已完成"
+            excluded = album.excluded and delivery != tr("已完成")
             status = self._combined_status(delivery, excluded)
             row = PreviewRow(
                 self._file_preview_values(item, path, status, source_root), album,
                 delivery_status=delivery, excluded=excluded,
             )
             error = self._file_errors.get(key)
-            row.tooltips[0] = f"{error}（本次已排除入队）" if excluded and error else error or status
+            row.tooltips[0] = tr('{0}（本次已排除入队）').format(error) if excluded and error else error or status
             row.tooltips[3] = str(path)
             if isinstance(item, Mapping):
-                row.tooltips[1] = f"{row.values[1]}\n日期来源：{item.get('date_tag') or '未知'}"
+                row.tooltips[1] = tr('{0}\n日期来源：{1}').format(row.values[1], tr(item.get('date_tag') or '未知'))
             self._file_rows[key] = row
 
     def _file_matches(self, album, index, inherited, query, pending_only):
         key = album.file_keys[index]
         delivery = self._file_delivery[key]
-        if pending_only and (album.excluded or delivery in {"已完成", "已跳过"}):
+        if pending_only and (album.excluded or delivery in {tr("已完成"), tr("已跳过")}):
             return False
         path = key.casefold()
         return inherited or not query or query in path or query in path.replace("\\", "/")
@@ -832,43 +833,43 @@ class UploadPage(QWidget):
         paths = [self._stable(_item_path(item)) for item in items]
         leaf_errors = [self._file_errors.get(path) for path in paths if self._file_errors.get(path)]
         error = (issue[1] if issue is not None and issue[1] else None) or (leaf_errors[0] if leaf_errors else None)
-        if issue is not None and issue[0] == "待核对":
-            return "待核对", error
+        if issue is not None and issue[0] == tr("待核对"):
+            return tr("待核对"), error
         if not items:
-            return "已完成", None
-        leaf_states = [self._file_delivery.get(path, "待上传") for path in paths]
-        if "待核对" in leaf_states:
-            return "待核对", error
+            return tr("已完成"), None
+        leaf_states = [self._file_delivery.get(path, tr("待上传")) for path in paths]
+        if tr("待核对") in leaf_states:
+            return tr("待核对"), error
         if all(path in completed for path in paths):
-            return "已完成", None
+            return tr("已完成"), None
         if any(path in completed for path in paths):
-            return "部分完成", error
-        if "失败" in leaf_states:
-            return "失败", error
-        if "暂缓" in leaf_states:
-            return "暂缓", error
-        if "已跳过" in leaf_states and all(state in {"已完成", "已跳过"} for state in leaf_states):
-            return "已跳过", error
-        return "待上传", None
+            return tr("部分完成"), error
+        if tr("失败") in leaf_states:
+            return tr("失败"), error
+        if tr("暂缓") in leaf_states:
+            return tr("暂缓"), error
+        if tr("已跳过") in leaf_states and all(state in {tr("已完成"), tr("已跳过")} for state in leaf_states):
+            return tr("已跳过"), error
+        return tr("待上传"), None
 
     def sync_reconciled_album(self, confirmation) -> tuple[bool, str]:
         if self.result is None or self.result.get("cancelled"):
             if isinstance(confirmation, ReconciledAlbum) and not confirmation.syncable:
-                return False, confirmation.reason or "旧记录缺少目标或文件快照，已完成持久化对账，请重新扫描目录。"
+                return False, confirmation.reason or tr("旧记录缺少目标或文件快照，已完成持久化对账，请重新扫描目录。")
             return False, ""
         if not isinstance(confirmation, ReconciledAlbum):
-            return False, "对账结果格式无效，请重新扫描目录。"
+            return False, tr("对账结果格式无效，请重新扫描目录。")
         if not confirmation.syncable:
-            return False, confirmation.reason or "旧记录缺少目标、来源目录或完整文件快照，已完成持久化对账，请重新扫描目录。"
+            return False, confirmation.reason or tr("旧记录缺少目标、来源目录或完整文件快照，已完成持久化对账，请重新扫描目录。")
         conf_kind = str(confirmation.kind or "").strip().lower()
         if not conf_kind or conf_kind != self.kind:
             return False, ""
         if not confirmation.target or not self.result.get("target"):
-            return False, "对账记录缺少 Telegram 目标，已完成持久化对账，请重新扫描目录。"
+            return False, tr("对账记录缺少 Telegram 目标，已完成持久化对账，请重新扫描目录。")
         if canonical_target(dict(confirmation.target)) != canonical_target(dict(self.result["target"])):
             return False, ""
         if not confirmation.source_root or not self.result.get("source_dir"):
-            return False, "对账记录缺少来源目录，已完成持久化对账，请重新扫描目录。"
+            return False, tr("对账记录缺少来源目录，已完成持久化对账，请重新扫描目录。")
         if self._stable(confirmation.source_root) != self._stable(self.result["source_dir"]):
             return False, ""
 
@@ -878,24 +879,24 @@ class UploadPage(QWidget):
         reupload_snaps = tuple(confirmation.reupload_snapshots)
         all_snaps = (*confirmed_snaps, *reupload_snaps)
         if not all_snaps:
-            return False, "对账记录缺少完整文件快照，已完成持久化对账，请重新扫描目录。"
+            return False, tr("对账记录缺少完整文件快照，已完成持久化对账，请重新扫描目录。")
 
         for snapshot in all_snaps:
             stable = self._stable(snapshot.path)
             if stable not in self._preview_item_snaps:
-                return False, "对账文件与当前预览列表不匹配，已完成持久化对账，请重新扫描目录。"
+                return False, tr("对账文件与当前预览列表不匹配，已完成持久化对账，请重新扫描目录。")
             preview_snap = self._preview_item_snaps.get(stable)
             if preview_snap is None or preview_snap != (int(snapshot.size), int(snapshot.mtime_ns)):
-                return False, "预览中的文件快照与对账记录不一致，已完成持久化对账，请重新扫描目录。"
+                return False, tr("预览中的文件快照与对账记录不一致，已完成持久化对账，请重新扫描目录。")
             try:
                 disk_stat = Path(snapshot.path).stat()
             except OSError:
-                return False, "源文件不存在、不可读取或来源目录已断开，已完成持久化对账，请重新扫描目录。"
+                return False, tr("源文件不存在、不可读取或来源目录已断开，已完成持久化对账，请重新扫描目录。")
             if (disk_stat.st_size, disk_stat.st_mtime_ns) != (
                 int(snapshot.size),
                 int(snapshot.mtime_ns),
             ):
-                return False, "文件大小或修改时间已发生变化，已完成持久化对账，请重新扫描目录。"
+                return False, tr("文件大小或修改时间已发生变化，已完成持久化对账，请重新扫描目录。")
 
         completed = set(self.result.get("completed_paths", ()))
         skipped = set(self.result.get("skipped_album_keys", ()))
@@ -906,7 +907,7 @@ class UploadPage(QWidget):
         for snapshot in confirmed_snaps:
             stable = self._stable(snapshot.path)
             completed.add(stable)
-            self._file_delivery[stable] = "已完成"
+            self._file_delivery[stable] = tr("已完成")
             self._file_errors.pop(stable, None)
             album_key = self._path_to_album_key.get(stable)
             if album_key:
@@ -915,9 +916,9 @@ class UploadPage(QWidget):
         for snapshot in reupload_snaps:
             stable = self._stable(snapshot.path)
             if stable in completed:
-                self._file_delivery[stable] = "已完成"
+                self._file_delivery[stable] = tr("已完成")
             else:
-                self._file_delivery[stable] = "待上传"
+                self._file_delivery[stable] = tr("待上传")
                 self._file_errors.pop(stable, None)
             album_key = self._path_to_album_key.get(stable)
             if album_key:
@@ -961,22 +962,22 @@ class UploadPage(QWidget):
                 if path in known_confirmed and (
                     outcome.status is not AlbumStatus.UNKNOWN or outcome.failure_stage != "persistence"
                 ):
-                    status = "已完成"
+                    status = tr("已完成")
                     if path not in completed:
                         completed.add(path)
                         completed_changed = True
                 elif outcome.status is AlbumStatus.UNKNOWN:
-                    status = "已完成" if (path in completed and outcome.failure_stage != "persistence") else "待核对"
+                    status = tr("已完成") if (path in completed and outcome.failure_stage != "persistence") else tr("待核对")
                 elif outcome.status is AlbumStatus.SKIPPED or task_skipped:
-                    status = "已跳过"
+                    status = tr("已跳过")
                 elif path in failed or (outcome.status is AlbumStatus.FAILED and not failed and not deferred):
-                    status = "失败"
+                    status = tr("失败")
                 elif path in deferred:
-                    status = "暂缓"
+                    status = tr("暂缓")
                 else:
                     continue
                 self._file_delivery[path] = status
-                if outcome.error and status != "已完成":
+                if outcome.error and status != tr("已完成"):
                     self._file_errors[path] = outcome.error
                 else:
                     self._file_errors.pop(path, None)
@@ -985,7 +986,7 @@ class UploadPage(QWidget):
                     affected_albums.add(album_key)
             if plan.key in self._album_rows:
                 if matched_any and all_matched and outcome.status is AlbumStatus.UNKNOWN:
-                    self._album_issues[plan.key] = ("待核对", outcome.error or "请先在未确认上传核对")
+                    self._album_issues[plan.key] = (tr("待核对"), outcome.error or tr("请先在未确认上传核对"))
                     affected_albums.add(plan.key)
                 elif self._album_issues.pop(plan.key, None) is not None:
                     affected_albums.add(plan.key)
@@ -1038,17 +1039,17 @@ class UploadPage(QWidget):
                 is_done = path in completed
                 if is_done:
                     done += 1
-                    leaf_delivery = "已完成"
-                    leaf_error = "已完成"
+                    leaf_delivery = tr("已完成")
+                    leaf_error = tr("已完成")
                     self._file_delivery[path] = leaf_delivery
                     self._file_errors.pop(path, None)
                 else:
-                    leaf_delivery = self._file_delivery.get(path, "待上传")
+                    leaf_delivery = self._file_delivery.get(path, tr("待上传"))
                     leaf_error = self._file_errors.get(path)
                 leaf_excluded = not is_done and excluded
                 display_leaf = self._combined_status(leaf_delivery, leaf_excluded)
                 leaf_tooltip = (
-                    f"{leaf_error}（本次已排除入队）"
+                    tr('{0}（本次已排除入队）').format(leaf_error)
                     if leaf_excluded and leaf_error
                     else (leaf_error or display_leaf)
                 )
@@ -1072,15 +1073,15 @@ class UploadPage(QWidget):
             display_album = self._combined_status(album_delivery, excluded)
             album_error = self._album_errors.get(key)
             album_tooltip = (
-                f"{album_error}（本次已排除入队）"
+                tr('{0}（本次已排除入队）').format(album_error)
                 if excluded and album_error
                 else (album_error or display_album)
             )
             selected_count = 0 if excluded else len(pending)
             excluded_count = len(pending) if excluded else 0
-            desc = f"{len(items)} 个文件 · 已完成 {done} · 待上传 {selected_count}"
+            desc = tr('{0} 个文件 · 已完成 {1} · 待上传 {2}').format(len(items), done, selected_count)
             if excluded_count:
-                desc += f" · 已跳过 {excluded_count}"
+                desc += tr(' · 已跳过 {0}').format(excluded_count)
             self._preview_model.update_row(
                 row,
                 text={0: display_album, 3: desc},
@@ -1122,13 +1123,12 @@ class UploadPage(QWidget):
             group.update(pending=g_pending, completed=g_done, albums=g_albums)
             group_row = self._group_rows[g_idx]
             if group_row is not None:
-                label = group["label"]
+                label = group_row.values[1]
                 group_desc = (
-                    f"{label} · {len(group['items'])} 个 · 已完成 {g_done} · "
-                    f"待上传 {g_pending} · {g_albums} 组待上传"
+                    tr('{0} · {1} 个 · 已完成 {2} · 待上传 {3} · {4} 组待上传').format(label, len(group['items']), g_done, g_pending, g_albums)
                 )
                 if g_skipped:
-                    group_desc += f" · 已跳过 {g_skipped}"
+                    group_desc += tr(' · 已跳过 {0}').format(g_skipped)
                 self._preview_model.update_row(group_row, text={3: group_desc})
 
         if touched_plan_indices:
@@ -1198,8 +1198,8 @@ class UploadPage(QWidget):
         self.chip_done.setText("—")
         self.chip_pending.setText("—")
         self.chip_albums.setText("—")
-        self.summary_label.setText("扫描已取消；请重新扫描以获取完整列表")
-        self.status_label.setText("扫描已取消")
+        self.summary_label.setText(tr("扫描已取消；请重新扫描以获取完整列表"))
+        self.status_label.setText(tr("扫描已取消"))
         self.start_button.setEnabled(False)
         self._refresh_scan_action()
         self._update_edit_button()
@@ -1220,21 +1220,21 @@ class UploadPage(QWidget):
             return
         index = QPersistentModelIndex(index)
         menu = QMenu(self)
-        edit_action = menu.addAction("编辑标题")
+        edit_action = menu.addAction(tr("编辑标题"))
         key = album_item.plan["key"]
         skipped = set((self.result or {}).get("skipped_album_keys", ()))
         completed = set((self.result or {}).get("completed_paths", ()))
         has_pending = bool(self._unfinished_items(album_item.plan, completed))
         skip_action = None
         if has_pending or key in skipped:
-            skip_action = menu.addAction("恢复此 Album（纳入本次入队）" if key in skipped else "跳过此 Album（暂不入队）")
+            skip_action = menu.addAction(tr("恢复此 Album（纳入本次入队）") if key in skipped else tr("跳过此 Album（暂不入队）"))
         leaf_path = self._selected_leaf_path(QModelIndex(index))
         open_action = copy_action = None
         if leaf_path:
             menu.addSeparator()
-            open_action = menu.addAction("打开所在目录")
+            open_action = menu.addAction(tr("打开所在目录"))
             open_action.setEnabled(existing_directory_for(leaf_path) is not None)
-            copy_action = menu.addAction("复制文件路径")
+            copy_action = menu.addAction(tr("复制文件路径"))
         action = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if action == edit_action:
             self._edit_album(QModelIndex(index))
@@ -1292,14 +1292,14 @@ class UploadPage(QWidget):
                     *caption_filenames, account_limit=self.caption_limit,
                 )
             except CaptionLimitError as exc:
-                self.status_label.setText(f"标题未保存：{exc}")
-                QMessageBox.warning(self, "标题过长", str(exc))
+                self.status_label.setText(tr('标题未保存：{0}').format(exc))
+                QMessageBox.warning(self, tr("标题过长"), str(exc))
                 return
             try:
                 store = self.services.caption_store_factory(self.kind)
                 store.set(plan["key"], base_label=new_base, custom_text=new_custom, mode=mode)
             except (OSError, RuntimeError, ValueError) as exc:
-                QMessageBox.warning(self, "标题保存失败", str(exc))
+                QMessageBox.warning(self, tr("标题保存失败"), str(exc))
                 return
             if self.result is not None:
                 self.draft_revision += 1
@@ -1311,7 +1311,7 @@ class UploadPage(QWidget):
                 "mode": mode,
             }
             self._preview_model.update_row(item, text={1: self._album_title(plan)},
-                                           tooltips={1: rendered or "无标题"})
+                                           tooltips={1: rendered or tr("无标题")})
             self._filter_preview(updated_album_rows=[item])
 
 
@@ -1321,14 +1321,14 @@ class UploadPage(QWidget):
         self.edit_caption_button.setEnabled(enabled)
         if not enabled or self.result is None:
             self.toggle_skip_button.setEnabled(False)
-            self.toggle_skip_button.setText("跳过该组")
+            self.toggle_skip_button.setText(tr("跳过该组"))
             return
         key = album_item.plan["key"]
         skipped = set(self.result.get("skipped_album_keys", ()))
         completed = set(self.result.get("completed_paths", ()))
         has_pending = bool(self._unfinished_items(album_item.plan, completed))
         is_skipped = key in skipped
-        self.toggle_skip_button.setText("恢复该组" if is_skipped else "跳过该组")
+        self.toggle_skip_button.setText(tr("恢复该组") if is_skipped else tr("跳过该组"))
         self.toggle_skip_button.setEnabled(has_pending or is_skipped)
 
     def _album_title(self, plan: dict) -> str:
@@ -1336,10 +1336,10 @@ class UploadPage(QWidget):
         text = str(caption.get("base_label") or caption.get("text") or "").strip()
         num = plan.get("number")
         if text and num is not None:
-            return f"第 {num} 组 · {text}"
+            return tr('第 {0} 组 · {1}').format(num, text)
         if num is not None:
-            return f"第 {num} 组"
-        return text or "未命名"
+            return tr('第 {0} 组').format(num)
+        return text or tr("未命名")
 
     def _scan_button_clicked(self):
         if self._scanning:
@@ -1374,8 +1374,8 @@ class UploadPage(QWidget):
         self.chip_done.setText("—")
         self.chip_pending.setText("—")
         self.chip_albums.setText("—")
-        self.summary_label.setText("尚未扫描")
-        self.status_label.setText("准备扫描")
+        self.summary_label.setText(tr("尚未扫描"))
+        self.status_label.setText(tr("准备扫描"))
         self.start_button.setEnabled(False)
         self._refresh_scan_action()
         self._update_edit_button()
@@ -1386,7 +1386,7 @@ class UploadPage(QWidget):
         self.reset_state_button.setEnabled(not active and not self._scanning)
 
     def set_queue_immediate(self, immediate: bool):
-        self.start_button.setText("立即上传" if immediate else "加入上传队列")
+        self.start_button.setText(tr("立即上传") if immediate else tr("加入上传队列"))
 
     def refresh_theme(self):
         """Re-apply dynamic status styles when theme is toggled."""
@@ -1438,7 +1438,7 @@ class UploadHubPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.header = PageHeader("工作区", "媒体上传")
+        self.header = PageHeader(tr("工作区"), tr("媒体上传"))
         self.header.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["md"])
         seg_frame = QFrame()
         seg_frame.setObjectName("segmentedFrame")
@@ -1449,9 +1449,9 @@ class UploadHubPage(QWidget):
 
         self.buttons: dict[str, QPushButton] = {}
         for kind, label, icon_name in (
-            ("video", "视频上传", "video"),
-            ("image", "图片上传", "image"),
-            ("mixed", "混合上传", "mixed"),
+            ("video", tr("视频上传"), "video"),
+            ("image", tr("图片上传"), "image"),
+            ("mixed", tr("混合上传"), "mixed"),
         ):
             btn = QPushButton(label)
             btn.setObjectName("segmentedButton")
@@ -1477,9 +1477,9 @@ class UploadHubPage(QWidget):
             return
         idx = {"video": 0, "image": 1, "mixed": 2}[kind]
         self.header.set_subtitle({
-            "video": "按拍摄月份或指定数量分组，可自动提取封面。",
-            "image": "按文件名、修改时间或拍摄时间排序，可按天或按月分组。",
-            "mixed": "按子文件夹分组，保留照片和视频的排列顺序。",
+            "video": tr("按拍摄月份或指定数量分组，可自动提取封面。"),
+            "image": tr("按文件名、修改时间或拍摄时间排序，可按天或按月分组。"),
+            "mixed": tr("按子文件夹分组，保留照片和视频的排列顺序。"),
         }[kind])
         self.stack.setCurrentIndex(idx)
         for k, btn in self.buttons.items():

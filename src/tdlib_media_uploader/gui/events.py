@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import threading
 from typing import Callable
 
@@ -167,14 +169,14 @@ class GuiConsoleUI(QObject):
         payload = {
             "kind": self.kind,
             "target_mode": target_mode,
-            "chat_title": chat_title or "(未命名)",
+            "chat_title": chat_title or tr("(未命名)"),
             "topic_name": topic_name or "",
             "chat_id": chat_id,
             "topic_id": topic_id,
         }
         self.target_changed.emit(payload)
-        suffix = f" / {payload['topic_name']}" if payload["topic_name"] else "（频道）"
-        self._message("success", f"Telegram 目标：{payload['chat_title']}{suffix}")
+        suffix = f" / {payload['topic_name']}" if payload["topic_name"] else tr("（频道）")
+        self._message("success", tr('Telegram 目标：{0}{1}').format(payload['chat_title'], suffix))
 
     def album(self, *, kind, title, subtitle="", rows=None, album_key: str = ""):
         self.album_changed.emit({

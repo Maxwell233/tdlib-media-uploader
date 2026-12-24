@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from dataclasses import dataclass
 
 from .concurrency import cancelable_sleep, is_cancelled
@@ -37,7 +39,7 @@ class FileReadinessError(RuntimeError):
     def __init__(self, path, readiness: FileReadiness):
         self.path = path
         self.readiness = readiness
-        reason = readiness.reason or f"文件暂时不可读取：{path}"
+        reason = readiness.reason or tr('文件暂时不可读取：{0}').format(path)
         super().__init__(reason)
 
 
@@ -68,18 +70,18 @@ def probe_readable(
     if current is None:
         current, _code = snapshot_file_with_code(path)
     if current is None:
-        raise OSError(f"文件暂时不可读取或为空：{path}")
+        raise OSError(tr('文件暂时不可读取或为空：{0}').format(path))
 
     amount = max(1, int(probe_bytes))
     with open(current.path, "rb") as stream:
         head = stream.read(min(amount, current.size))
         if not head:
-            raise OSError("读探针未返回数据")
+            raise OSError(tr("读探针未返回数据"))
         if current.size > amount:
             stream.seek(max(0, current.size - amount))
             tail = stream.read(min(amount, current.size))
             if not tail:
-                raise OSError("读探针未返回文件尾部数据")
+                raise OSError(tr("读探针未返回文件尾部数据"))
 
 
 def check_file_readiness(
@@ -102,7 +104,7 @@ def check_file_readiness(
     """
 
     if is_cancelled(cancel_token, cancel_event):
-        return FileReadiness(CANCELLED, reason="操作已取消", code="cancelled")
+        return FileReadiness(CANCELLED, reason=tr("操作已取消"), code="cancelled")
 
     first, first_code = snapshot_file_with_code(path)
     if first is None:
@@ -112,9 +114,9 @@ def check_file_readiness(
             else DEFERRED
         )
         reason = (
-            f"文件不是可读取的普通文件：{path}"
+            tr('文件不是可读取的普通文件：{0}').format(path)
             if first_code in {"not_regular", "link_or_junction"}
-            else f"文件为空或不可读取：{path}"
+            else tr('文件为空或不可读取：{0}').format(path)
         )
         return FileReadiness(status, reason=reason, attempts=1, code=first_code)
 
@@ -122,7 +124,7 @@ def check_file_readiness(
         return FileReadiness(
             CHANGED,
             first,
-            f"文件在扫描后大小发生变化：{path}",
+            tr('文件在扫描后大小发生变化：{0}').format(path),
             1,
             "size_changed",
         )
@@ -130,7 +132,7 @@ def check_file_readiness(
         return FileReadiness(
             CHANGED,
             first,
-            f"文件在扫描后修改时间发生变化：{path}",
+            tr('文件在扫描后修改时间发生变化：{0}').format(path),
             1,
             "mtime_changed",
         )
@@ -142,7 +144,7 @@ def check_file_readiness(
         return FileReadiness(
             DEFERRED,
             first,
-            f"文件读取失败：{path} · {exc}",
+            tr('文件读取失败：{0} · {1}').format(path, exc),
             1,
             "read_failed",
         )
@@ -158,7 +160,7 @@ def check_file_readiness(
             return FileReadiness(
                 CANCELLED,
                 current,
-                "文件稳定性检查被取消",
+                tr("文件稳定性检查被取消"),
                 1,
                 "cancelled",
             )
@@ -166,7 +168,7 @@ def check_file_readiness(
             return FileReadiness(
                 CANCELLED,
                 current,
-                "文件稳定性检查被取消",
+                tr("文件稳定性检查被取消"),
                 1,
                 "cancelled",
             )
@@ -180,7 +182,7 @@ def check_file_readiness(
             return FileReadiness(
                 status,
                 current,
-                f"文件在检查期间变得不可读取：{path}",
+                tr('文件在检查期间变得不可读取：{0}').format(path),
                 1,
                 observed_code,
             )
@@ -188,7 +190,7 @@ def check_file_readiness(
             return FileReadiness(
                 CHANGED,
                 observed,
-                f"文件仍在写入或网络连接不稳定：{path}",
+                tr('文件仍在写入或网络连接不稳定：{0}').format(path),
                 1,
                 "unstable",
             )
@@ -216,7 +218,7 @@ def wait_for_file_ready(
     limit = max(1, int(attempts))
     last = FileReadiness(
         DEFERRED,
-        reason=f"文件暂时不可读取：{path}",
+        reason=tr('文件暂时不可读取：{0}').format(path),
         code="stat_failed",
     )
     for attempt in range(1, limit + 1):
@@ -224,7 +226,7 @@ def wait_for_file_ready(
             return FileReadiness(
                 CANCELLED,
                 last.snapshot,
-                "操作已取消",
+                tr("操作已取消"),
                 attempt - 1,
                 "cancelled",
             )
@@ -261,7 +263,7 @@ def wait_for_file_ready(
             return FileReadiness(
                 CANCELLED,
                 result.snapshot,
-                "操作已取消",
+                tr("操作已取消"),
                 attempt,
                 "cancelled",
             )

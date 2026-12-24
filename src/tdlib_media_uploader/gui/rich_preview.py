@@ -1,5 +1,7 @@
 """Display Telegram entities as Qt formats without interpreting user HTML."""
 
+from ..i18n import tr
+
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 
 
@@ -35,5 +37,5 @@ def show_formatted(edit, value):
             fmt.setForeground(QColor("#169579"))
             fmt.setFontItalic(True)
         elif kind == "CustomEmoji":
-            fmt.setToolTip(f"自定义表情 {spec['custom_emoji_id']} · 预览显示静态占位符")
+            fmt.setToolTip(tr('自定义表情 {0} · 预览显示静态占位符').format(spec['custom_emoji_id']))
         cursor.mergeCharFormat(fmt)

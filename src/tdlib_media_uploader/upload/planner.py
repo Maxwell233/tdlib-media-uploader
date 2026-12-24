@@ -8,6 +8,8 @@ the original immutable boundary for state, journal and diagnostics.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections import Counter, defaultdict, deque
 from dataclasses import replace
 from pathlib import Path
@@ -20,7 +22,7 @@ def item_identity(item: MediaItem) -> tuple[object, ...]:
     """Return the stable in-memory identity used for boundary validation."""
 
     if not isinstance(item, MediaItem):
-        raise TypeError(f"Album item 必须是 MediaItem，而不是 {type(item).__name__}")
+        raise TypeError(tr('Album item 必须是 MediaItem，而不是 {0}').format(type(item).__name__))
     return (
         str(Path(item.path)),
         str(Path(item.source_root)),
@@ -45,7 +47,7 @@ def _subsequence_positions(
                 cursor = index + 1
                 break
         else:
-            raise ValueError("pending_items 必须是完整 Album items 的有序子序列")
+            raise ValueError(tr("pending_items 必须是完整 Album items 的有序子序列"))
     return positions
 
 
@@ -53,7 +55,7 @@ def validate_plan(plan: AlbumPlan) -> AlbumPlan:
     """Validate that a strategy did not mutate an Album boundary."""
 
     if not isinstance(plan, AlbumPlan):
-        raise TypeError(f"策略必须返回 AlbumPlan，而不是 {type(plan).__name__}")
+        raise TypeError(tr('策略必须返回 AlbumPlan，而不是 {0}').format(type(plan).__name__))
     full_items = tuple(plan.items)
     pending_items = tuple(plan.pending_items)
     for item in full_items:
@@ -79,7 +81,7 @@ def restrict_plan(plan: AlbumPlan, items: Iterable[MediaItem]) -> AlbumPlan:
     available = Counter(item_identity(item) for item in plan.pending_items)
     selected_counts = Counter(item_identity(item) for item in requested)
     if any(count > available[key] for key, count in selected_counts.items()):
-        raise ValueError("只能从 AlbumPlan.pending_items 中选择待上传文件")
+        raise ValueError(tr("只能从 AlbumPlan.pending_items 中选择待上传文件"))
 
     pending_positions = _subsequence_positions(plan.items, plan.pending_items)
     by_identity: dict[tuple[object, ...], deque[int]] = defaultdict(deque)

@@ -1,8 +1,10 @@
 """Coordinate uploads and background recovery from the GUI thread."""
 
+from ..i18n import tr
+
 from copy import deepcopy
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, Signal, QTimer
 
 from ..core.models import UploadRunResult
 from ..core.filesystem import stable_path
@@ -22,6 +24,12 @@ class QueueController(QObject):
 
     def __init__(self, store: UploadQueue, make_worker, can_start, parent=None):
         super().__init__(parent)
+        self.timer = QTimer(self)
+        self.timer.setInterval(5000)
+        self.timer.timeout.connect(self._tick)
+        self._timed_stop = False
+        self.confirm_binding = None
+        self.timer.start()
         self.store = store
         self.make_worker = make_worker
         self.can_start = can_start
@@ -56,7 +64,7 @@ class QueueController(QObject):
 
     def set_paused(self, paused):
         if self.write_blocked:
-            self.error.emit("任务结果尚未安全写入队列，请检查数据目录后重启。")
+            self.error.emit(tr("任务结果尚未安全写入队列，请检查数据目录后重启。"))
             return False
         if not self._change(self.store.set_paused, paused):
             return False
@@ -119,7 +127,7 @@ class QueueController(QObject):
         if self.recovery_busy:
             return False
         if self.write_blocked or self.store.error or self.closing or self.worker is not None:
-            self.error.emit("当前无法安全修改任务，请等待上传结束或检查队列文件。")
+            self.error.emit(tr("当前无法安全修改任务，请等待上传结束或检查队列文件。"))
             return False
 
         worker = QueueRecoveryWorker(self.store, action, subject, self.store.revision)
@@ -132,7 +140,7 @@ class QueueController(QObject):
             lambda w=worker: self._recovery_finished(w), Qt.ConnectionType.QueuedConnection
         )
         self.changed.emit()
-        self.recovery_progress.emit("正在验证任务…", True)
+        self.recovery_progress.emit(tr("正在验证任务…"), True)
         try:
             worker.start()
         except RuntimeError as exc:
@@ -148,25 +156,38 @@ class QueueController(QObject):
     def cancel_recovery(self):
         if self.recovery_worker is not None:
             self.recovery_worker.request_stop()
-            self.recovery_progress.emit("已请求取消，等待当前步骤安全结束…", False)
+            self.recovery_progress.emit(tr("已请求取消，等待当前步骤安全结束…"), False)
 
     def _recovery_finished(self, worker):
         if self.recovery_worker is not worker or worker.isRunning():
             return
-        result = worker.result or QueueRecoveryResult(worker.action, error="后台操作未返回结果")
+        result = worker.result or QueueRecoveryResult(worker.action, error=tr("后台操作未返回结果"))
         auto_resume = self._resume_after_recovery
         self._resume_after_recovery = False
         self.recovery_worker = None
         worker.deleteLater()
         self.changed.emit()
         if result.error:
-            self.error.emit(f"队列操作失败：{result.error}")
+            self.error.emit(tr('队列操作失败：{0}').format(result.error))
         elif (result.task is not None and (result.action == "skip" or
                 result.action == "skip_album" and result.task.status in {TaskStatus.SKIPPED, TaskStatus.COMPLETED})):
             self.skipped.emit(result.task)
         self.recovery_finished.emit(result)
         if auto_resume and not result.error and not result.cancelled and not self.closing:
             self.set_paused(False)
+
+    def _tick(self):
+        from datetime import datetime
+        if self.worker is None:
+            self.schedule()
+            return
+        if (self.task and self.task.schedule.begin != self.task.schedule.end
+                and not self.task.schedule.ready(datetime.now())
+                and not self._timed_stop and not self.closing):
+            ui = self.worker.ui
+            if not ui.safe_stop_requested and not ui.cancel_event.is_set():
+                self._timed_stop = True
+                self.worker.request_safe_stop()
 
     def schedule(self):
         if self.recovery_busy or self.worker is not None or self.closing or self.write_blocked:
@@ -179,7 +200,7 @@ class QueueController(QObject):
                 return
             self.task = self.store.prepare(task)
         except (OSError, ValueError, RuntimeError) as exc:
-            self.error.emit(f"无法保存任务准备状态：{exc}")
+            self.error.emit(tr('无法保存任务准备状态：{0}').format(exc))
             return
         try:
             worker = self.make_worker(self.task)
@@ -194,34 +215,42 @@ class QueueController(QObject):
             self.launched.emit(self.task, worker)
             worker.start()
         except Exception as exc:
-            self._finish(UploadRunResult("FAILED", error=f"无法启动上传任务：{exc}"))
+            self._finish(UploadRunResult("FAILED", error=tr('无法启动上传任务：{0}').format(exc)))
 
     def _ready(self, worker):
         if self.worker is not worker or self.closing:
             return
         try:
-            self.task = self.store.start(self.task)
+            account = getattr(worker, "preview_result", {}).get("verified_account", 0)
+            if account and not self.task.account_id and self.confirm_binding and not self.confirm_binding(account):
+                worker.preparation_error = tr("用户未确认发送账号，已停止任务")
+            else:
+                self.task = self.store.start(self.task, account=account) if account else self.store.start(self.task)
         except (OSError, ValueError, RuntimeError) as exc:
-            worker.preparation_error = f"无法保存任务运行状态：{exc}"
+            worker.preparation_error = tr('无法保存任务运行状态：{0}').format(exc)
         self.changed.emit()
         worker.prepared.set()
 
     def _finished(self, worker):
         if self.worker is not worker or worker.isRunning():
             return
-        self._finish(worker.result or UploadRunResult("UNKNOWN", error="上传线程没有返回结果"))
+        self._finish(worker.result or UploadRunResult("UNKNOWN", error=tr("上传线程没有返回结果")))
         worker.deleteLater()
 
     def _finish(self, result):
         task = self.task
+        timed = (self._timed_stop and not self.closing and self.worker is not None
+                 and not self.worker.ui.cancel_event.is_set())
+        self._timed_stop = False
+        self.last_result = result
         self.worker = self.task = None
         try:
             previous = task.known_confirmed | {stable_path(i.path) for i in result.confirmed_before_run}
-            task = self.store.finish(task, result)
+            task = self.store.finish(task, result, timed=True) if timed else self.store.finish(task, result)
             self.newly_confirmed = task.known_confirmed - previous
         except (OSError, ValueError, RuntimeError) as exc:
             self.write_blocked = True
-            self.error.emit(f"任务结果未写入，队列已停止：{exc}")
+            self.error.emit(tr('任务结果未写入，队列已停止：{0}').format(exc))
         self.changed.emit()
         self.ended.emit(task)
         self.schedule()

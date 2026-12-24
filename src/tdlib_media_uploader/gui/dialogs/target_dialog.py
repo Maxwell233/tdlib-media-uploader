@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QListWidgetItem,
@@ -30,12 +32,12 @@ class TargetDialog(QDialog):
         self.can_login = can_login if can_login is not None else lambda: True
         self._selected = None
         accent = _kind_label(self.kind)
-        self.setWindowTitle(f"修改{accent}上传目标 · V{read_version()}")
-        layout = target_layout(self, f"{accent}上传目标")
+        self.setWindowTitle(tr('修改{0}上传目标 · V{1}').format(accent, read_version()))
+        layout = target_layout(self, tr('{0}上传目标').format(accent))
         if session is not None and preferences is not None:
             actions = QHBoxLayout()
             actions.setSpacing(SPACE["xs"])
-            for mode, text in (("channel", "查找频道…"), ("forum_topic", "查找群组和话题…")):
+            for mode, text in (("channel", tr("查找频道…")), ("forum_topic", tr("查找群组和话题…"))):
                 button = QPushButton(text)
                 button.setObjectName("secondaryButton")
                 button.setAutoDefault(False)
@@ -45,7 +47,7 @@ class TargetDialog(QDialog):
 
         self.target_editor = TelegramTargetEditor(self.kind, self)
         self._original = self._candidate()
-        self.recent = target_list("最近目标")
+        self.recent = target_list(tr("最近目标"))
         if preferences is not None:
             for target in preferences.recent_targets:
                 item = QListWidgetItem(target_row(target, preferences.get_target_label(target)))
@@ -56,11 +58,11 @@ class TargetDialog(QDialog):
         self.recent.itemSelectionChanged.connect(self._use_recent)
 
         row = QHBoxLayout()
-        self.source_label = QLabel("最近目标")
+        self.source_label = QLabel(tr("最近目标"))
         self.source_label.setObjectName("sectionTitle")
         row.addWidget(self.source_label)
         row.addStretch()
-        self.manual = QPushButton("手动填写 ID")
+        self.manual = QPushButton(tr("手动填写 ID"))
         self.manual.setObjectName("secondaryButton")
         self.manual.setCheckable(True)
         self.manual.setAutoDefault(False)
@@ -88,7 +90,7 @@ class TargetDialog(QDialog):
         preview.body.addWidget(self.hint)
         layout.addWidget(preview)
 
-        buttons, self.save_button, _ = target_buttons(self, "保存目标", self._save)
+        buttons, self.save_button, _ = target_buttons(self, tr("保存目标"), self._save)
         layout.addWidget(buttons)
         self.recent.itemDoubleClicked.connect(lambda _item: self.save_button.click())
         self.target_editor.changed.connect(self._refresh_preview)
@@ -112,8 +114,8 @@ class TargetDialog(QDialog):
 
     def _toggle_manual(self, manual):
         self.pages.setCurrentWidget(self.target_editor if manual else self.recent)
-        self.source_label.setText("手动填写 ID" if manual else "最近目标")
-        self.manual.setText("返回最近目标" if manual else "手动填写 ID")
+        self.source_label.setText(tr("手动填写 ID") if manual else tr("最近目标"))
+        self.manual.setText(tr("返回最近目标") if manual else tr("手动填写 ID"))
 
     def _use_recent(self):
         items = self.recent.selectedItems()
@@ -156,7 +158,7 @@ class TargetDialog(QDialog):
             self.recent.setCurrentRow(row)
         self.preview_ids.setVisible(valid)
         if not valid:
-            self.preview_name.setText("请选择目标或填写有效 ID")
+            self.preview_name.setText(tr("请选择目标或填写有效 ID"))
             self.hint.setText(message)
             return
         names = self.preferences.get_target_label(target) if self.preferences else {}
@@ -164,19 +166,19 @@ class TargetDialog(QDialog):
             names = self._selected[1]
         self.preview_name.setText(target_title(target, names))
         self.preview_ids.setText(target_ids(target))
-        self.hint.setText("当前目标未变，保留扫描结果。" if target == self._original
-                          else "保存后需重新扫描目录，已入队任务不受影响。")
+        self.hint.setText(tr("当前目标未变，保留扫描结果。") if target == self._original
+                          else tr("保存后需重新扫描目录，已入队任务不受影响。"))
 
     def _save(self):
         valid, msg = self.target_editor.validate(active_only=True)
         if not valid:
-            QMessageBox.critical(self, "保存失败", msg)
+            QMessageBox.critical(self, tr("保存失败"), msg)
             return
         target = self._candidate()
         if target != self._original:
             error = _write_config_values(self._active_values())
             if error:
-                QMessageBox.critical(self, "保存失败", error)
+                QMessageBox.critical(self, tr("保存失败"), error)
                 return
         if self.preferences is not None:
             if self._selected is not None and target == self._selected[0]:

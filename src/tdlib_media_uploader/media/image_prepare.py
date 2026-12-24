@@ -7,6 +7,8 @@ compatible images saved strictly to the cache directory without modifying source
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from dataclasses import dataclass
 import hashlib
 import io
@@ -96,7 +98,7 @@ def encode_jpeg_under_limit(
         return cancel_event is not None and cancel_event.is_set()
 
     if _is_cancelled():
-        raise TimeoutError("图片编码处理已取消")
+        raise TimeoutError(tr("图片编码处理已取消"))
 
     # Step 1: Try high quality (~92)
     buf = io.BytesIO()
@@ -106,14 +108,14 @@ def encode_jpeg_under_limit(
         return data, img.width, img.height
 
     if _is_cancelled():
-        raise TimeoutError("图片编码处理已取消")
+        raise TimeoutError(tr("图片编码处理已取消"))
 
     # Step 2: Binary search on quality between [30, 85]
     low, high = 30, 85
     best_data = None
     for _ in range(5):
         if _is_cancelled():
-            raise TimeoutError("图片编码处理已取消")
+            raise TimeoutError(tr("图片编码处理已取消"))
         mid = (low + high) // 2
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=mid, optimize=True)
@@ -131,13 +133,13 @@ def encode_jpeg_under_limit(
     current_img = img
     for scale in (0.8, 0.6, 0.4, 0.25):
         if _is_cancelled():
-            raise TimeoutError("图片编码处理已取消")
+            raise TimeoutError(tr("图片编码处理已取消"))
         new_w = max(1, int(round(current_img.width * scale)))
         new_h = max(1, int(round(current_img.height * scale)))
         resized = current_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
         for q in (80, 60, 40, 20):
             if _is_cancelled():
-                raise TimeoutError("图片编码处理已取消")
+                raise TimeoutError(tr("图片编码处理已取消"))
             buf = io.BytesIO()
             resized.save(buf, format="JPEG", quality=q, optimize=True)
             data = buf.getvalue()
@@ -145,7 +147,7 @@ def encode_jpeg_under_limit(
                 return data, resized.width, resized.height
 
     raise RuntimeError(
-        f"无法将图片规范化至目标大小（{target_bytes} 字节）以内。"
+        tr('无法将图片规范化至目标大小（{0} 字节）以内。').format(target_bytes)
     )
 
 
@@ -166,7 +168,7 @@ def prepare_image_for_telegram(
     Never modifies source files.
     """
     if cancel_event is not None and cancel_event.is_set():
-        raise TimeoutError("图片准备已取消")
+        raise TimeoutError(tr("图片准备已取消"))
 
     source_path = Path(path).resolve()
     source_snapshot = capture_snapshot(source_path)
@@ -177,10 +179,10 @@ def prepare_image_for_telegram(
     validate_snapshots((source_snapshot,))
 
     if cancel_event is not None and cancel_event.is_set():
-        raise TimeoutError("图片准备已取消")
+        raise TimeoutError(tr("图片准备已取消"))
 
     if source_info.animated:
-        raise RuntimeError("检测到动画图片，不会自动转换为静态 Photo。")
+        raise RuntimeError(tr("检测到动画图片，不会自动转换为静态 Photo。"))
 
     # If completely compatible with Telegram Photo standards, use source directly
     if source_info.telegram_compatible:
@@ -203,7 +205,7 @@ def prepare_image_for_telegram(
     )
     if ratio > TELEGRAM_PHOTO_MAX_ASPECT_RATIO and aspect_policy == "skip":
         raise RuntimeError(
-            f"图片长宽比（{ratio:.2f}）超过限制 {TELEGRAM_PHOTO_MAX_ASPECT_RATIO}，且配置为跳过：{source_path.name}"
+            tr('图片长宽比（{0}）超过限制 {1}，且配置为跳过：{2}').format(f'{ratio:.2f}', TELEGRAM_PHOTO_MAX_ASPECT_RATIO, source_path.name)
         )
 
     # Check cache
@@ -234,9 +236,9 @@ def prepare_image_for_telegram(
                         or w + h > TELEGRAM_PHOTO_MAX_DIMENSION_SUM
                         or max(w / h, h / w) > TELEGRAM_PHOTO_MAX_ASPECT_RATIO
                     ):
-                        raise ValueError("缓存图片不符合当前尺寸或格式限制")
+                        raise ValueError(tr("缓存图片不符合当前尺寸或格式限制"))
                 if cancel_event is not None and cancel_event.is_set():
-                    raise TimeoutError("图片准备已取消")
+                    raise TimeoutError(tr("图片准备已取消"))
                 record_cache_access(cache_path, cache_stat)
                 return PreparedImage(
                     source_path=source_path,
@@ -256,7 +258,7 @@ def prepare_image_for_telegram(
 
     # Transform image
     if cancel_event is not None and cancel_event.is_set():
-        raise TimeoutError("图片准备已取消")
+        raise TimeoutError(tr("图片准备已取消"))
 
     with Image.open(source_path) as raw_img:
         # Step 1: EXIF transpose (Orientation)
@@ -319,7 +321,7 @@ def prepare_image_for_telegram(
 
     # Step 5: Atomically write to cache
     if cancel_event is not None and cancel_event.is_set():
-        raise TimeoutError("图片准备已取消")
+        raise TimeoutError(tr("图片准备已取消"))
     with atomic_artifact(cache_path, suffix=".jpg") as temp_path:
         temp_path.write_bytes(encoded_bytes)
 

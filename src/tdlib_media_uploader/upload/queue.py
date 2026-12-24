@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -13,11 +15,13 @@ from types import MappingProxyType
 from uuid import UUID, uuid4
 
 from ..config.snapshot import FrozenConfig, snapshot_config
-from ..core.album import CaptionLimitError, format_upload_caption
+from ..core.album import CaptionLimitError, caption_for_pending, format_upload_caption
 from ..telegram.rich_text import parse_caption, validate_entities
 from ..core.filesystem import stable_path
 from ..core.identity import validate_send_target
 from ..core.models import AlbumPlan, BatchStatus, FAILURE_STAGES, FileSnapshot, MediaItem, ScanResult
+from .schedule import Schedule
+from dataclasses import asdict
 from .retry import AlbumRetryPolicy
 
 KINDS = {"video", "image", "mixed"}
@@ -92,7 +96,7 @@ def _encode(value):
         return [_encode(entry) for entry in value]
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
-    raise TypeError(f"无法保存任务快照中的 {type(value).__name__}")
+    raise TypeError(tr('无法保存任务快照中的 {0}').format(type(value).__name__))
 
 
 def _decode(value):
@@ -127,11 +131,11 @@ def _read_item(raw: dict, root: Path) -> MediaItem:
     normalized_path, normalized_root = Path(stable_path(path)), Path(stable_path(root))
     if (not path.is_absolute() or not normalized_path.is_relative_to(normalized_root)
             or normalized_path == normalized_root or raw["media_kind"] not in {"video", "image"}):
-        raise ValueError("任务包含无效的媒体路径或类型")
+        raise ValueError(tr("任务包含无效的媒体路径或类型"))
     size, mtime_ns = raw["size"], raw["mtime_ns"]
     if (type(size) is not int or size <= 0 or type(mtime_ns) is not int
             or not isinstance(raw["metadata"], dict) or type(raw["fallback"]) is not bool):
-        raise ValueError("任务包含无效的文件快照")
+        raise ValueError(tr("任务包含无效的文件快照"))
     return MediaItem(
         path, root, raw["media_kind"], FileSnapshot(str(path), size, mtime_ns),
         datetime.fromisoformat(raw["capture_time"]) if raw["capture_time"] else None,
@@ -147,6 +151,7 @@ def _plan_record(plan: AlbumPlan) -> dict:
         "group_label": plan.group_label,
         "number": plan.number,
         "caption": plan.caption,
+        **({"filename_rule": list(plan.filename_rule)} if plan.filename_rule else {}),
         **({"caption_entities": _encode(plan.caption_entities)} if plan.caption_entities else {}),
         "items": [_item_record(item) for item in plan.items],
         "pending": [index for index, item in enumerate(plan.items) if str(item.path) in pending],
@@ -166,11 +171,20 @@ def _read_plan(raw, kind, root, target) -> AlbumPlan:
         or sorted(set(indices)) != indices
         or any(kind != "mixed" and item.media_kind != kind for item in items)
     ):
-        raise ValueError("任务包含无效的 Album")
+        raise ValueError(tr("任务包含无效的 Album"))
     entities = raw.get("caption_entities", [])
     validate_entities(raw["caption"], entities)
+    rule = raw.get("filename_rule")
+    if rule is not None:
+        if (not isinstance(rule, list) or len(rule) != 4 or not isinstance(rule[0], str)
+                or type(rule[1]) is not bool or type(rule[2]) is not int or type(rule[3]) is not int
+                or rule[3] != len(indices) or rule[2] < len(rule[0])
+                or format_upload_caption(rule[0], (items[i].path for i in indices), True,
+                                         rule[1], account_limit=rule[2]) != raw["caption"]):
+            raise ValueError(tr("自动文件名规则无效"))
+        rule = tuple(rule)
     return AlbumPlan(raw["key"], kind, root, raw["group_label"], raw["number"],
-                     items, tuple(items[index] for index in indices), raw["caption"], target, _decode(entities))
+                     items, tuple(items[index] for index in indices), raw["caption"], target, _decode(entities), rule)
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,11 +209,13 @@ class UploadTask:
     retry_album_key: str | None = None
     paused_by_policy: bool = False
     target_verified: bool = False
+    account_id: int = 0
+    schedule: Schedule = Schedule()
 
     @classmethod
     def from_preview(cls, kind, preview, config, *, caption_limit=None):
         if preview.get("cancelled") or not preview.get("plans"):
-            raise ValueError("请先完成扫描")
+            raise ValueError(tr("请先完成扫描"))
         captions = {
             entry["key"]: entry["caption"]
             for group in preview["groups"] for entry in group["album_plans"]
@@ -220,17 +236,20 @@ class UploadTask:
             draft = captions.get(plan.key, {})
             caption = overrides.get(plan.key, draft.get("text", plan.caption))
             entities = ()
+            rule = None
             if plan.pending_items:
                 try:
                     parsed = parse_caption(caption, draft.get("custom_text", ""), draft.get("mode", "plain"))
                     caption, entities = parsed["text"], tuple(parsed["entities"])
+                    if include_filenames:
+                        rule = (caption, include_numbers, caption_limit or max(1024, len(caption)), len(plan.pending_items))
                     caption = format_upload_caption(
                         caption, (item.path for item in plan.pending_items),
                         include_filenames, include_numbers, account_limit=caption_limit,
                     )
                 except CaptionLimitError as exc:
-                    raise CaptionLimitError(f"第 {plan.number} 组：{exc}") from exc
-            final_plans.append(replace(plan, caption=caption, caption_entities=entities))
+                    raise CaptionLimitError(tr('第 {0} 组：{1}').format(plan.number, exc)) from exc
+            final_plans.append(replace(plan, caption=caption, caption_entities=entities, filename_rule=rule))
         task = cls(
             str(uuid4()), kind, Path(preview["source_dir"]).absolute(), target, settings,
             tuple(final_plans),
@@ -329,11 +348,12 @@ class UploadTask:
             plan = next(plan for plan in plans if plan.key == self.retry_album_key)
             mode, allowed = self.album_retry_policy(plan.key)
             if mode not in {"album", "failed_files"} or not allowed:
-                raise ValueError("当前 Album 状态不支持选择性重试，请先人工核对或使用整任务恢复")
+                raise ValueError(tr("当前 Album 状态不支持选择性重试，请先人工核对或使用整任务恢复"))
             allowed_set = set(allowed)
-            plans = (replace(plan, pending_items=tuple(
+            subset = replace(plan, pending_items=tuple(
                 item for item in plan.pending_items if stable_path(item.path) in allowed_set
-            )),)
+            ))
+            plans = (replace(subset, caption=caption_for_pending(subset)),)
         return plans
 
     def preview(self) -> dict:
@@ -345,7 +365,7 @@ class UploadTask:
         return {
             "source_dir": str(self.source_root), "target": self.target, "items": progress_items,
             "plans": plans, "scan_result": ScanResult(items, warnings=self.scan_errors),
-            "album_count": len(plans), "queued": True,
+            "album_count": len(plans), "queued": True, "account_id": self.account_id,
             "known_confirmed": self.known_confirmed,
         }
 
@@ -387,6 +407,7 @@ class UploadTask:
 
     def state_record(self) -> dict:
         return {
+            "account_id": self.account_id, "schedule": asdict(self.schedule),
             "started_at": self.started_at, "finished_at": self.finished_at,
             "status": self.status.value, "outcome": self.outcome, "error": self.error,
             "confirmed_paths": list(self.confirmed_paths),
@@ -403,25 +424,25 @@ class UploadTask:
         task_id = str(UUID(raw["task_id"]))
         kind, root = raw["kind"], Path(raw["source_root"])
         if kind not in KINDS or not root.is_absolute():
-            raise ValueError("任务包含无效的来源目录或媒体类型")
+            raise ValueError(tr("任务包含无效的来源目录或媒体类型"))
         target = MappingProxyType(validate_send_target(raw["target"]))
         plans = tuple(_read_plan(plan, kind, root, target) for plan in raw["plans"])
         paths = [stable_path(item.path) for plan in plans for item in plan.items]
         if not plans or len(set(paths)) != len(paths) or len({plan.key for plan in plans}) != len(plans):
-            raise ValueError("任务包含空计划、重复文件或重复 Album")
+            raise ValueError(tr("任务包含空计划、重复文件或重复 Album"))
         config = _decode(raw["config"])
         if not isinstance(config, Mapping) or any(not key.isupper() or _runtime_setting(key) for key in config):
-            raise ValueError("任务配置格式无效")
+            raise ValueError(tr("任务配置格式无效"))
         AlbumRetryPolicy.from_config(FrozenConfig(**config))
         if not isinstance(raw["created_at"], str) or not isinstance(raw["scan_errors"], list):
-            raise ValueError("任务缺少有效的创建时间或扫描诊断")
+            raise ValueError(tr("任务缺少有效的创建时间或扫描诊断"))
         for key in ("created_at", "started_at", "finished_at"):
             if raw[key] is not None:
                 datetime.fromisoformat(raw[key])
         confirmed = raw.get("confirmed_paths", [])
         if (not isinstance(confirmed, list) or not all(isinstance(path, str) for path in confirmed)
                 or len(set(confirmed)) != len(confirmed) or not set(confirmed).issubset(paths)):
-            raise ValueError("任务中已确认的文件不属于原始清单")
+            raise ValueError(tr("任务中已确认的文件不属于原始清单"))
         pending_by_album = {
             plan.key: {stable_path(item.path) for item in plan.pending_items}
             for plan in plans
@@ -434,12 +455,12 @@ class UploadTask:
             deferred = tuple(entry.get("deferred_paths", ()))
             failure_stage = entry.get("failure_stage")
             if failure_stage is not None and failure_stage not in FAILURE_STAGES:
-                raise ValueError("Album 失败阶段无效")
+                raise ValueError(tr("Album 失败阶段无效"))
             if (album_key not in pending_by_album
                     or album_key in seen_keys
                     or not set((*failed, *deferred)).issubset(pending_by_album[album_key])
                     or set(failed).intersection(deferred)):
-                raise ValueError("Album 状态不属于任务的原始待上传清单")
+                raise ValueError(tr("Album 状态不属于任务的原始待上传清单"))
             seen_keys.add(album_key)
             outcomes.append(
                 AlbumOutcome(
@@ -452,25 +473,29 @@ class UploadTask:
         paused_by_policy = raw.get("paused_by_policy", False)
         target_verified = raw.get("target_verified", False)
         if type(target_verified) is not bool:
-            raise ValueError("无效的目标验证状态")
+            raise ValueError(tr("无效的目标验证状态"))
         if type(paused_by_policy) is not bool:
-            raise ValueError("无效的队列暂停状态")
+            raise ValueError(tr("无效的队列暂停状态"))
         if len(set(skipped)) != len(skipped) or not set(skipped).issubset(pending_by_album):
-            raise ValueError("Album 跳过选择不属于原始任务")
+            raise ValueError(tr("Album 跳过选择不属于原始任务"))
+        account = raw.get("account_id", 0)
+        if type(account) is not int or account < 0:
+            raise ValueError(tr("无效的账号 ID"))
         task = cls(task_id, kind, root, target, config, plans,
                    raw["created_at"], TaskStatus(raw["status"]), raw["started_at"],
                    raw["finished_at"], raw["outcome"], raw["error"], tuple(raw["scan_errors"]),
                    tuple(confirmed), album_outcomes=tuple(outcomes), skipped_albums=skipped,
-                   retry_album_key=retry, paused_by_policy=paused_by_policy, target_verified=target_verified)
+                   retry_album_key=retry, paused_by_policy=paused_by_policy, target_verified=target_verified,
+                   account_id=account, schedule=Schedule(**raw.get("schedule", {})))
         if retry is not None and task.album_retry_policy(retry)[0] not in {"album", "failed_files"}:
             # Older restarts could save the final confirmations alongside the spent selection.
             if task.status in {TaskStatus.INTERRUPTED, TaskStatus.NEEDS_REVIEW}:
                 task = replace(task, confirmed_paths=()).with_confirmed_paths(tuple(confirmed))
             if task.retry_album_key is not None:
-                raise ValueError("Album 跳过或重试选择不属于原始任务")
+                raise ValueError(tr("Album 跳过或重试选择不属于原始任务"))
         digest = cls._digest(task._manifest())
         if "manifest_digest" in raw and raw["manifest_digest"] != digest:
-            raise ValueError("原始任务清单已变化，Album 成员、顺序、目标与配置必须保持一致")
+            raise ValueError(tr("原始任务清单已变化，Album 成员、顺序、目标与配置必须保持一致"))
         return replace(task, manifest_digest=digest)
 
 
@@ -478,7 +503,7 @@ def skip_album(task, album_key, confirmed_paths):
     task = replace(task, confirmed_paths=confirmed_paths)
     outcome = task.album_statuses().get(album_key)
     if outcome is None or outcome.status in {AlbumStatus.COMPLETED, AlbumStatus.UNKNOWN, AlbumStatus.SKIPPED}:
-        raise ValueError("此 Album 不能跳过")
+        raise ValueError(tr("此 Album 不能跳过"))
     updated = replace(task, skipped_albums=(*task.skipped_albums, album_key), retry_album_key=None)
     statuses = {entry.status for entry in updated.album_statuses().values()}
     if statuses <= {AlbumStatus.COMPLETED, AlbumStatus.SKIPPED}:
@@ -495,9 +520,9 @@ def retry_failed_album(task, album_key, confirmed_paths):
     task = replace(task, confirmed_paths=confirmed_paths)
     scope, _ = task.album_retry_policy(album_key)
     if scope == "review_required":
-        raise ValueError("此 Album 需要人工核对或使用整任务恢复，不能直接执行局部重试")
+        raise ValueError(tr("此 Album 需要人工核对或使用整任务恢复，不能直接执行局部重试"))
     if scope not in {"album", "failed_files"}:
-        raise ValueError("此 Album 没有已明确失败且仍可重试的文件")
+        raise ValueError(tr("此 Album 没有已明确失败且仍可重试的文件"))
     return replace(task, status=TaskStatus.PENDING, retry_album_key=album_key,
                    started_at=None, finished_at=None, outcome=None, error=None, paused_by_policy=False)
 
@@ -597,7 +622,7 @@ def finish_task(task: UploadTask, result) -> UploadTask:
             updated,
             status=TaskStatus.FAILED,
             outcome="PARTIAL",
-            error="任务仍有未完成的 Album。",
+            error=tr("任务仍有未完成的 Album。"),
             paused_by_policy=True,
         )
     return updated

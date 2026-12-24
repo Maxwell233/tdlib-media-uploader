@@ -11,6 +11,8 @@ owns that lifecycle.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -20,6 +22,7 @@ from typing import Any
 
 from .common import build_source_options
 from .runtime import media_scope, pipeline_value
+from .pipeline_adapter import PipelineAdapter
 from ..core.compat import call_supported as _call_supported
 from ..contracts import CancelToken, EventSink, UploadContext
 from ..core.filesystem import snapshot_file, stable_path
@@ -100,7 +103,7 @@ class _StrategyUI:
 
 
 def _check_cancel(token: CancelToken | None) -> None:
-    _check_cancelled(token, message="视频策略操作已取消")
+    _check_cancelled(token, message=tr("视频策略操作已取消"))
 
 
 def _as_int(value: Any, default: int = 0) -> int:
@@ -113,7 +116,7 @@ def _as_int(value: Any, default: int = 0) -> int:
 def _as_path(value: Any, default: Path | None = None) -> Path:
     if value is None or value == "":
         if default is None:
-            raise ValueError("视频项缺少 path")
+            raise ValueError(tr("视频项缺少 path"))
         return Path(default)
     return Path(value)
 
@@ -162,13 +165,15 @@ class VideoStrategy:
         source_root: Path | None = None,
     ):
         if legacy is not None and legacy_module is not None:
-            raise TypeError("legacy 和 legacy_module 只能指定一个")
+            raise TypeError(tr("legacy 和 legacy_module 只能指定一个"))
         self.legacy = legacy_module if legacy_module is not None else legacy
         self.config = config
         self.source_root = Path(source_root) if source_root is not None else None
         self.last_missing: tuple[Path, ...] = ()
         if self.legacy is None:
             self.legacy = _load_legacy_module()
+
+        self.pipeline = PipelineAdapter(self.legacy, "video")
 
     @property
     def _config(self) -> Any:
@@ -282,7 +287,7 @@ class VideoStrategy:
 
         snapshot = self._scan_snapshot(path, raw)
         if snapshot is None:
-            raise ValueError(f"视频项缺少扫描快照：{path}")
+            raise ValueError(tr('视频项缺少扫描快照：{0}').format(path))
         capture_time = raw.get("capture_time")
         if isinstance(capture_time, str) and capture_time:
             try:
@@ -333,7 +338,7 @@ class VideoStrategy:
             candidate = index["by_identity"].get(key)
             if candidate is not None:
                 return candidate
-            raise ValueError(f"legacy 视频计划返回了未知项：{raw_item.path}")
+            raise ValueError(tr('legacy 视频计划返回了未知项：{0}').format(raw_item.path))
         raw = raw_item if isinstance(raw_item, Mapping) else {"path": raw_item}
         path = _as_path(raw.get("path"), source_root)
         size = raw.get("scan_size", raw.get("size"))
@@ -350,12 +355,12 @@ class VideoStrategy:
             if len(matches) == 1:
                 return matches[0]
             if len(matches) > 1:
-                raise ValueError(f"legacy 视频项缺少快照且 identity 不唯一：{path}")
-        raise ValueError(f"legacy 视频计划返回了未知项：{path}")
+                raise ValueError(tr('legacy 视频项缺少快照且 identity 不唯一：{0}').format(path))
+        raise ValueError(tr('legacy 视频计划返回了未知项：{0}').format(path))
 
     def _build_item_lookup(self, candidates: Sequence[MediaItem]) -> dict[str, dict]:
         return _shared_item_lookup(
-            candidates, self._normalize_path, kind=self.kind, item_label="视频",
+            candidates, self._normalize_path, kind=self.kind, item_label=tr("视频"),
         )
 
     def _configured_dates_enabled(self) -> bool:
@@ -404,7 +409,7 @@ class VideoStrategy:
             return dict(value or {}), diagnostics
         except BaseException as error:
             if _token_cancelled(getattr(cancel_event, "token", None)):
-                raise _StrategyCancelled(str(error) or "视频日期读取已取消") from error
+                raise _StrategyCancelled(str(error) or tr("视频日期读取已取消")) from error
             diagnostics.append(str(error))
             return {}, diagnostics
 
@@ -421,12 +426,9 @@ class VideoStrategy:
         root = self._root(source_root)
         _check_cancel(cancel_token)
         cancel_event = self._cancel_event(cancel_token)
-        scanner = getattr(self.legacy, "scan_videos", None)
-        if not callable(scanner):
-            raise TypeError("legacy video module 缺少 scan_videos()")
 
         with self._legacy_root(root):
-            raw_paths = _call_supported(scanner, cancel_event=cancel_event, source_root=root)
+            raw_paths = self.pipeline.scan(root,cancel_event)
             if hasattr(raw_paths, "paths"):
                 raw_paths = raw_paths.paths
             paths = tuple(Path(path) for path in (raw_paths or ()))
@@ -468,8 +470,7 @@ class VideoStrategy:
             )
             if preflight_count:
                 warnings.append(
-                    f"已扫描到 {preflight_count} 个源文件超过视频大小上限；"
-                    "上传前将检查能否无损转封装，并按输出大小复核。"
+                    tr('已扫描到 {0} 个源文件超过视频大小上限；上传前将检查能否无损转封装，并按输出大小复核。').format(preflight_count)
                 )
 
             items: list[MediaItem] = []
@@ -485,12 +486,12 @@ class VideoStrategy:
             if missing_paths:
                 missing_label = "、".join(str(path) for path in missing_paths)
                 missing_policy = str(getattr(self._config, "VIDEO_MISSING_DATE_POLICY", "mtime")).lower()
-                message = f"以下视频没有可用日期：{missing_label}"
+                message = tr('以下视频没有可用日期：{0}').format(missing_label)
                 (errors if missing_policy == "error" else warnings).append(message)
 
             cancelled = _token_cancelled(cancel_token)
             if cancelled:
-                warnings.append("视频扫描已取消")
+                warnings.append(tr("视频扫描已取消"))
             self._emit(
                 event_sink,
                 ProgressEvent(
@@ -498,7 +499,7 @@ class VideoStrategy:
                     phase="scan",
                     completed=len(items),
                     total=len(items),
-                    message="扫描完成" if not cancelled else "扫描已取消",
+                    message=tr("扫描完成") if not cancelled else tr("扫描已取消"),
                 ),
             )
             return ScanResult(
@@ -539,14 +540,11 @@ class VideoStrategy:
         """Reuse legacy Album boundaries without allowing cross-group refill."""
 
         if not isinstance(scan_result, ScanResult):
-            raise TypeError("VideoStrategy.build_plans() 需要 ScanResult")
+            raise TypeError(tr("VideoStrategy.build_plans() 需要 ScanResult"))
         source_root = Path(scan_result.items[0].source_root) if scan_result.items else self._root()
         if any(Path(item.source_root) != source_root for item in scan_result.items):
-            raise ValueError("一个视频扫描结果不能包含多个 source_root")
+            raise ValueError(tr("一个视频扫描结果不能包含多个 source_root"))
         legacy_items = [self._legacy_item(item) for item in scan_result.items]
-        planner = getattr(self.legacy, "build_album_plans", None)
-        if not callable(planner):
-            raise TypeError("legacy video module 缺少 build_album_plans()")
 
         all_items = tuple(scan_result.items)
         lookup = self._build_item_lookup(all_items)
@@ -556,16 +554,15 @@ class VideoStrategy:
             else None
         )
         with self._legacy_root(source_root, scan_result.items):
-            raw_plans = _call_supported(
-                planner,
-                (legacy_items,),
+            raw_plans = self.pipeline.plans(
+                legacy_items,
                 state=state_bridge,
             )
 
         plans: list[AlbumPlan] = []
         for index, raw_plan in enumerate(raw_plans or (), start=1):
             if not isinstance(raw_plan, Mapping):
-                raise TypeError(f"legacy Album 计划必须是 mapping，而不是 {type(raw_plan).__name__}")
+                raise TypeError(tr('legacy Album 计划必须是 mapping，而不是 {0}').format(type(raw_plan).__name__))
             raw_full = raw_plan.get("items", legacy_items)
             raw_pending = raw_plan.get("pending_items", raw_full)
             full_items = tuple(
@@ -578,7 +575,7 @@ class VideoStrategy:
             )
             key = str(raw_plan.get("key", "") or "")
             if not key:
-                raise ValueError(f"legacy Album {index} 缺少稳定 key")
+                raise ValueError(tr('legacy Album {0} 缺少稳定 key').format(index))
             plans.append(
                 AlbumPlan(
                     key=key,
@@ -658,14 +655,14 @@ class VideoStrategy:
                 or not isinstance(value, Sequence)
                 or len(value) != 3
             ):
-                raise TypeError("legacy video builder 必须返回 (contents, valid, skipped)")
+                raise TypeError(tr("legacy video builder 必须返回 (contents, valid, skipped)"))
             raw_contents, raw_valid, raw_skipped = value
             contents = tuple(raw_contents or ())
             ready = tuple(resolve(item) for item in (raw_valid or ()))
             def resolve_skipped(record):
                 item = record.get("item", record.get("path"))
                 if item is None:
-                    raise ValueError("legacy video builder 的 skipped record 缺少 item/path")
+                    raise ValueError(tr("legacy video builder 的 skipped record 缺少 item/path"))
                 return resolve(item)
 
             deferred, failed, size_limited, errors = split_skipped_outcomes(
@@ -676,7 +673,7 @@ class VideoStrategy:
             pending, (ready, deferred, failed), builder="legacy video builder", identity=key,
         )
         if len(contents) != len(ready):
-            raise ValueError("legacy video builder 的 contents 数量必须与 ready_items 数量一致")
+            raise ValueError(tr("legacy video builder 的 contents 数量必须与 ready_items 数量一致"))
         return ContentBuildResult(
             contents=contents,
             ready_items=tuple(ready),
@@ -697,13 +694,10 @@ class VideoStrategy:
         """Reuse legacy ``input_video`` construction with item outcomes."""
 
         if not isinstance(plan, AlbumPlan) or plan.kind != self.kind:
-            raise TypeError("VideoStrategy.build_contents() 需要 video AlbumPlan")
+            raise TypeError(tr("VideoStrategy.build_contents() 需要 video AlbumPlan"))
         _check_cancel(cancel_token)
         source_root = Path(plan.source_root)
         legacy_items = [self._legacy_item(item) for item in plan.pending_items]
-        builder = getattr(self.legacy, "build_video_contents", None)
-        if not callable(builder):
-            raise TypeError("legacy video module 缺少 build_video_contents()")
         cancel_event = self._cancel_event(cancel_token)
         ui = _StrategyUI(event_sink, self.kind)
         caption = self._caption_for(plan, legacy_items, context)
@@ -716,9 +710,8 @@ class VideoStrategy:
                 is_premium = getattr(getattr(context.sender, "client", None), "is_premium", None)
 
         with self._legacy_root(source_root, plan.pending_items):
-            value = _call_supported(
-                builder,
-                (legacy_items, caption),
+            value = self.pipeline.build(
+                legacy_items, caption,
                 ui=ui,
                 cancel_event=cancel_event,
                 group_key=plan.key,
@@ -751,17 +744,14 @@ class VideoStrategy:
         if not items:
             return ()
         if any(not isinstance(item, MediaItem) or item.media_kind != self.kind for item in items):
-            raise TypeError("视频预检收到不匹配的 MediaItem")
+            raise TypeError(tr("视频预检收到不匹配的 MediaItem"))
         token = context.cancel_token if context is not None else None
         sink = context.event_sink if context is not None else None
         executor = context.metadata.get("io_executor") if context is not None else None
         _check_cancel(token)
-        checker = getattr(self.legacy, "preflight_videos", None)
-        if not callable(checker):
-            return tuple({"status": "READY"} for _ in items)
         with self._legacy_root(items[0].source_root, items):
-            skipped = _call_supported(
-                checker, (tuple(self._legacy_item(item) for item in items),),
+            skipped = self.pipeline.preflight(
+                tuple(self._legacy_item(item) for item in items),
                 ui=_StrategyUI(sink, self.kind), cancel_event=self._cancel_event(token), executor=executor,
             )
         _check_cancel(token)
@@ -774,7 +764,7 @@ class VideoStrategy:
                 continue
             decisions.append({
                 "status": skipped_media_status(record),
-                "reason": str(record.get("reason") or "视频预检失败"),
+                "reason": str(record.get("reason") or tr("视频预检失败")),
             })
         return tuple(decisions)
 

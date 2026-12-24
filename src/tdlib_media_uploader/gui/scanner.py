@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from ..config import paths as runtime_paths
 from ..config.paths import check_media_source
 from . import config_service
@@ -16,7 +18,7 @@ def scan_result(kind: str, progress_callback=None, cancel_event=None, *, config=
     if config is None:
         config = get_config()
     if config is None:
-        raise RuntimeError(config_service._CONFIG_ERROR or "配置不可用。")
+        raise RuntimeError(config_service._CONFIG_ERROR or tr("配置不可用。"))
 
     from .integration import scan_v2
 

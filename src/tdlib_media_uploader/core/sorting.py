@@ -8,6 +8,8 @@ stand-alone home for that behavior during the V2 extraction.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import ntpath
 import os
 import re
@@ -99,7 +101,7 @@ def media_path_sort(
     if normalized_mode == "path":
         normalized_mode = "name"
     if normalized_mode not in {"name", "mtime"}:
-        raise ValueError(f"不支持的媒体排序方式：{mode}")
+        raise ValueError(tr('不支持的媒体排序方式：{0}').format(mode))
 
     path_func = path_key or (lambda value: value)
     decorated = []

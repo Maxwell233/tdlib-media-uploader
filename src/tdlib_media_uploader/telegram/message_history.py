@@ -1,5 +1,7 @@
 """Read-only history and album discovery. Keep metadata, never download media."""
 
+from ..i18n import tr
+
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import PureWindowsPath
@@ -68,7 +70,7 @@ class Group:
         if not captions:
             return ""
         if any(e["type"]["@type"] == "textEntityTypeSpoiler" for e in captions[0].caption.get("entities", ())):
-            return "含剧透 · 点击查看"
+            return tr("含剧透 · 点击查看")
         return captions[0].text.splitlines()[0]
 
     @property
@@ -84,7 +86,7 @@ class Group:
         if self.title:
             return self.title
         if fallback == "filename" and self.names:
-            return self.names[0] + (f" 等 {len(self.items)} 项" if len(self.items) > 1 else "")
+            return self.names[0] + (tr(' 等 {0} 项').format(len(self.items)) if len(self.items) > 1 else "")
         if fallback == "date":
             return f"{self.date} · {self.media_kind} {self.first.id}"
         return ""
@@ -99,7 +101,7 @@ def with_link(client, group, *, single=False):
     try:
         props = client.request({"@type": "getMessageProperties", **reference(first)})
         if not props.get("can_get_link"):
-            return replace(group, error="无链接权限")
+            return replace(group, error=tr("无链接权限"))
         result = client.request({
             "@type": "getMessageLink", **reference(first), "media_timestamp": 0,
             "checklist_task_id": 0, "poll_option_id": "", "for_album": bool(first.album) and not single,
@@ -111,7 +113,7 @@ def with_link(client, group, *, single=False):
 
 
 def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
-                after_id=0, single=False, progress=lambda count: None):
+                after_id=0, single=False, links=True, progress=lambda count: None):
     """Newest first. Carry the last album over page and date/count boundaries."""
     chat = source["chat_id"]
     topic = source.get("forum_topic_id", 0)
@@ -130,27 +132,29 @@ def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
             return False
         group = Group(tuple(reversed(batch)))
         batch.clear()
+        if not any(item.kind in {"messagePhoto", "messageVideo"} for item in group.items):
+            return False
         if group.first.id <= after_id or (since and group.date < since):
             return True
         if until and group.date > until:
             return False
         if cancelled():
-            raise InterruptedError("已取消扫描")
+            raise InterruptedError(tr("已取消扫描"))
         if group.first.topic:
             tid = group.first.topic
             if tid not in topics:
                 try:
                     info = client.request({"@type": "getForumTopic", "chat_id": chat, "forum_topic_id": tid})
-                    topics[tid] = (info.get("info") or {}).get("name") or f"话题 {tid}"
+                    topics[tid] = (info.get("info") or {}).get("name") or tr('话题 {0}').format(tid)
                 except RuntimeError:
-                    topics[tid] = f"话题 {tid}"
+                    topics[tid] = tr('话题 {0}').format(tid)
             group = replace(group, topic_name=topics[tid])
-        groups.append(with_link(client, group, single=single))
+        groups.append(with_link(client, group, single=single) if links else group)
         return 0 < maximum <= len(groups)
 
     while True:
         if cancelled():
-            raise InterruptedError("已取消扫描")
+            raise InterruptedError(tr("已取消扫描"))
         page = client.request({**query, "from_message_id": cursor})["messages"]
         previous = cursor
         for message in page:
@@ -170,7 +174,7 @@ def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
                 continue
             if since and not batch and datetime.fromtimestamp(message["date"]).date() < since:
                 return groups
-            if message["content"]["@type"] not in {"messagePhoto", "messageVideo"}:
+            if message["content"]["@type"] not in {"messagePhoto", "messageVideo"} and (not album or single):
                 continue
             batch.append(Media.read(message))
             if (single or not album) and flush():
@@ -179,6 +183,6 @@ def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
         if not page or cursor == previous:
             # TDLib can return just the anchor at the beginning of history.
             if page and any(m["id"] != cursor for m in page):
-                raise RuntimeError("历史游标未前进，请重新扫描")
+                raise RuntimeError(tr("历史游标未前进，请重新扫描"))
             flush()
             return groups

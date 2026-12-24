@@ -1,5 +1,7 @@
 """Bounded policy for a new Album send after definitive delivery failure."""
 
+from ..i18n import tr
+
 import math
 from dataclasses import dataclass
 from random import uniform
@@ -15,11 +17,11 @@ class AlbumRetryPolicy:
 
     def __post_init__(self):
         if type(self.enabled) is not bool:
-            raise ValueError("Album 自动重试开关必须为布尔值")
+            raise ValueError(tr("Album 自动重试开关必须为布尔值"))
         if type(self.max_retries) is not int or not 1 <= self.max_retries <= 10:
-            raise ValueError("Album 额外重试次数必须在 1–10 之间")
+            raise ValueError(tr("Album 额外重试次数必须在 1–10 之间"))
         if not math.isfinite(self.delay_seconds) or not 0 <= self.delay_seconds <= 3600:
-            raise ValueError("Album 重试间隔必须在 0–3600 秒之间")
+            raise ValueError(tr("Album 重试间隔必须在 0–3600 秒之间"))
 
     @classmethod
     def from_config(cls, config):

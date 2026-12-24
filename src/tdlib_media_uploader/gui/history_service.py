@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import json
 import os
 from pathlib import Path
@@ -21,13 +23,20 @@ def load_history() -> list[dict[str, Any]]:
             raise
         return []
     if not isinstance(value, list) or not all(isinstance(record, dict) for record in value):
-        raise ValueError("历史记录格式无效")
+        raise ValueError(tr("历史记录格式无效"))
     for record in value:
+        receipts = record.get("receipts", [])
+        if (not isinstance(receipts, list) or any(
+                not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str)
+                or type(pair[1]) is not int or not 0 < pair[1] < 2**63 for pair in receipts)
+                or receipts and (not isinstance(record.get("target"), dict)
+                                 or type(record["target"].get("chat_id")) is not int)):
+            raise ValueError(tr("历史记录中的 Telegram 消息回执无效"))
         for field in ("total_files", "total_bytes", "confirmed_files", "confirmed_bytes"):
             try:
                 float(int(record.get(field, 0) or 0))
             except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError(f"历史记录中的 {field} 无效") from exc
+                raise ValueError(tr('历史记录中的 {0} 无效').format(field)) from exc
     return value
 
 

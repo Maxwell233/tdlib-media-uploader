@@ -8,6 +8,8 @@ contracts and leaves state, journal and transport lifecycle to UploadEngine.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Mapping, Sequence
 import importlib
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import Any
 
 from .common import build_source_options
 from .runtime import media_scope, pipeline_value
+from .pipeline_adapter import PipelineAdapter
 from ..core.compat import call_supported as _call_supported
 from ..contracts import CancelToken, EventSink, UploadContext
 from ..core.filesystem import snapshot_file, stable_path
@@ -51,7 +54,7 @@ def _load_legacy_module() -> Any:
 
 
 def _check_cancel(token: CancelToken | None) -> None:
-    _check_cancelled(token, message="图片策略操作已取消")
+    _check_cancelled(token, message=tr("图片策略操作已取消"))
 
 
 class _StrategyUI(StrategyLogUI):
@@ -60,7 +63,7 @@ class _StrategyUI(StrategyLogUI):
 
 
 def _raw_snapshot(raw: Mapping[str, Any], path: Path) -> FileSnapshot:
-    return _shared_raw_snapshot(raw, path, item_label="图片")
+    return _shared_raw_snapshot(raw, path, item_label=tr("图片"))
 
 
 class _LegacyStateBridge:
@@ -98,12 +101,14 @@ class ImageStrategy:
         source_root: Path | None = None,
     ):
         if legacy is not None and legacy_module is not None:
-            raise TypeError("legacy 和 legacy_module 只能指定一个")
+            raise TypeError(tr("legacy 和 legacy_module 只能指定一个"))
         self.legacy = legacy_module if legacy_module is not None else legacy
         self.config = config
         self.source_root = Path(source_root) if source_root is not None else None
         if self.legacy is None:
             self.legacy = _load_legacy_module()
+
+        self.pipeline = PipelineAdapter(self.legacy, "image")
 
     @property
     def _config(self) -> Any:
@@ -158,7 +163,7 @@ class ImageStrategy:
         path = Path(value.get("path", source_root))
         snapshot = self._scan_snapshot(path, value)
         if snapshot is None:
-            raise ValueError(f"图片项缺少扫描快照：{path}")
+            raise ValueError(tr('图片项缺少扫描快照：{0}').format(path))
         metadata = value.get("metadata")
         date, date_source = (photo_dates or {}).get(path, (None, ""))
         group_mode = getattr(self._config, "IMAGE_GROUP_MODE", "fixed")
@@ -192,7 +197,7 @@ class ImageStrategy:
         else:
             value = raw if isinstance(raw, Mapping) else {"path": raw}
             if value.get("path") is None:
-                raise ValueError("legacy 图片计划返回了缺少 path 的项")
+                raise ValueError(tr("legacy 图片计划返回了缺少 path 的项"))
             path = Path(value["path"])
             size = value.get("scan_size", value.get("size"))
             mtime_ns = value.get("scan_mtime_ns", value.get("mtime_ns"))
@@ -209,12 +214,12 @@ class ImageStrategy:
             if len(matches) == 1:
                 return matches[0]
             if len(matches) > 1:
-                raise ValueError(f"legacy 图片项缺少快照且 identity 不唯一：{path}")
-        raise ValueError(f"legacy 图片计划返回了未知项：{path}")
+                raise ValueError(tr('legacy 图片项缺少快照且 identity 不唯一：{0}').format(path))
+        raise ValueError(tr('legacy 图片计划返回了未知项：{0}').format(path))
 
     def _build_item_lookup(self, candidates: Sequence[MediaItem]) -> dict[str, dict]:
         return _shared_item_lookup(
-            candidates, self._normalize_path, kind=self.kind, item_label="图片",
+            candidates, self._normalize_path, kind=self.kind, item_label=tr("图片"),
         )
 
     def _state_completed(self, state: Any, item: MediaItem) -> bool:
@@ -244,13 +249,11 @@ class ImageStrategy:
         compressing = [record for record in size_skips if record.get("action") == "compress"]
         if rejected:
             warnings.append(
-                f"扫描时跳过 {len(rejected)} 个超过 Telegram Photo 上限的图片；"
-                "这些文件未加入上传计划。"
+                tr('扫描时跳过 {0} 个超过 Telegram Photo 上限的图片；这些文件未加入上传计划。').format(len(rejected))
             )
         if compressing:
             warnings.append(
-                f"扫描提醒：发现 {len(compressing)} 个需规范化图片；"
-                "上传时将自动规范化生成临时副本（原文件不修改）。"
+                tr('扫描提醒：发现 {0} 个需规范化图片；上传时将自动规范化生成临时副本（原文件不修改）。').format(len(compressing))
             )
         return errors, tuple(warnings)
 
@@ -267,13 +270,10 @@ class ImageStrategy:
         del context
         root = self._root(source_root)
         _check_cancel(cancel_token)
-        scanner = getattr(self.legacy, "scan_images", None)
-        if not callable(scanner):
-            raise TypeError("legacy image module 缺少 scan_images()")
         cancel_event = _CancelEventBridge(cancel_token)
         with self._legacy_scope(root):
             photo_dates = {}
-            raw_paths = _call_supported(scanner, cancel_event=cancel_event, photo_dates=photo_dates)
+            raw_paths = self.pipeline.scan(root,cancel_event,photo_dates=photo_dates)
             if hasattr(raw_paths, "paths"):
                 raw_paths = raw_paths.paths
             errors, warnings = self._scan_diagnostics()
@@ -283,9 +283,9 @@ class ImageStrategy:
                     items.append(self._media_item(raw, root, photo_dates=photo_dates))
                 except (OSError, TypeError, ValueError) as error:
                     errors = (*errors, str(error))
-            cancelled = _cancelled(cancel_token) or any("取消" in value for value in warnings)
+            cancelled = _cancelled(cancel_token) or any(tr("取消") in value for value in warnings)
         if cancelled:
-            warnings = (*warnings, "图片扫描已取消")
+            warnings = (*warnings, tr("图片扫描已取消"))
         emit = getattr(event_sink, "emit", None)
         if callable(emit):
             try:
@@ -295,7 +295,7 @@ class ImageStrategy:
                         phase="scan",
                         completed=len(items),
                         total=len(items),
-                        message="扫描完成" if not cancelled else "扫描已取消",
+                        message=tr("扫描完成") if not cancelled else tr("扫描已取消"),
                     )
                 )
             except Exception:
@@ -319,14 +319,11 @@ class ImageStrategy:
 
         del context
         if not isinstance(scan_result, ScanResult):
-            raise TypeError("ImageStrategy.build_plans() 需要 ScanResult")
+            raise TypeError(tr("ImageStrategy.build_plans() 需要 ScanResult"))
         items = tuple(scan_result.items)
         source_root = Path(items[0].source_root) if items else self._root()
         if any(Path(item.source_root) != source_root for item in items):
-            raise ValueError("一个图片扫描结果不能包含多个 source_root")
-        planner = getattr(self.legacy, "build_album_plans", None)
-        if not callable(planner):
-            raise TypeError("legacy image module 缺少 build_album_plans()")
+            raise ValueError(tr("一个图片扫描结果不能包含多个 source_root"))
         lookup = self._build_item_lookup(items)
         state_bridge = (
             _LegacyStateBridge(self, state, items, lookup)
@@ -334,9 +331,8 @@ class ImageStrategy:
             else None
         )
         with self._legacy_scope(source_root, items):
-            raw_plans = _call_supported(
-                planner,
-                (tuple(item.path for item in items),),
+            raw_plans = self.pipeline.plans(
+                tuple(item.path for item in items),
                 state=state_bridge,
                 date_groups={item.path: item.group_name for item in items if item.group_name},
             )
@@ -344,14 +340,14 @@ class ImageStrategy:
         plans: list[AlbumPlan] = []
         for index, raw_plan in enumerate(raw_plans or (), start=1):
             if not isinstance(raw_plan, Mapping):
-                raise TypeError("legacy image planner 返回了无效 Album")
+                raise TypeError(tr("legacy image planner 返回了无效 Album"))
             raw_full = raw_plan.get("items", ())
             full_items = tuple(self._resolve_item(raw, items, lookup) for raw in raw_full)
             raw_pending = raw_plan.get("pending_items", raw_full)
             pending_items = tuple(self._resolve_item(raw, items, lookup) for raw in raw_pending)
             key = str(raw_plan.get("key", "") or "")
             if not key:
-                raise ValueError(f"legacy 图片 Album {index} 缺少稳定 key")
+                raise ValueError(tr('legacy 图片 Album {0} 缺少稳定 key').format(index))
             number = int(raw_plan.get("number", index))
             caption = self._caption_text(raw_plan.get("caption", ""))
             plans.append(
@@ -401,7 +397,7 @@ class ImageStrategy:
         if isinstance(result, ContentBuildResult):
             return result
         if not isinstance(result, Sequence) or len(result) != 3:
-            raise TypeError("legacy image builder 必须返回 (contents, valid, skipped)")
+            raise TypeError(tr("legacy image builder 必须返回 (contents, valid, skipped)"))
         raw_contents, raw_valid, raw_skipped = result
         pending = tuple(plan.pending_items)
         lookup = self._build_item_lookup(pending)
@@ -432,23 +428,19 @@ class ImageStrategy:
         """Build photo inputs and translate runtime skips to item outcomes."""
 
         if not isinstance(plan, AlbumPlan):
-            raise TypeError("ImageStrategy.build_contents() 需要 AlbumPlan")
+            raise TypeError(tr("ImageStrategy.build_contents() 需要 AlbumPlan"))
         if str(plan.kind).strip().lower() != self.kind:
-            raise ValueError(f"图片策略不能构建 {plan.kind!r} Album")
+            raise ValueError(tr('图片策略不能构建 {0} Album').format(f'{plan.kind!r}'))
         if not plan.pending_items:
             return ContentBuildResult(ready_items=())
         _check_cancel(cancel_token)
-        builder = getattr(self.legacy, "build_image_contents", None)
-        if not callable(builder):
-            raise TypeError("legacy image module 缺少 build_image_contents()")
         paths = tuple(item.path for item in plan.pending_items)
         caption = self._caption_for_items(plan, plan.pending_items, context)
         cancel_event = _CancelEventBridge(cancel_token)
         ui = _StrategyUI(event_sink)
         with self._legacy_scope(Path(plan.source_root), plan.pending_items):
-            result = _call_supported(
-                builder,
-                (paths, caption),
+            result = self.pipeline.build(
+                paths, caption,
                 ui=ui,
                 cancel_event=cancel_event,
                 **build_source_options(context, plan),
@@ -481,22 +473,20 @@ class ImageStrategy:
         if not items:
             return ()
         if any(not isinstance(item, MediaItem) or item.media_kind != self.kind for item in items):
-            raise TypeError("图片预检需要 image MediaItem")
+            raise TypeError(tr("图片预检需要 image MediaItem"))
         executor = context.metadata.get("io_executor") if context is not None else None
         token = context.cancel_token if context is not None else None
         _check_cancel(token)
-        checker = getattr(self.legacy, "preflight_images", None)
-        if not callable(checker):
-            return tuple({"status": "READY"} for _ in items)
         with self._legacy_scope(items[0].source_root, items):
-            skipped = _call_supported(checker, (tuple(item.path for item in items),),
+            skipped = self.pipeline.preflight(
+                tuple(item.path for item in items),
                 ui=_StrategyUI(context.event_sink if context is not None else None),
                 cancel_event=_CancelEventBridge(token), executor=executor)
         _check_cancel(token)
         failures = {str(record["path"]): record for record in skipped or ()}
         return tuple(
             {"status": "DEFERRED" if self._category(failures[str(item.path)]) == "deferred" else "FAILED",
-             "reason": str(failures[str(item.path)].get("reason", "图片预检失败"))}
+             "reason": str(failures[str(item.path)].get("reason", tr("图片预检失败")))}
             if str(item.path) in failures else {"status": "READY"}
             for item in items)
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
 import os
@@ -33,7 +35,7 @@ class UploadPreparationExecutor(Executor):
     def submit(self, fn, /, *args, **kwargs):
         with self._lock:
             if self._shutdown:
-                raise RuntimeError("上传准备线程池已关闭")
+                raise RuntimeError(tr("上传准备线程池已关闭"))
             future = Future()
             self._queue.put((future, copy_context(), fn, args, kwargs))
             if len(self._threads) < self.max_workers:
@@ -106,7 +108,7 @@ def is_cancelled(cancel_token=None, cancel_event=None) -> bool:
 
 def raise_if_cancelled(cancel_token=None, cancel_event=None) -> None:
     if is_cancelled(cancel_token, cancel_event):
-        raise CancellationRequested("操作已取消")
+        raise CancellationRequested(tr("操作已取消"))
 
 
 def cancelable_sleep(
@@ -195,7 +197,7 @@ def ordered_bounded_map(
 
     def check_cancelled() -> None:
         if is_cancelled(cancel_token, cancel_event):
-            raise CancellationRequested("并发操作已取消")
+            raise CancellationRequested(tr("并发操作已取消"))
 
     def submit_one() -> bool:
         nonlocal next_index

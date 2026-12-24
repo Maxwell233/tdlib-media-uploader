@@ -10,6 +10,8 @@ which removes most of the manual theme-refresh plumbing.
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from html import escape
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
@@ -391,9 +393,9 @@ class EmptyState(QWidget):
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
         self.hint_label.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
-        view = QAction("查看全文", self.hint_label)
-        view.triggered.connect(lambda: show_text_details(self, "状态详情", self._hint))
-        copy = QAction("复制全文", self.hint_label)
+        view = QAction(tr("查看全文"), self.hint_label)
+        view.triggered.connect(lambda: show_text_details(self, tr("状态详情"), self._hint))
+        copy = QAction(tr("复制全文"), self.hint_label)
         copy.triggered.connect(lambda: QApplication.clipboard().setText(self._hint))
         self.hint_label.addActions([view, copy])
         self._hint = ""
@@ -436,7 +438,7 @@ def show_text_details(parent: QWidget, title: str, text: str):
     contents.setAccessibleName(title)
     layout.addWidget(contents)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-    copy = buttons.addButton("复制全文", QDialogButtonBox.ButtonRole.ActionRole)
+    copy = buttons.addButton(tr("复制全文"), QDialogButtonBox.ButtonRole.ActionRole)
     copy.clicked.connect(lambda: QApplication.clipboard().setText(text))
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
@@ -474,8 +476,8 @@ class ElidedLabel(QLabel):
         if not self._full_text:
             return
         menu = QMenu(self)
-        menu.addAction("查看全文", lambda: show_text_details(self, "状态详情", self._full_text))
-        menu.addAction("复制全文", lambda: QApplication.clipboard().setText(self._full_text))
+        menu.addAction(tr("查看全文"), lambda: show_text_details(self, tr("状态详情"), self._full_text))
+        menu.addAction(tr("复制全文"), lambda: QApplication.clipboard().setText(self._full_text))
         menu.exec(event.globalPos())
 
     def text(self) -> str:
@@ -564,7 +566,7 @@ class NavItem(QAbstractButton):
         self._badge_set = True
         self._count = count
         self._tone = tone
-        description = "数量未知，打开页面重试读取" if count is None else f"{count} 条记录"
+        description = tr("数量未知，打开页面重试读取") if count is None else tr('{0} 条记录').format(count)
         self.setAccessibleDescription(description)
         self.setToolTip(f"{self.label_text} · {description}")
         self.update()

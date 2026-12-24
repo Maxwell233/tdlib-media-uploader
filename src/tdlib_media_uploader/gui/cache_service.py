@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import os
 from pathlib import Path
 import stat
@@ -28,20 +30,20 @@ from .config_service import get_cfg
 from .tools import format_size
 
 CACHE_TARGETS: dict[str, tuple[str, Path]] = {
-    "video_state": ("视频上传状态", VIDEO_STATE_DIR),
-    "image_state": ("图片上传状态", IMAGE_STATE_DIR),
-    "mixed_state": ("混合上传状态", MIXED_STATE_DIR),
-    "thumb_cache": ("视频封面缓存", THUMBNAIL_CACHE_DIR),
-    "video_processed": ("已处理视频缓存", VIDEO_PROCESSED_CACHE_DIR),
-    "image_compression": ("图片压缩缓存", IMAGE_COMPRESSION_CACHE_DIR),
-    "video_album_captions": ("视频 Album 标题", CAPTIONS_DIR / "video.json"),
-    "image_album_captions": ("图片 Album 标题", CAPTIONS_DIR / "image.json"),
-    "mixed_album_captions": ("混合 Album 标题", CAPTIONS_DIR / "mixed.json"),
-    "upload_inflight": ("未确认上传记录", UPLOAD_INFLIGHT_DIR),
-    "media_metadata": ("媒体元数据缓存", DATA_DIR / "uploader.db"),
-    "staging": ("本地暂存文件", STAGING_CACHE_DIR),
-    "gui_history": ("GUI 历史记录", HISTORY_PATH),
-    "logs": ("运行日志", LOG_DIR),
+    "video_state": (tr("视频上传状态"), VIDEO_STATE_DIR),
+    "image_state": (tr("图片上传状态"), IMAGE_STATE_DIR),
+    "mixed_state": (tr("混合上传状态"), MIXED_STATE_DIR),
+    "thumb_cache": (tr("视频封面缓存"), THUMBNAIL_CACHE_DIR),
+    "video_processed": (tr("已处理视频缓存"), VIDEO_PROCESSED_CACHE_DIR),
+    "image_compression": (tr("图片压缩缓存"), IMAGE_COMPRESSION_CACHE_DIR),
+    "video_album_captions": (tr("视频 Album 标题"), CAPTIONS_DIR / "video.json"),
+    "image_album_captions": (tr("图片 Album 标题"), CAPTIONS_DIR / "image.json"),
+    "mixed_album_captions": (tr("混合 Album 标题"), CAPTIONS_DIR / "mixed.json"),
+    "upload_inflight": (tr("未确认上传记录"), UPLOAD_INFLIGHT_DIR),
+    "media_metadata": (tr("媒体元数据缓存"), DATA_DIR / "uploader.db"),
+    "staging": (tr("本地暂存文件"), STAGING_CACHE_DIR),
+    "gui_history": (tr("GUI 历史记录"), HISTORY_PATH),
+    "logs": (tr("运行日志"), LOG_DIR),
 }
 ALL_CACHE_KEYS = tuple(key for key in CACHE_TARGETS if key != "upload_inflight")
 _CHECKPOINT_KINDS = {"video_state": "video", "image_state": "image", "mixed_state": "mixed"}
@@ -50,7 +52,7 @@ _CHECKPOINT_KINDS = {"video_state": "video", "image_state": "image", "mixed_stat
 def current_cache_targets(base_targets: dict[str, tuple[str, Path]] | None = None) -> dict[str, tuple[str, Path]]:
     """Resolve dynamic cache locations, especially configured staging."""
     targets = dict(base_targets if base_targets is not None else CACHE_TARGETS)
-    targets["staging"] = ("本地暂存文件", Path(get_cfg("STAGING_DIR", STAGING_CACHE_DIR)))
+    targets["staging"] = (tr("本地暂存文件"), Path(get_cfg("STAGING_DIR", STAGING_CACHE_DIR)))
     return targets
 
 
@@ -106,7 +108,7 @@ def cache_status_text(cancel_event=None) -> str:
     database_path = DATA_DIR / "uploader.db"
     for key, (label, path) in current_cache_targets().items():
         if cancel_event is not None and cancel_event.is_set():
-            return "统计已取消"
+            return tr("统计已取消")
         if database_path.is_file() and key in {*_CHECKPOINT_KINDS, "upload_inflight", "media_metadata"}:
             database = database_for(database_path)
             with database.read() as connection:
@@ -125,13 +127,13 @@ def cache_status_text(cancel_event=None) -> str:
                     count, total = connection.execute(
                         "SELECT COUNT(*), COALESCE(SUM(length(CAST(metadata AS BLOB))), 0) FROM media_metadata_cache"
                     ).fetchone()
-            rows.append(f"{label} {count} 项 · {format_size(total)}")
+            rows.append(tr('{0} {1} 项 · {2}').format(label, count, format_size(total)))
             continue
         if not (path.exists() or path.is_symlink()):
             continue
         count, total = cache_usage(path, cancel_event=cancel_event)
-        rows.append(f"{label} {count} 项 · {format_size(total)}")
-    return "当前应用缓存：" + (" · ".join(rows) if rows else "无")
+        rows.append(tr('{0} {1} 项 · {2}').format(label, count, format_size(total)))
+    return tr("当前应用缓存：") + (" · ".join(rows) if rows else tr("无"))
 
 
 def remove_cache_path(path: Path, *, key=None, cancel_event=None, progress=None) -> None:
@@ -140,7 +142,7 @@ def remove_cache_path(path: Path, *, key=None, cancel_event=None, progress=None)
     from ..media.video_prepare import cleanup_processed_group, safe_group_key
 
     if is_link_or_junction(path):
-        raise RuntimeError(f"不清理链接目录 {path}")
+        raise RuntimeError(tr('不清理链接目录 {0}').format(path))
     if key == "gui_history" or key in {
         "video_album_captions", "image_album_captions", "mixed_album_captions"
     }:
@@ -183,7 +185,7 @@ def clear_cache(
     if set(keys).intersection({"staging", "video_processed", "thumb_cache", "image_compression"}):
         from ..core.upload_journal import InflightJournal
         if InflightJournal().list_unresolved():
-            return [], ["存在未确认上传，请先核对后再清理媒体缓存。"]
+            return [], [tr("存在未确认上传，请先核对后再清理媒体缓存。")]
     for key in keys:
         if cancel_event is not None and cancel_event.is_set():
             break

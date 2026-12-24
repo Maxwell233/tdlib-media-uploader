@@ -8,6 +8,8 @@ keys stable while an SMB/NAS share is reconnecting.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import hashlib
 import json
 
@@ -22,7 +24,7 @@ def _snapshot_values(size=None, mtime_ns=None, snapshot=None) -> tuple[int, int]
         else:
             size, mtime_ns = snapshot[0], snapshot[1]
     if size is None or mtime_ns is None:
-        raise ValueError("媒体身份必须使用扫描快照的 size 和 mtime_ns")
+        raise ValueError(tr("媒体身份必须使用扫描快照的 size 和 mtime_ns"))
     return int(size), int(mtime_ns)
 
 
@@ -140,9 +142,9 @@ def validate_send_target(target) -> dict:
     """Validate destinations only when sending, preserving legacy identity hashes."""
     normalized = canonical_target(dict(target)) if isinstance(target, dict) else {}
     if not normalized or normalized["chat_id"] == 0:
-        raise ValueError("请填写有效且非零的 Telegram Chat ID")
+        raise ValueError(tr("请填写有效且非零的 Telegram Chat ID"))
     if normalized["target_mode"] == "forum_topic" and normalized["forum_topic_id"] <= 0:
-        raise ValueError("群组话题模式必须填写大于零的 Forum Topic ID")
+        raise ValueError(tr("群组话题模式必须填写大于零的 Forum Topic ID"))
     return normalized
 
 

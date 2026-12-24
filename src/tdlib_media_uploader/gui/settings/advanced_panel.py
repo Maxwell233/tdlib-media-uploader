@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 import os
 
 from PySide6.QtWidgets import (
@@ -53,10 +55,10 @@ class AdvancedPanel(SettingsPanel):
         b_layout = QVBoxLayout(banner)
         b_layout.setContentsMargins(14, 12, 14, 12)
         b_layout.setSpacing(4)
-        b_title = QLabel("高级选项")
+        b_title = QLabel(tr("高级选项"))
         b_title.setObjectName("sectionTitle")
         b_text = QLabel(
-            "这些设置一般无需修改。仅在扫描异常、外部工具未被正确检测，或需要针对特殊存储设备（如慢速 NAS/SMB）进行性能调优时调整。"
+            tr("这些设置一般无需修改。仅在扫描异常、外部工具未被正确检测，或需要针对特殊存储设备（如慢速 NAS/SMB）进行性能调优时调整。")
         )
         b_text.setObjectName("mutedLabel")
         b_text.setWordWrap(True)
@@ -65,7 +67,7 @@ class AdvancedPanel(SettingsPanel):
         layout.addWidget(banner)
 
         # 1. External Tools Card (Always Expanded)
-        tool_card, tool_layout = self.create_card("外部工具路径")
+        tool_card, tool_layout = self.create_card(tr("外部工具路径"))
         tool_form = QFormLayout()
         tool_form.setSpacing(10)
 
@@ -73,19 +75,19 @@ class AdvancedPanel(SettingsPanel):
         tool_row = QHBoxLayout()
         tool_row.setSpacing(8)
         tool_row.addWidget(self.exiftool_path, 1)
-        browse_tool_btn = QPushButton("选择")
+        browse_tool_btn = QPushButton(tr("选择"))
         browse_tool_btn.setObjectName("secondaryButton")
         set_themed_icon(browse_tool_btn, "folder")
         browse_tool_btn.clicked.connect(self._browse_exiftool)
         tool_row.addWidget(browse_tool_btn)
         tool_form.addRow("ExifTool", tool_row)
 
-        ffmpeg_status_str = "自动检测：可用" if tools.detect_ffmpeg() else "自动检测：未找到（可选）"
+        ffmpeg_status_str = tr("自动检测：可用") if tools.detect_ffmpeg() else tr("自动检测：未找到（可选）")
         self.ffmpeg_label = QLabel(ffmpeg_status_str)
         self.ffmpeg_label.setObjectName("valueLabel")
         tool_form.addRow("FFmpeg", self.ffmpeg_label)
 
-        tool_hint = QLabel("ExifTool 用于提取照片与视频拍摄日期；FFmpeg 用于封面提取与媒体探测。")
+        tool_hint = QLabel(tr("ExifTool 用于提取照片与视频拍摄日期；FFmpeg 用于封面提取与媒体探测。"))
         tool_hint.setObjectName("mutedLabel")
         tool_hint.setWordWrap(True)
         tool_layout.addLayout(tool_form)
@@ -93,40 +95,40 @@ class AdvancedPanel(SettingsPanel):
         layout.addWidget(tool_card)
 
         # 2. Concurrency Card (Always Expanded)
-        io_card, io_layout = self.create_card("扫描 I/O 并发线程")
+        io_card, io_layout = self.create_card(tr("扫描 I/O 并发线程"))
         io_form = QFormLayout()
         io_form.setSpacing(10)
 
-        self.scan_workers_local = self._int_spin(1, 32, " 个")
-        self.scan_workers_network = self._int_spin(1, 16, " 个")
-        io_form.addRow("本地 I/O 并发", self.scan_workers_local)
-        io_form.addRow("网络 I/O 并发", self.scan_workers_network)
+        self.scan_workers_local = self._int_spin(1, 32, tr(" 个"))
+        self.scan_workers_network = self._int_spin(1, 16, tr(" 个"))
+        io_form.addRow(tr("本地 I/O 并发"), self.scan_workers_local)
+        io_form.addRow(tr("网络 I/O 并发"), self.scan_workers_network)
 
         io_layout.addLayout(io_form)
         layout.addWidget(io_card)
 
-        album_card, album_layout = self.create_card("Album 发送与错误处理")
+        album_card, album_layout = self.create_card(tr("Album 发送与错误处理"))
         album_form = QFormLayout()
-        self.album_retry_enabled = QCheckBox("启用整组重试")
-        self.album_retry_count = self._int_spin(1, 10, " 次")
-        self.album_retry_delay = self._dec_spin(0.0, 3600.0, 2, " 秒")
+        self.album_retry_enabled = QCheckBox(tr("启用整组重试"))
+        self.album_retry_count = self._int_spin(1, 10, tr(" 次"))
+        self.album_retry_delay = self._dec_spin(0.0, 3600.0, 2, tr(" 秒"))
         self.queue_error_policy = QComboBox()
-        self.queue_error_policy.addItem("遇错暂停，保持顺序", "pause_on_error")
-        self.queue_error_policy.addItem("继续后续 Album，再重试失败项", "skip_and_retry")
-        self.pause_on_unknown = QCheckBox("遇到待核对的 Album 时暂停")
-        self.min_send_interval = self._dec_spin(0.0, 3600.0, 3, " 秒")
-        self.flood_jitter = self._dec_spin(0.0, 10.0, 3, " 秒")
-        self.flood_max_retries = self._int_spin(0, 10, " 次")
+        self.queue_error_policy.addItem(tr("遇错暂停，保持顺序"), "pause_on_error")
+        self.queue_error_policy.addItem(tr("继续后续 Album，再重试失败项"), "skip_and_retry")
+        self.pause_on_unknown = QCheckBox(tr("遇到待核对的 Album 时暂停"))
+        self.min_send_interval = self._dec_spin(0.0, 3600.0, 3, tr(" 秒"))
+        self.flood_jitter = self._dec_spin(0.0, 10.0, 3, tr(" 秒"))
+        self.flood_max_retries = self._int_spin(0, 10, tr(" 次"))
         album_form.addRow(self.album_retry_enabled)
-        album_form.addRow("额外重试次数", self.album_retry_count)
-        album_form.addRow("重试间隔", self.album_retry_delay)
-        album_form.addRow("队列错误策略", self.queue_error_policy)
+        album_form.addRow(tr("额外重试次数"), self.album_retry_count)
+        album_form.addRow(tr("重试间隔"), self.album_retry_delay)
+        album_form.addRow(tr("队列错误策略"), self.queue_error_policy)
         album_form.addRow(self.pause_on_unknown)
-        album_form.addRow("发送最小间隔", self.min_send_interval)
-        album_form.addRow("限流附加随机等待", self.flood_jitter)
-        album_form.addRow("仅限流重试次数", self.flood_max_retries)
+        album_form.addRow(tr("发送最小间隔"), self.min_send_interval)
+        album_form.addRow(tr("限流附加随机等待"), self.flood_jitter)
+        album_form.addRow(tr("仅限流重试次数"), self.flood_max_retries)
         album_layout.addLayout(album_form)
-        retry_hint = QLabel("“仅限流重试次数”在关闭整组重试时生效。队列只会重试本次提交中明确全部失败的文件。")
+        retry_hint = QLabel(tr("“仅限流重试次数”在关闭整组重试时生效。队列只会重试本次提交中明确全部失败的文件。"))
         retry_hint.setWordWrap(True)
         retry_hint.setObjectName("mutedLabel")
         album_layout.addWidget(retry_hint)
@@ -164,50 +166,50 @@ class AdvancedPanel(SettingsPanel):
             return c_card, inner_layout
 
         # 3. Collapsible: File Stability
-        stab_card, stab_form = build_collapsible("文件稳定性参数（防止写入中被误扫）")
-        self.scan_stability_checks = self._int_spin(1, 8, " 次")
-        self.scan_stability_interval = self._dec_spin(0.0, 5.0, 2, " 秒")
-        self.scan_stability_checks_local = self._int_spin(1, 8, " 次")
-        self.scan_stability_interval_local = self._dec_spin(0.0, 30.0, 2, " 秒")
-        self.scan_stability_checks_network = self._int_spin(1, 8, " 次")
-        self.scan_stability_interval_network = self._dec_spin(0.0, 60.0, 2, " 秒")
+        stab_card, stab_form = build_collapsible(tr("文件稳定性参数（防止写入中被误扫）"))
+        self.scan_stability_checks = self._int_spin(1, 8, tr(" 次"))
+        self.scan_stability_interval = self._dec_spin(0.0, 5.0, 2, tr(" 秒"))
+        self.scan_stability_checks_local = self._int_spin(1, 8, tr(" 次"))
+        self.scan_stability_interval_local = self._dec_spin(0.0, 30.0, 2, tr(" 秒"))
+        self.scan_stability_checks_network = self._int_spin(1, 8, tr(" 次"))
+        self.scan_stability_interval_network = self._dec_spin(0.0, 60.0, 2, tr(" 秒"))
 
-        stab_form.addRow("稳定检查次数", self.scan_stability_checks)
-        stab_form.addRow("稳定检查间隔", self.scan_stability_interval)
-        stab_form.addRow("本地稳定检查次数", self.scan_stability_checks_local)
-        stab_form.addRow("本地稳定检查间隔", self.scan_stability_interval_local)
-        stab_form.addRow("网络稳定检查次数", self.scan_stability_checks_network)
-        stab_form.addRow("网络稳定检查间隔", self.scan_stability_interval_network)
+        stab_form.addRow(tr("稳定检查次数"), self.scan_stability_checks)
+        stab_form.addRow(tr("稳定检查间隔"), self.scan_stability_interval)
+        stab_form.addRow(tr("本地稳定检查次数"), self.scan_stability_checks_local)
+        stab_form.addRow(tr("本地稳定检查间隔"), self.scan_stability_interval_local)
+        stab_form.addRow(tr("网络稳定检查次数"), self.scan_stability_checks_network)
+        stab_form.addRow(tr("网络稳定检查间隔"), self.scan_stability_interval_network)
         layout.addWidget(stab_card)
 
         # 4. Collapsible: Process Timeouts
-        proc_card, proc_form = build_collapsible("外部进程超时控制")
-        self.exiftool_timeout = self._int_spin(1, 3600, " 秒")
-        self.ffmpeg_metadata_timeout = self._int_spin(1, 3600, " 秒")
-        self.ffmpeg_thumbnail_timeout = self._int_spin(1, 3600, " 秒")
+        proc_card, proc_form = build_collapsible(tr("外部进程超时控制"))
+        self.exiftool_timeout = self._int_spin(1, 3600, tr(" 秒"))
+        self.ffmpeg_metadata_timeout = self._int_spin(1, 3600, tr(" 秒"))
+        self.ffmpeg_thumbnail_timeout = self._int_spin(1, 3600, tr(" 秒"))
 
-        proc_form.addRow("ExifTool 超时", self.exiftool_timeout)
-        proc_form.addRow("FFmpeg 日期超时", self.ffmpeg_metadata_timeout)
-        proc_form.addRow("FFmpeg 封面超时", self.ffmpeg_thumbnail_timeout)
+        proc_form.addRow(tr("ExifTool 超时"), self.exiftool_timeout)
+        proc_form.addRow(tr("FFmpeg 日期超时"), self.ffmpeg_metadata_timeout)
+        proc_form.addRow(tr("FFmpeg 封面超时"), self.ffmpeg_thumbnail_timeout)
         layout.addWidget(proc_card)
 
         # 5. Collapsible: Retries & Batching
-        retry_card, retry_form = build_collapsible("重试与批处理大小")
-        self.scan_discovery_attempts = self._int_spin(1, 8, " 次")
-        self.scan_discovery_initial_delay = self._dec_spin(0.0, 10.0, 2, " 秒")
-        self.scan_discovery_max_delay = self._dec_spin(0.0, 60.0, 2, " 秒")
-        self.scan_readiness_attempts = self._int_spin(1, 8, " 次")
-        self.scan_probe_bytes = self._int_spin(1, 4 * 1024 * 1024, " 字节")
-        self.exiftool_batch_size = self._int_spin(1, 512, " 个")
-        self.exiftool_retries = self._int_spin(0, 5, " 次")
+        retry_card, retry_form = build_collapsible(tr("重试与批处理大小"))
+        self.scan_discovery_attempts = self._int_spin(1, 8, tr(" 次"))
+        self.scan_discovery_initial_delay = self._dec_spin(0.0, 10.0, 2, tr(" 秒"))
+        self.scan_discovery_max_delay = self._dec_spin(0.0, 60.0, 2, tr(" 秒"))
+        self.scan_readiness_attempts = self._int_spin(1, 8, tr(" 次"))
+        self.scan_probe_bytes = self._int_spin(1, 4 * 1024 * 1024, tr(" 字节"))
+        self.exiftool_batch_size = self._int_spin(1, 512, tr(" 个"))
+        self.exiftool_retries = self._int_spin(0, 5, tr(" 次"))
 
-        retry_form.addRow("目录发现重试", self.scan_discovery_attempts)
-        retry_form.addRow("发现首次等待", self.scan_discovery_initial_delay)
-        retry_form.addRow("发现最大等待", self.scan_discovery_max_delay)
-        retry_form.addRow("不可读重试次数", self.scan_readiness_attempts)
-        retry_form.addRow("读探针字节", self.scan_probe_bytes)
-        retry_form.addRow("ExifTool 批次大小", self.exiftool_batch_size)
-        retry_form.addRow("ExifTool 重试次数", self.exiftool_retries)
+        retry_form.addRow(tr("目录发现重试"), self.scan_discovery_attempts)
+        retry_form.addRow(tr("发现首次等待"), self.scan_discovery_initial_delay)
+        retry_form.addRow(tr("发现最大等待"), self.scan_discovery_max_delay)
+        retry_form.addRow(tr("不可读重试次数"), self.scan_readiness_attempts)
+        retry_form.addRow(tr("读探针字节"), self.scan_probe_bytes)
+        retry_form.addRow(tr("ExifTool 批次大小"), self.exiftool_batch_size)
+        retry_form.addRow(tr("ExifTool 重试次数"), self.exiftool_retries)
         layout.addWidget(retry_card)
 
         layout.addStretch(1)
@@ -264,7 +266,7 @@ class AdvancedPanel(SettingsPanel):
 
     def _browse_exiftool(self):
         chosen, _ = QFileDialog.getOpenFileName(
-            self, "选择 ExifTool 执行程序", self.exiftool_path.text().strip() or ""
+            self, tr("选择 ExifTool 执行程序"), self.exiftool_path.text().strip() or ""
         )
         if chosen:
             self.exiftool_path.setText(chosen)
@@ -357,10 +359,10 @@ class AdvancedPanel(SettingsPanel):
             # An optional tool may be absent on a clean installation.
             return True, ""
         if not path:
-            return False, "ExifTool 路径不能为空。未安装时请保留默认路径。"
+            return False, tr("ExifTool 路径不能为空。未安装时请保留默认路径。")
         err = tools.validate_exiftool_path(path)
         if err:
-            return False, f"ExifTool 路径无效：{err}"
+            return False, tr('ExifTool 路径无效：{0}').format(err)
         return True, ""
 
     def collect_values(self) -> dict:

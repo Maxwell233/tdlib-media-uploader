@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 
 from PySide6.QtCore import QSize, Signal
 from PySide6.QtWidgets import (
@@ -44,12 +46,12 @@ class SettingsPage(QWidget):
     config_saved = Signal()
 
     SETTINGS_CATEGORIES = (
-        ("常规", "settings"),
+        (tr("常规"), "settings"),
         ("Telegram", "telegram"),
-        ("上传参数", "upload"),
-        ("高级选项", "sliders"),
-        ("存储与缓存", "database"),
-        ("环境与许可", "info"),
+        (tr("上传参数"), "upload"),
+        (tr("高级选项"), "sliders"),
+        (tr("存储与缓存"), "database"),
+        (tr("环境与许可"), "info"),
     )
 
     def __init__(self, parent=None, *, can_save=None, preferences=None):
@@ -59,7 +61,7 @@ class SettingsPage(QWidget):
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["md"])
 
-        header = PageHeader("系统", "设置与诊断", "点击「保存更改」后，设置将写入 config.toml。")
+        header = PageHeader(tr("系统"), tr("设置与诊断"), tr("点击「保存更改」后，设置将写入 config.toml。"))
         layout.addWidget(header)
 
         self.config_status = ElidedLabel()
@@ -75,7 +77,7 @@ class SettingsPage(QWidget):
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("settingsNav")
         self.nav_list.setFixedWidth(148)
-        self.nav_list.setAccessibleName("设置分类")
+        self.nav_list.setAccessibleName(tr("设置分类"))
         self.nav_list.setIconSize(QSize(16, 16))
 
         for label, icon_name in self.SETTINGS_CATEGORIES:
@@ -130,13 +132,13 @@ class SettingsPage(QWidget):
         self.save_status_label.setObjectName("saveStatusLabel")
         actions_bar.addWidget(self.save_status_label, 1)
 
-        self.btn_revert = QPushButton("恢复")
+        self.btn_revert = QPushButton(tr("恢复"))
         self.btn_revert.setObjectName("secondaryButton")
         self.btn_revert.setEnabled(False)
         self.btn_revert.clicked.connect(self.revert_changes)
         actions_bar.addWidget(self.btn_revert)
 
-        self.btn_save = QPushButton("保存更改")
+        self.btn_save = QPushButton(tr("保存更改"))
         self.btn_save.setObjectName("primaryButton")
         self.btn_save.setEnabled(False)
         self.btn_save.clicked.connect(self.save_changes)
@@ -178,24 +180,24 @@ class SettingsPage(QWidget):
         self._input_baselines = {p: p.input_snapshot() for p in self.panels}
         self._conflicts = {}
         self._on_dirty_changed(False)
-        self._set_status("已恢复未保存修改", "muted")
+        self._set_status(tr("已恢复未保存修改"), "muted")
 
     def save_changes(self):
         """Validate and commit dirty configuration values to config.toml."""
         if not self.can_save():
-            self._set_status("任务运行中，暂时不能保存配置", "warning")
+            self._set_status(tr("任务运行中，暂时不能保存配置"), "warning")
             return
         for panel, conflicts in self._conflicts.items():
             current = panel.collect_values()
             if any(current.get(key) == value and value != self._baselines[panel].get(key)
                    for key, value in conflicts.items()):
-                self._set_status("同一配置已在其他页面修改；请恢复或重新编辑冲突项后保存", "warning")
+                self._set_status(tr("同一配置已在其他页面修改；请恢复或重新编辑冲突项后保存"), "warning")
                 return
         dirty_panels = [panel for panel in self.panels if panel.is_dirty()]
         for p in dirty_panels:
             valid, msg = p.validate()
             if not valid:
-                self._set_status(f"保存失败：{msg}", "danger")
+                self._set_status(tr('保存失败：{0}').format(msg), "danger")
                 return
 
         dirty_values = {}
@@ -205,18 +207,18 @@ class SettingsPage(QWidget):
                                  if baseline.get(key) != value})
 
         if not dirty_values:
-            self._set_status("没有检测到更改", "muted")
+            self._set_status(tr("没有检测到更改"), "muted")
             return
 
         err = _write_config_values(dirty_values)
         if err:
-            self._set_status(f"保存失败：{err}", "danger")
+            self._set_status(tr('保存失败：{0}').format(err), "danger")
             return
 
         for p in self.panels:
             p.mark_clean()
         self._on_dirty_changed(False)
-        self._set_status("✓ 设置已保存", "success")
+        self._set_status(tr("✓ 设置已保存"), "success")
         self.saved_fields = tuple(dirty_values)
         self.config_saved.emit()
         self.refresh()
@@ -243,17 +245,17 @@ class SettingsPage(QWidget):
 
     def refresh(self, update_cache: bool = False):
         if config_service._CONFIG_ERROR:
-            self.config_status.setText(f"配置不可用：{config_service._CONFIG_ERROR}")
+            self.config_status.setText(tr('配置不可用：{0}').format(config_service._CONFIG_ERROR))
             self.config_status.setProperty("status", "danger")
         elif (
             _cfg("API_ID", 12345678) == 12345678
             or not str(_cfg("API_HASH", "")).strip()
             or str(_cfg("API_HASH", "")).strip() == "YOUR_API_HASH"
         ):
-            self.config_status.setText("Telegram API 仍为示例值，请先配置。")
+            self.config_status.setText(tr("Telegram API 仍为示例值，请先配置。"))
             self.config_status.setProperty("status", "warning")
         else:
-            self.config_status.setText(f"配置文件已就绪：{CONFIG_PATH}")
+            self.config_status.setText(tr('配置文件已就绪：{0}').format(CONFIG_PATH))
             self.config_status.setProperty("status", "success")
         self.config_status.style().unpolish(self.config_status)
         self.config_status.style().polish(self.config_status)
@@ -280,7 +282,7 @@ class SettingsPage(QWidget):
             self._conflicts[panel] = {key: value for key, value in conflicts.items()
                                      if current.get(key) == value and latest.get(key) != value}
         if any(self._conflicts.values()):
-            self._set_status("配置已同步；有未保存项与其他页面冲突，请恢复或重新编辑冲突项", "warning")
+            self._set_status(tr("配置已同步；有未保存项与其他页面冲突，请恢复或重新编辑冲突项"), "warning")
         if update_cache:
             self.refresh_cache_stats()
 

@@ -1,5 +1,7 @@
 """Own the application's authenticated TDLib client across queued jobs."""
 
+from ..i18n import tr
+
 from contextlib import contextmanager
 from threading import Condition
 from time import monotonic
@@ -71,6 +73,7 @@ class TDLibSessionManager:
         self._lease_active = False
         self._settings = None
         self._state = "disconnected"
+        self.account_id = 0
         self._account_label = ""
         self._on_connection_state = on_connection_state
         self._idle_ui = _IdleUI()
@@ -90,7 +93,8 @@ class TDLibSessionManager:
         if not callable(request) or self.account_label:
             return
         try:
-            label = _account_label(request({"@type": "getMe"}))
+            user = request({"@type": "getMe"})
+            label = _account_label(user)
         except Exception:
             # A failed display-name lookup must not interrupt a valid upload.
             return
@@ -99,6 +103,7 @@ class TDLibSessionManager:
                 return
             if self._state in {"closing", "authorization_required", "disconnected"}:
                 return
+            self.account_id = user.get("id", 0)
             self._account_label = label
             state = self._state
         if self._on_connection_state is not None:
@@ -134,6 +139,7 @@ class TDLibSessionManager:
                 self._client = None
                 self._settings = None
             if state in {"closing", "authorization_required", "disconnected"}:
+                self.account_id = 0
                 self._account_label = ""
             if state == self._state:
                 return
@@ -173,15 +179,15 @@ class TDLibSessionManager:
         with self._condition:
             while not _stopped(cancel_token):
                 if self._state == "disconnected":
-                    raise RuntimeError("Telegram 会话已关闭")
+                    raise RuntimeError(tr("Telegram 会话已关闭"))
                 if self._state == "closing":
-                    raise RuntimeError("Telegram 会话正在关闭")
+                    raise RuntimeError(tr("Telegram 会话正在关闭"))
                 if self._state == "authorization_required" or not getattr(self._client, "authorization_ready", True):
-                    raise RuntimeError("Telegram 会话需要重新登录")
+                    raise RuntimeError(tr("Telegram 会话需要重新登录"))
                 if self._state == "connectionStateReady":
                     return True
                 if deadline is not None and monotonic() >= deadline:
-                    raise TimeoutError("等待 Telegram 连接超时")
+                    raise TimeoutError(tr("等待 Telegram 连接超时"))
                 self._condition.wait(0.05)
             return False
 
@@ -191,7 +197,7 @@ class TDLibSessionManager:
         config_key = _session_settings(config)
         with self._condition:
             if self._lease_active:
-                raise RuntimeError("已有上传任务正在使用 Telegram 会话")
+                raise RuntimeError(tr("已有上传任务正在使用 Telegram 会话"))
             self._lease_active = True
             client = self._client
         initialized = False
@@ -219,6 +225,9 @@ class TDLibSessionManager:
                 client.bind_job(ui, config)
             client.refresh_account_limits()
             self._read_account(client)
+            from ..config.paths import PROFILE_ACCOUNT
+            if PROFILE_ACCOUNT and self.account_id != PROFILE_ACCOUNT:
+                raise ValueError(tr('独立账号目录只允许使用 Telegram 用户 ID {0}，请核对登录账号').format(PROFILE_ACCOUNT))
             initialized = True
             yield client
         finally:
@@ -259,7 +268,7 @@ class TDLibSessionManager:
         """Close an idle session. A timed-out close remains owned until TDLib acknowledges it."""
         with self._condition:
             if self._lease_active:
-                raise RuntimeError("请先停止当前上传任务")
+                raise RuntimeError(tr("请先停止当前上传任务"))
             client = self._client
             if client is None:
                 return

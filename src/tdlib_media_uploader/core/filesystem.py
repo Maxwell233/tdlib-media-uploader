@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import errno
 import ntpath
 import os
@@ -316,7 +318,7 @@ def retry_fs_operation(
     ceiling = max(0.0, float(max_delay))
     for attempt in range(1, limit + 1):
         if _cancelled(cancel_token, cancel_event):
-            raise TimeoutError("目录扫描已取消")
+            raise TimeoutError(tr("目录扫描已取消"))
         try:
             return operation()
         except OSError as exc:
@@ -329,8 +331,8 @@ def retry_fs_operation(
                 cancel_event,
                 cancel_token=cancel_token,
             ):
-                raise TimeoutError("目录扫描已取消") from exc
-    raise RuntimeError("文件系统重试未返回结果")
+                raise TimeoutError(tr("目录扫描已取消")) from exc
+    raise RuntimeError(tr("文件系统重试未返回结果"))
 
 
 def _open_scandir(
@@ -376,11 +378,11 @@ def validate_scan_root(
     except TimeoutError:
         raise
     except OSError as exc:
-        raise RuntimeError(f"目录不存在或暂时无法读取：{path}\n{exc}") from exc
+        raise RuntimeError(tr('目录不存在或暂时无法读取：{0}\n{1}').format(path, exc)) from exc
     if _is_reparse_info(info):
-        raise RuntimeError(f"目录不能是符号链接或 junction：{path}")
+        raise RuntimeError(tr('目录不能是符号链接或 junction：{0}').format(path))
     if not stat.S_ISDIR(info.st_mode):
-        raise RuntimeError(f"路径不是目录：{path}")
+        raise RuntimeError(tr('路径不是目录：{0}').format(path))
     return path
 
 
@@ -400,7 +402,7 @@ def iter_directory_entries_with_retry(
     reopen_attempts = 0
     while True:
         if _cancelled(cancel_token, cancel_event):
-            raise TimeoutError("目录扫描已取消")
+            raise TimeoutError(tr("目录扫描已取消"))
         iterator = _open_scandir(
             directory,
             attempts=limit,
@@ -415,7 +417,7 @@ def iter_directory_entries_with_retry(
                 entry_iterator = iter(entries)
                 while True:
                     if _cancelled(cancel_token, cancel_event):
-                        raise TimeoutError("目录扫描已取消")
+                        raise TimeoutError(tr("目录扫描已取消"))
                     try:
                         entry = next(entry_iterator)
                     except StopIteration:
@@ -434,7 +436,7 @@ def iter_directory_entries_with_retry(
                             cancel_event,
                             cancel_token=cancel_token,
                         ):
-                            raise TimeoutError("目录扫描已取消") from exc
+                            raise TimeoutError(tr("目录扫描已取消")) from exc
                         reopen = True
                         break
                     identity = stable_path(getattr(entry, "path", entry.name))
@@ -498,7 +500,7 @@ def iter_files(
         return DirectoryScanResult(
             paths,
             errors,
-            [f"跳过符号链接或 junction：{root}"],
+            [tr('跳过符号链接或 junction：{0}').format(root)],
             False,
             snapshots,
         )
@@ -510,7 +512,7 @@ def iter_files(
             break
         directory = stack.pop()
         if is_link_or_junction(directory):
-            warnings.append(f"跳过符号链接或 junction：{directory}")
+            warnings.append(tr('跳过符号链接或 junction：{0}').format(directory))
             continue
         try:
             for entry in iter_directory_entries_with_retry(
@@ -537,7 +539,7 @@ def iter_files(
                         cancel_token=cancel_token,
                     )
                     if _is_reparse_info(info):
-                        warnings.append(f"跳过符号链接或 junction：{entry.path}")
+                        warnings.append(tr('跳过符号链接或 junction：{0}').format(entry.path))
                         continue
                     if stat.S_ISDIR(info.st_mode):
                         stack.append(entry.path)
@@ -575,11 +577,11 @@ def revalidate_file(path, *, expected_size=None, expected_mtime_ns=None) -> File
 
     snapshot = snapshot_file(path)
     if snapshot is None:
-        raise RuntimeError(f"文件暂时不可读取或已被删除：{path}")
+        raise RuntimeError(tr('文件暂时不可读取或已被删除：{0}').format(path))
     if expected_size is not None and int(expected_size) != snapshot.size:
-        raise RuntimeError(f"文件在扫描后发生变化：{path}")
+        raise RuntimeError(tr('文件在扫描后发生变化：{0}').format(path))
     if expected_mtime_ns is not None and int(expected_mtime_ns) != snapshot.mtime_ns:
-        raise RuntimeError(f"文件在扫描后发生变化：{path}")
+        raise RuntimeError(tr('文件在扫描后发生变化：{0}').format(path))
     return snapshot
 
 

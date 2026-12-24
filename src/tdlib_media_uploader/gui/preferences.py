@@ -1,5 +1,7 @@
 """Versioned desktop preferences stored alongside the application's data."""
 
+from ..i18n import tr
+
 from collections.abc import Mapping
 import json
 from pathlib import Path
@@ -32,6 +34,8 @@ class UiPreferences:
         self.path = path if path is not None else paths.DATA_DIR / "ui_preferences.json"
         self.error = None
         self.theme_mode = "dark"
+        self.language = "auto"
+        self.close_to_tray = False
         self.target_labels: dict[str, dict[str, str]] = {}
         self.recent_targets: list[dict] = []
         self.pinned_groups: dict[int, str] = {}
@@ -39,7 +43,10 @@ class UiPreferences:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(value, dict) or value.get("schema_version", 1) != 1:
-                raise ValueError("界面偏好文件版本或格式不受支持")
+                raise ValueError(tr("界面偏好文件版本或格式不受支持"))
+            if value.get("language") in ("en", "zh_CN"):
+                self.language = value["language"]
+            self.close_to_tray = value.get("close_to_tray") is True
             mode = value.get("theme_mode")
             if mode in ("light", "dark"):
                 self.theme_mode = mode
@@ -86,10 +93,14 @@ class UiPreferences:
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as exc:
-            self.error = f"无法读取界面偏好（{self.path}）：{exc}"
+            self.error = tr('无法读取界面偏好（{0}）：{1}').format(self.path, exc)
 
     def _payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"schema_version": 1, "theme_mode": self.theme_mode}
+        if self.language != "auto":
+            payload["language"] = self.language
+        if self.close_to_tray:
+            payload["close_to_tray"] = True
         if self.target_labels:
             payload["target_labels"] = dict(self.target_labels)
         if self.recent_targets:
@@ -105,7 +116,7 @@ class UiPreferences:
             raise ValueError(self.error)
         name = name.strip()
         if not name or kind not in self.upload_profiles:
-            raise ValueError("请填写有效的上传方案名称。")
+            raise ValueError(tr("请填写有效的上传方案名称。"))
         previous = self.upload_profiles[kind]
         updated = previous.copy()
         if fields is None:
@@ -119,11 +130,34 @@ class UiPreferences:
             self.upload_profiles[kind] = previous
             raise
 
+    def save_language(self, language: str):
+        if language not in ("auto", "en", "zh_CN"):
+            raise ValueError(language)
+        if self.error:
+            raise ValueError(self.error)
+        payload = self._payload()
+        payload.pop("language", None)
+        if language != "auto":
+            payload["language"] = language
+        atomic_write_json(self.path, payload)
+        self.language = language
+
+    def save_close_to_tray(self, enabled):
+        if self.error:
+            raise ValueError(self.error)
+        previous = self.close_to_tray
+        self.close_to_tray = enabled
+        try:
+            atomic_write_json(self.path, self._payload())
+        except Exception:
+            self.close_to_tray = previous
+            raise
+
     def save_theme(self, mode):
         if self.error:
             raise ValueError(self.error)
         if mode not in ("dark", "light"):
-            raise ValueError("无效的主题模式")
+            raise ValueError(tr("无效的主题模式"))
         previous = self.theme_mode
         self.theme_mode = mode
         try:
@@ -170,7 +204,7 @@ class UiPreferences:
                 self.target_labels.pop(key, None)
             write_app_log(
                 "WARNING",
-                f"保存 Telegram 目标名称缓存失败（{self.path}）：{exc}",
+                tr('保存 Telegram 目标名称缓存失败（{0}）：{1}').format(self.path, exc),
                 source="gui/preferences",
             )
             return False
@@ -189,13 +223,13 @@ class UiPreferences:
             atomic_write_json(self.path, self._payload())
         except (OSError, RuntimeError) as error:
             self.recent_targets = previous
-            write_app_log("WARNING", f"保存最近 Telegram 目标失败：{error}", source="gui/preferences")
+            write_app_log("WARNING", tr('保存最近 Telegram 目标失败：{0}').format(error), source="gui/preferences")
 
     def set_group_pinned(self, chat_id: int, title: str, *, pinned: bool) -> None:
         if self.error:
             raise ValueError(self.error)
         if chat_id >= 0:
-            raise ValueError("群组 Chat ID 必须为负整数")
+            raise ValueError(tr("群组 Chat ID 必须为负整数"))
         previous = self.pinned_groups
         updated = previous.copy()
         if pinned:
@@ -214,13 +248,13 @@ class UiPreferences:
     def format_target_summary(self, target: Mapping[str, Any] | None) -> str:
         """Format a compact target string preferring cached names with numeric fallback."""
         if not isinstance(target, Mapping):
-            return "未配置"
+            return tr("未配置")
         chat_id = target.get("chat_id")
         topic_id = target.get("forum_topic_id")
         mode = str(target.get("target_mode", "forum_topic") or "forum_topic")
         labels = self.get_target_label(target)
-        chat_text = labels.get("chat_title") or (str(chat_id) if chat_id else "未配置")
+        chat_text = labels.get("chat_title") or (str(chat_id) if chat_id else tr("未配置"))
         if mode == "channel":
-            return f"{chat_text}（频道）" if labels.get("chat_title") else str(chat_id or "未配置")
+            return tr('{0}（频道）').format(chat_text) if labels.get("chat_title") else str(chat_id or tr("未配置"))
         topic_text = labels.get("topic_name") or (str(topic_id) if topic_id else "")
         return f"{chat_text} / {topic_text}" if topic_text else chat_text

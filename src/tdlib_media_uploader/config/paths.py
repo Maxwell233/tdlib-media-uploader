@@ -9,6 +9,8 @@ the packaged self-test can use them directly.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import os
 import sys
 from pathlib import Path
@@ -51,7 +53,20 @@ else:
 
 # All mutable files live below this directory.  APP_DATA_DIR remains as a
 # source-compatible alias for integrations written before the V1.9 layout.
+def account_profile(arguments: list[str]) -> int:
+    profiles = [arg.split("=", 1)[1] for arg in arguments if arg.startswith("--account-id=")]
+    if not profiles and "--account-id" not in arguments:
+        return 0
+    if (len(profiles) != 1 or "--account-id" in arguments or not profiles[0].isascii()
+            or not profiles[0].isdecimal() or len(profiles[0]) > 19 or not 0 < int(profiles[0]) < 2**63):
+        raise ValueError(tr("请使用 --account-id=数字 指定唯一的 Telegram 用户 ID"))
+    return int(profiles[0])
+
+
+PROFILE_ACCOUNT = account_profile(sys.argv[1:]) if IS_FROZEN else 0
 DATA_DIR = DATA_BASE_DIR / "data"
+if PROFILE_ACCOUNT:
+    DATA_DIR = DATA_DIR / "accounts" / str(PROFILE_ACCOUNT)
 APP_DATA_DIR = DATA_DIR
 
 STATE_DIR = DATA_DIR / "state"
@@ -152,7 +167,7 @@ def check_media_source(source, staging=None, *, resolve=False):
     for managed in (staging or STAGING_CACHE_DIR, CACHE_DIR, LOG_DIR, CAPTIONS_DIR, STATE_DIR):
         cache = normalize(managed)
         if root.is_relative_to(cache) or cache.is_relative_to(root):
-            raise RuntimeError(f"媒体来源 {root} 与受管目录 {cache} 重叠，请选择独立目录")
+            raise RuntimeError(tr('媒体来源 {0} 与受管目录 {1} 重叠，请选择独立目录').format(root, cache))
 
 
 def resolve_path(value, *, base=None):
@@ -160,7 +175,7 @@ def resolve_path(value, *, base=None):
 
     if not text:
         raise RuntimeError(
-            "config.toml 中存在空路径。"
+            tr("config.toml 中存在空路径。")
         )
 
     path = Path(os.path.expandvars(os.path.expanduser(text)))

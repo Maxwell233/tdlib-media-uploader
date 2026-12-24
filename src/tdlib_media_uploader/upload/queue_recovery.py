@@ -1,5 +1,7 @@
 """Verify queued snapshots and durable delivery state before allowing recovery."""
 
+from ..i18n import tr
+
 from dataclasses import replace
 from time import monotonic
 
@@ -52,7 +54,7 @@ def _checkpoint_paths(task, runtime_paths, *, cancel_event=None, database=None):
     data = state.data
     if (data.get("kind") != task.kind or data.get("source_root") != stable_path(task.source_root)
             or data.get("target") != task.target):
-        raise ValueError(f"上传断点的来源、媒体类型或 Telegram 目标不匹配：{state.path}")
+        raise ValueError(tr('上传断点的来源、媒体类型或 Telegram 目标不匹配：{0}').format(state.path))
     records = data["completed"]
     confirmed = set()
     for item in _snapshots(task):
@@ -64,14 +66,13 @@ def _checkpoint_paths(task, runtime_paths, *, cancel_event=None, database=None):
         if (not isinstance(record, dict) or record.get("size") != item["size"]
                 or record.get("mtime_ns") != item["mtime_ns"]
                 or record.get("relative_path") != relative_media_path(item["path"], task.source_root)):
-            raise ValueError(f"上传断点损坏：{item['path']}")
+            raise ValueError(tr('上传断点损坏：{0}').format(item['path']))
         confirmed.add(stable_path(item["path"]))
     known = task.known_confirmed
     missing = known - confirmed
     if missing:
         raise ValueError(
-            f"已确认发送的文件缺少有效断点（{len(missing)}/{len(known)}），例如：{min(missing)}。"
-            "请先核对发送记录或修复断点。"
+            tr('已确认发送的文件缺少有效断点（{0}/{1}），例如：{2}。请先核对发送记录或修复断点。').format(len(missing), len(known), min(missing))
         )
     return tuple(sorted(confirmed))
 
@@ -82,30 +83,31 @@ def verify_delivery(task, runtime_paths, *, cancel_event=None, database=None):
     record = protection_for(task, runtime_paths, cancel_event=cancel_event, database=database)
     if record is not None:
         raise ValueError(
-            f"仍有未解决的上传记录（{record['status']}，Album {record.get('album_key') or '未知'}）。"
-            "请先在“未确认上传”核对。"
+            tr('仍有未解决的上传记录（{0}，Album {1}）。请先在“未确认上传”核对。').format(record['status'], record.get('album_key') or tr('未知'))
         )
     return _checkpoint_paths(task, runtime_paths, cancel_event=cancel_event, database=database)
 
 
-def _validate_files(task, cancel_event, progress):
-    if not task.source_root.is_dir():
-        raise ValueError(f"原始来源目录不可用：{task.source_root}")
+def _validate_files(task, cancel_event, progress, confirmed):
+    known = set(confirmed)
     if task.retry_album_key is not None or task.skipped_albums:
         items = tuple(item for plan in task.execution_plans() for item in plan.pending_items)
     else:
         items = task.items
+    items = tuple(item for item in items if stable_path(item.path) not in known)
+    if items and not task.source_root.is_dir():
+        raise ValueError(tr('原始来源目录不可用：{0}').format(task.source_root))
     total = len(items)
 
     def snapshots():
         last_update = monotonic()
-        progress(f"正在检查源文件 0/{total}", True)
+        progress(tr('正在检查源文件 0/{0}').format(total), True)
         for count, item in enumerate(items, 1):
             raise_if_cancelled(cancel_event=cancel_event)
             yield item.path, item.snapshot.size, item.snapshot.mtime_ns
             current = monotonic()
             if count == total or current - last_update >= 0.1:
-                progress(f"正在检查源文件 {count}/{total}", True)
+                progress(tr('正在检查源文件 {0}/{1}').format(count, total), True)
                 last_update = current
 
     validate_snapshots(snapshots())
@@ -119,13 +121,14 @@ def verify_task(task, runtime_paths, *, verify_source=True, cancel_event=None, p
         raise_if_cancelled(cancel_event=cancel_event)
         validate_plan(plan)
         if plan.kind != task.kind or plan.source_root != task.source_root or plan.target != task.target:
-            raise ValueError("原始 Album 的媒体类型、来源或 Telegram 目标不一致")
+            raise ValueError(tr("原始 Album 的媒体类型、来源或 Telegram 目标不一致"))
     UploadTask.from_record(task.to_record())
+    progress(tr("正在核对上传断点和发送记录…"), True)
+    confirmed = verify_delivery(task, runtime_paths, cancel_event=cancel_event, database=database)
     if verify_source:
         raise_if_cancelled(cancel_event=cancel_event)
-        _validate_files(task, cancel_event, progress)
-    progress("正在核对上传断点和发送记录…", True)
-    return verify_delivery(task, runtime_paths, cancel_event=cancel_event, database=database)
+        _validate_files(task, cancel_event, progress, confirmed)
+    return confirmed
 
 
 def recover_task(task, *, runtime_paths=paths, database=None):
@@ -134,8 +137,8 @@ def recover_task(task, *, runtime_paths=paths, database=None):
         confirmed = verify_task(task, runtime_paths, verify_source=False, database=database)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         return replace(task, status=TaskStatus.NEEDS_REVIEW, finished_at=now(), outcome="RESTARTED",
-                       error=f"上次运行的任务需要核对：{exc}")
+                       error=tr('上次运行的任务需要核对：{0}').format(exc))
     return replace(
         task.with_confirmed_paths(confirmed), status=TaskStatus.INTERRUPTED, finished_at=now(), outcome="RESTARTED",
-        error=f"上次运行中断，已核对 {len(confirmed)}/{len(task.items)} 个文件的断点。",
+        error=tr('上次运行中断，已核对 {0}/{1} 个文件的断点。').format(len(confirmed), len(task.items)),
     )

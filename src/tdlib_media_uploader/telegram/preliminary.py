@@ -1,5 +1,7 @@
 """Warm local Telegram media before ordered message submission."""
 
+from ..i18n import tr
+
 from copy import deepcopy
 from pathlib import Path
 from threading import Event, Lock
@@ -173,7 +175,7 @@ class PreliminaryUploader:
                 state = call_supported(self.client.preliminary_file_status, (file_id,), timeout=remaining,
                                        cancel_token=cancelled, **self.generation_args)
             raise_if_cancelled(cancelled)
-            raise TimeoutError("TDLib 预上传在设定时限内没有新增已上传字节")
+            raise TimeoutError(tr("TDLib 预上传在设定时限内没有新增已上传字节"))
 
         try:
             report(0)
@@ -185,7 +187,7 @@ class PreliminaryUploader:
         except Exception as error:
             uploads.close()
             raise_if_cancelled(stopped)
-            context.event_sink.emit(LogEvent("INFO", f"预上传不可用，本组使用直接上传：{error}", "tdlib"))
+            context.event_sink.emit(LogEvent("INFO", tr('预上传不可用，本组使用直接上传：{0}').format(error), "tdlib"))
             return None
 
         for (parent, field, *_), file_id in zip(files, ids, strict=True):

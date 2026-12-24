@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
@@ -52,7 +54,7 @@ class InflightPage(QWidget):
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["md"])
 
-        self.header = PageHeader("核对与记录", "未确认上传", "尚未读取待核对记录。")
+        self.header = PageHeader(tr("核对与记录"), tr("未确认上传"), tr("尚未读取待核对记录。"))
         self.hint = self.header.subtitle
         self.record_count: int | None = None
         layout.addWidget(self.header)
@@ -64,27 +66,27 @@ class InflightPage(QWidget):
         banner_layout = QVBoxLayout(banner)
         banner_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         banner_text = QLabel(
-            "未收到确认的媒体组可能已经送达。为避免重复发送，请先在 Telegram 核对整组文件。\n"
-            "整组已送达时选择「标记为已发送」，确认需要重发时选择「允许重新上传」。"
+            tr("未收到确认的媒体组可能已经送达。为避免重复发送，请先在 Telegram 核对整组文件。\n"
+            "整组已送达时选择「标记为已发送」，确认需要重发时选择「允许重新上传」。")
         )
         banner_text.setWordWrap(True)
         banner_text.setObjectName("mutedLabel")
         banner_layout.addWidget(banner_text)
         layout.addWidget(banner)
 
-        panel = Panel("待核对记录")
+        panel = Panel(tr("待核对记录"))
         self.table = QTableWidget(0, 9)
         self.table.setHorizontalHeaderLabels(
             [
-                "媒体类型",
-                "文件/Album 摘要",
-                "状态",
-                "创建时间",
-                "最后更新",
-                "Telegram 目标",
-                "源文件目录/路径",
-                "文件数",
-                "错误信息",
+                tr("媒体类型"),
+                tr("文件/Album 摘要"),
+                tr("状态"),
+                tr("创建时间"),
+                tr("最后更新"),
+                tr("Telegram 目标"),
+                tr("源文件目录/路径"),
+                tr("文件数"),
+                tr("错误信息"),
             ]
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -101,14 +103,14 @@ class InflightPage(QWidget):
 
         self.empty_state = EmptyState(
             "check",
-            "没有未确认的上传记录",
-            "当前读取到的记录中没有需要核对的 Album。",
+            tr("没有未确认的上传记录"),
+            tr("当前读取到的记录中没有需要核对的 Album。"),
         )
         self.read_error = EmptyState(
-            "info", "读取未确认记录失败", "当前无法确认是否有待核对记录。", "重试读取",
+            "info", tr("读取未确认记录失败"), tr("当前无法确认是否有待核对记录。"), tr("重试读取"),
         )
         self.read_error.action_button.clicked.connect(self.reload_records)
-        self.pending_read = EmptyState("inflight", "待核对数量未知", "读取记录后会显示需要核对的 Album。")
+        self.pending_read = EmptyState("inflight", tr("待核对数量未知"), tr("读取记录后会显示需要核对的 Album。"))
         self.table_stack = QStackedWidget()
         self.table_stack.addWidget(self.pending_read)
         self.table_stack.addWidget(self.empty_state)
@@ -121,22 +123,22 @@ class InflightPage(QWidget):
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(SPACE["xs"])
-        self.refresh_button = QPushButton("刷新列表")
+        self.refresh_button = QPushButton(tr("刷新列表"))
         self.refresh_button.setObjectName("secondaryButton")
         self.refresh_button.setIcon(get_svg_icon("refresh", size=14))
         self.refresh_button.clicked.connect(self.reload_records)
 
-        self.detail_button = QPushButton("查看详情")
+        self.detail_button = QPushButton(tr("查看详情"))
         self.detail_button.setObjectName("secondaryButton")
         self.detail_button.setEnabled(False)
         self.detail_button.clicked.connect(self._show_record_details)
 
-        self.sent_button = QPushButton("标记为已发送")
+        self.sent_button = QPushButton(tr("标记为已发送"))
         self.sent_button.setObjectName("primaryButton")
         self.sent_button.setIcon(get_svg_icon("check", size=14, color=THEME.accent_text))
         self.sent_button.clicked.connect(lambda: self._emit_choice(True))
 
-        self.not_sent_button = QPushButton("允许重新上传")
+        self.not_sent_button = QPushButton(tr("允许重新上传"))
         self.not_sent_button.setObjectName("dangerButton")
         self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
 
@@ -182,18 +184,18 @@ class InflightPage(QWidget):
         paths = cls._item_paths(record)
         if not paths:
             return (
-                "损坏的上传记录"
+                tr("损坏的上传记录")
                 if str(record.get("status", "")).upper() == "CORRUPT"
-                else "旧版记录，缺少源文件信息"
+                else tr("旧版记录，缺少源文件信息")
             )
         if len(paths) == 1:
             return cls._filename(paths[0])
-        return f"{cls._filename(paths[0])} 等 {len(paths)} 个文件"
+        return tr('{0} 等 {1} 个文件').format(cls._filename(paths[0]), len(paths))
 
     @staticmethod
     def _source_text(paths: list[str]) -> str:
         if not paths:
-            return "旧版记录，缺少源文件信息"
+            return tr("旧版记录，缺少源文件信息")
         first = paths[0]
         parent = PureWindowsPath(first).parent if "\\" in first else Path(first).parent
         parents = {
@@ -202,17 +204,17 @@ class InflightPage(QWidget):
         }
         if len(parents) == 1:
             return str(parent)
-        return f"多个目录（首个：{parent}）"
+        return tr('多个目录（首个：{0}）').format(parent)
 
     @staticmethod
     def _status_text(status: str) -> str:
         return {
-            "PREPARED": "待确认 / 尚未完成发送",
-            "SUBMITTED": "已提交 / 等待确认",
-            "UNKNOWN": "未确认 / 禁止自动重试",
-            "CONFIRMED": "Telegram 已确认 / 本地断点待修复",
-            "CORRUPT": "损坏的上传记录",
-        }.get(str(status).upper(), str(status or "未知"))
+            "PREPARED": tr("待确认 / 尚未完成发送"),
+            "SUBMITTED": tr("已提交 / 等待确认"),
+            "UNKNOWN": tr("未确认 / 禁止自动重试"),
+            "CONFIRMED": tr("Telegram 已确认 / 本地断点待修复"),
+            "CORRUPT": tr("损坏的上传记录"),
+        }.get(str(status).upper(), str(status or tr("未知")))
 
     @staticmethod
     def _target_text(record: Mapping) -> str:
@@ -220,12 +222,12 @@ class InflightPage(QWidget):
 
         target = _record_target(dict(record))
         if not target:
-            return "⚠ 旧版记录：目标未知"
+            return tr("⚠ 旧版记录：目标未知")
         mode = str(target.get("target_mode", "")).lower()
         chat_id = target.get("chat_id", "")
         if mode == "channel":
-            return f"频道 · Chat ID {chat_id}"
-        return f"群组 · Chat ID {chat_id} · Topic {target.get('forum_topic_id', '')}"
+            return tr('频道 · Chat ID {0}').format(chat_id)
+        return tr('群组 · Chat ID {0} · Topic {1}').format(chat_id, target.get('forum_topic_id', ''))
 
     def _selected_record(self):
         row = self.table.currentRow()
@@ -256,10 +258,10 @@ class InflightPage(QWidget):
         source_dir = self._source_text(paths) if paths else ""
         directory = existing_directory_for(paths[0]) if paths else None
         menu = QMenu(self)
-        detail_action = menu.addAction("查看组内文件与详情")
-        open_action = menu.addAction("打开所在目录")
+        detail_action = menu.addAction(tr("查看组内文件与详情"))
+        open_action = menu.addAction(tr("打开所在目录"))
         open_action.setEnabled(directory is not None)
-        copy_action = menu.addAction("复制源目录路径")
+        copy_action = menu.addAction(tr("复制源目录路径"))
         copy_action.setEnabled(bool(source_dir) and paths != [])
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen == detail_action:
@@ -276,7 +278,7 @@ class InflightPage(QWidget):
         if record is None:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("未确认上传记录详情")
+        dialog.setWindowTitle(tr("未确认上传记录详情"))
         dialog.setMinimumSize(580, 420)
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(18, 18, 18, 18)
@@ -285,11 +287,7 @@ class InflightPage(QWidget):
         status = str(record.get("status", "")).upper()
         paths = self._item_paths(record)
         info = QLabel(
-            f"媒体类型：{_kind_label(record.get('kind', 'unknown'))} · "
-            f"状态：{self._status_text(status)}\n"
-            f"Telegram 目标：{self._target_text(record)}\n"
-            f"创建时间：{record.get('created_at', '—')} · 最后更新：{record.get('updated_at', '—')}\n"
-            f"源目录：{self._source_text(paths)}"
+            tr('媒体类型：{0} · 状态：{1}\nTelegram 目标：{2}\n创建时间：{3} · 最后更新：{4}\n源目录：{5}').format(_kind_label(record.get('kind', 'unknown')), self._status_text(status), self._target_text(record), record.get('created_at', '—'), record.get('updated_at', '—'), self._source_text(paths))
         )
         info.setWordWrap(True)
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -302,13 +300,13 @@ class InflightPage(QWidget):
             for entry in item_results
             if isinstance(entry, Mapping)
         }
-        state_labels = {"succeeded": "已送达", "failed": "失败", "pending": "待确认"}
+        state_labels = {"succeeded": tr("已送达"), "failed": tr("失败"), "pending": tr("待确认")}
         for idx, path_str in enumerate(paths):
             item_state = per_item_state.get(idx)
             suffix = f" [{state_labels.get(item_state, item_state)}]" if item_state else ""
             files_list.addItem(f"{idx + 1}. {path_str}{suffix}")
         if not paths:
-            files_list.addItem("（无文件明细：旧版记录或记录已损坏）")
+            files_list.addItem(tr("（无文件明细：旧版记录或记录已损坏）"))
         layout.addWidget(files_list, 1)
 
         err_text = str(record.get("error", "") or "")
@@ -320,7 +318,7 @@ class InflightPage(QWidget):
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         if paths and existing_directory_for(paths[0]) is not None:
-            open_btn = buttons.addButton("打开所在目录", QDialogButtonBox.ButtonRole.ActionRole)
+            open_btn = buttons.addButton(tr("打开所在目录"), QDialogButtonBox.ButtonRole.ActionRole)
             open_btn.clicked.connect(lambda: open_in_file_manager(paths[0]))
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -331,52 +329,46 @@ class InflightPage(QWidget):
             return
         record = self._selected_record()
         if record is None:
-            QMessageBox.information(self, "请选择记录", "请先选择一条未确认上传记录。")
+            QMessageBox.information(self, tr("请选择记录"), tr("请先选择一条未确认上传记录。"))
             return
         status = str(record.get("status", "")).upper()
         if status == "CORRUPT":
             QMessageBox.warning(
                 self,
-                "记录损坏",
-                f"这条记录无法安全处理，文件已保留：\n{record.get('journal_path', '')}",
+                tr("记录损坏"),
+                tr('这条记录无法安全处理，文件已保留：\n{0}').format(record.get('journal_path', '')),
             )
             return
         if not sent and status == "CONFIRMED":
             return
         action = (
-            "修复本地断点并清理保护记录"
+            tr("修复本地断点并清理保护记录")
             if status == "CONFIRMED"
-            else "标记为 Telegram 已发送"
+            else tr("标记为 Telegram 已发送")
             if sent
-            else "允许下次重新发送"
+            else tr("允许下次重新发送")
         )
         target = self._target_text(record)
         summary = self._summary(record)
         paths = self._item_paths(record)
         message = (
-            f"将{action}：\n"
-            f"文件/Album：{summary}\n"
-            f"状态：{self._status_text(status)}\n"
-            f"源文件：{self._source_text(paths)}\n"
-            f"文件数量：{len(paths) if paths else '未知'}\n"
-            f"Telegram 目标：{target}\n\n"
-            "请确认你已经核对 Telegram 中的目标和整个 Album。"
+            tr('将{0}：\n文件/Album：{1}\n状态：{2}\n源文件：{3}\n文件数量：{4}\nTelegram 目标：{5}\n\n请确认你已经核对 Telegram 中的目标和整个 Album。').format(action, summary, self._status_text(status), self._source_text(paths), len(paths) if paths else tr('未知'), target)
         )
         if not sent:
-            message += "\n\n下次上传将跳过日志中已确认成功的文件。请确认其余文件可以重新上传。"
+            message += tr("\n\n下次上传将跳过日志中已确认成功的文件。请确认其余文件可以重新上传。")
             if record.get("succeeded_ids") and not record.get("item_results"):
-                message += "\n旧日志无法区分已发送的文件时会保留原始保护记录。"
+                message += tr("\n旧日志无法区分已发送的文件时会保留原始保护记录。")
         if sent and target.startswith("⚠"):
             message += (
-                "\n\n这是一条旧版未记录 Telegram 目标的上传记录。"
+                tr("\n\n这是一条旧版未记录 Telegram 目标的上传记录。"
                 "\n程序无法确认它当时发送到哪个群组/Topic/频道。"
                 "\n\n只有在你确认“当前配置的 Telegram 目标”就是当时发送该 Album 的目标时，"
                 "才能选择“已发送”。"
-                "\n\n如果目标不一致，请不要确认已发送。"
+                "\n\n如果目标不一致，请不要确认已发送。")
             )
         answer = QMessageBox.warning(
             self,
-            "确认人工处理",
+            tr("确认人工处理"),
             message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -395,8 +387,8 @@ class InflightPage(QWidget):
         except Exception as exc:
             self.table.setRowCount(0)
             self.record_count = None
-            self.header.set_subtitle("当前无法确认是否有待核对记录。")
-            self.read_error.set_text("读取未确认记录失败", str(exc) or type(exc).__name__)
+            self.header.set_subtitle(tr("当前无法确认是否有待核对记录。"))
+            self.read_error.set_text(tr("读取未确认记录失败"), str(exc) or type(exc).__name__)
             self.table_stack.setCurrentWidget(self.read_error)
             self._update_actions()
             self.records_changed.emit(None)
@@ -414,7 +406,7 @@ class InflightPage(QWidget):
                 record.get("updated_at", ""),
                 self._target_text(record),
                 self._source_text(paths),
-                len(paths) if paths else "未知",
+                len(paths) if paths else tr("未知"),
                 record.get("error", ""),
             ]
             for column, value in enumerate(values):
@@ -433,8 +425,8 @@ class InflightPage(QWidget):
         self._update_actions()
         self.record_count = len(records)
         self.header.set_subtitle(
-            f"当前有 {len(records)} 条未确认记录。处理“已发送”前必须先核对 Telegram。"
-            if records else "没有未确认上传记录。"
+            tr('当前有 {0} 条未确认记录。处理“已发送”前必须先核对 Telegram。').format(len(records))
+            if records else tr("没有未确认上传记录。")
         )
         self.records_changed.emit(self.record_count)
 

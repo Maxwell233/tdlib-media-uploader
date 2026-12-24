@@ -1,4 +1,6 @@
 """Snapshot contract between media preparation and asynchronous transport."""
+
+from ..i18n import tr
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
@@ -34,7 +36,7 @@ def capture_prepared_media(items, contents):
         try:
             stat = path.stat()
         except OSError as exc:
-            raise SourceChanged(f"准备后的文件不可读取，请重新扫描：{path}") from exc
+            raise SourceChanged(tr('准备后的文件不可读取，请重新扫描：{0}').format(path)) from exc
         artifacts.append((path, stat.st_size, stat.st_mtime_ns))
     result = PreparedMedia(sources, tuple(artifacts))
     result.validate()

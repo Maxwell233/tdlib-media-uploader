@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -44,7 +46,7 @@ class GeneralPanel(SettingsPanel):
         layout.setSpacing(16)
 
         # 1. Media Directories Card
-        dir_card, dir_layout = self.create_card("默认媒体目录")
+        dir_card, dir_layout = self.create_card(tr("默认媒体目录"))
         dir_form = QFormLayout()
         dir_form.setSpacing(10)
 
@@ -56,18 +58,18 @@ class GeneralPanel(SettingsPanel):
             row = QHBoxLayout()
             row.setSpacing(8)
             row.addWidget(line_edit, 1)
-            btn = QPushButton("选择")
+            btn = QPushButton(tr("选择"))
             btn.setObjectName("secondaryButton")
             set_themed_icon(btn, "folder")
-            btn.clicked.connect(lambda: self._browse_dir(line_edit, f"选择{label}"))
+            btn.clicked.connect(lambda: self._browse_dir(line_edit, tr('选择{0}').format(label)))
             row.addWidget(btn)
             dir_form.addRow(label, row)
 
-        dir_row("视频目录", self.video_dir)
-        dir_row("图片目录", self.image_dir)
-        dir_row("混合目录", self.mixed_dir)
+        dir_row(tr("视频目录"), self.video_dir)
+        dir_row(tr("图片目录"), self.image_dir)
+        dir_row(tr("混合目录"), self.mixed_dir)
 
-        dir_hint = QLabel("在上传工作台中点击“选择目录”也会实时更新并使用这些默认路径。")
+        dir_hint = QLabel(tr("在上传工作台中点击“选择目录”也会实时更新并使用这些默认路径。"))
         dir_hint.setObjectName("mutedLabel")
         dir_hint.setWordWrap(True)
         dir_layout.addLayout(dir_form)
@@ -75,41 +77,41 @@ class GeneralPanel(SettingsPanel):
         layout.addWidget(dir_card)
 
         # 2. Local Staging Card
-        stage_card, stage_layout = self.create_card("本地暂存（适合网络共享盘 / SMB / NAS）")
+        stage_card, stage_layout = self.create_card(tr("本地暂存（适合网络共享盘 / SMB / NAS）"))
         stage_form = QFormLayout()
         stage_form.setSpacing(10)
 
         self.staging_mode = QComboBox()
-        self.staging_mode.addItem("关闭（直接读取源文件）", "off")
-        self.staging_mode.addItem("仅网络盘", "network")
-        self.staging_mode.addItem("所有文件", "always")
-        stage_form.addRow("暂存模式", self.staging_mode)
+        self.staging_mode.addItem(tr("关闭（直接读取源文件）"), "off")
+        self.staging_mode.addItem(tr("仅网络盘"), "network")
+        self.staging_mode.addItem(tr("所有文件"), "always")
+        stage_form.addRow(tr("暂存模式"), self.staging_mode)
 
         self.staging_dir = QLineEdit()
         stage_dir_row = QHBoxLayout()
         stage_dir_row.setSpacing(8)
         stage_dir_row.addWidget(self.staging_dir, 1)
-        browse_stage_btn = QPushButton("选择")
+        browse_stage_btn = QPushButton(tr("选择"))
         browse_stage_btn.setObjectName("secondaryButton")
         set_themed_icon(browse_stage_btn, "folder")
-        browse_stage_btn.clicked.connect(lambda: self._browse_dir(self.staging_dir, "选择暂存目录"))
+        browse_stage_btn.clicked.connect(lambda: self._browse_dir(self.staging_dir, tr("选择暂存目录")))
         stage_dir_row.addWidget(browse_stage_btn)
-        stage_form.addRow("暂存目录", stage_dir_row)
+        stage_form.addRow(tr("暂存目录"), stage_dir_row)
 
-        self.staging_cleanup_on_start = QCheckBox("启动时清理过期暂存文件")
-        stage_form.addRow("启动清理", self.staging_cleanup_on_start)
+        self.staging_cleanup_on_start = QCheckBox(tr("启动时清理过期暂存文件"))
+        stage_form.addRow(tr("启动清理"), self.staging_cleanup_on_start)
 
         self.staging_cleanup_days = QSpinBox()
         self.staging_cleanup_days.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.staging_cleanup_days.setRange(0, 3650)
-        self.staging_cleanup_days.setSuffix(" 天")
-        stage_form.addRow("保留时间", self.staging_cleanup_days)
+        self.staging_cleanup_days.setSuffix(tr(" 天"))
+        stage_form.addRow(tr("保留时间"), self.staging_cleanup_days)
 
-        self.staging_cleanup_after_success = QCheckBox("Album 确认成功后删除暂存副本")
-        stage_form.addRow("成功清理", self.staging_cleanup_after_success)
+        self.staging_cleanup_after_success = QCheckBox(tr("Album 确认成功后删除暂存副本"))
+        stage_form.addRow(tr("成功清理"), self.staging_cleanup_after_success)
 
         stage_hint = QLabel(
-            "启用暂存后，发送前会把源文件复制到本地暂存目录，防止网络盘波动中断；断点仍以原始路径为准。"
+            tr("启用暂存后，发送前会把源文件复制到本地暂存目录，防止网络盘波动中断；断点仍以原始路径为准。")
         )
         stage_hint.setObjectName("mutedLabel")
         stage_hint.setWordWrap(True)

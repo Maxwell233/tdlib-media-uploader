@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from concurrent.futures import wait
 from dataclasses import replace
 import threading
@@ -75,7 +77,7 @@ class _PrefetchCancelToken:
 
     def raise_if_cancelled(self) -> None:
         if self.is_cancelled():
-            raise CancellationRequested("后台预取已取消")
+            raise CancellationRequested(tr("后台预取已取消"))
 
 
 

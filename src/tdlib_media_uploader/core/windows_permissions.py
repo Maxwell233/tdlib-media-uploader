@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import json
 import os
 from pathlib import Path
@@ -33,8 +35,8 @@ $readers = @($acl.GetAccessRules($true, $true, [System.Security.Principal.Securi
 } | ConvertTo-Json -Compress
 """
 
-_SCOPE = "仅检查 data 目录的读取授权，不扫描子文件或更改权限。"
-_UNAVAILABLE = PermissionDiagnostic("muted", "无法检查", _SCOPE)
+_SCOPE = tr("仅检查 data 目录的读取授权，不扫描子文件或更改权限。")
+_UNAVAILABLE = PermissionDiagnostic("muted", tr("无法检查"), _SCOPE)
 
 
 def check_data_directory_permissions(directory: Path) -> PermissionDiagnostic:
@@ -46,7 +48,7 @@ def check_data_directory_permissions(directory: Path) -> PermissionDiagnostic:
     """
 
     if sys.platform != "win32":
-        return PermissionDiagnostic("muted", "不适用", "Windows 目录权限检测")
+        return PermissionDiagnostic("muted", tr("不适用"), tr("Windows 目录权限检测"))
     environment = os.environ.copy()
     environment["TDLIB_DATA_PERMISSION_PATH"] = str(Path(directory).absolute())
     powershell = Path(environment.get("SystemRoot", r"C:\Windows")) / (
@@ -68,13 +70,13 @@ def check_data_directory_permissions(directory: Path) -> PermissionDiagnostic:
         other_readers = set(readers) - trusted
         if acl["has_dacl"] is False or other_readers:
             return PermissionDiagnostic(
-                "warn", "有其他账户的读取授权",
-                "可在 data 文件夹的“属性 → 安全”中检查，或将便携版放到个人用户目录。" + _SCOPE,
+                "warn", tr("有其他账户的读取授权"),
+                tr("可在 data 文件夹的“属性 → 安全”中检查，或将便携版放到个人用户目录。") + _SCOPE,
             )
         if acl["has_dacl"] is not True or not readers:
             return _UNAVAILABLE
         return PermissionDiagnostic(
-            "ok", "目录读取授权受限", "读取授权仅涉及当前账户、系统或管理员。" + _SCOPE,
+            "ok", tr("目录读取授权受限"), tr("读取授权仅涉及当前账户、系统或管理员。") + _SCOPE,
         )
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return _UNAVAILABLE

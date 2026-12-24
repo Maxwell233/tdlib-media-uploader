@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import json
 import os
 import threading
@@ -58,7 +60,7 @@ class UploadState:
     ):
         normalized_kind = str(kind).strip().lower()
         if normalized_kind not in {"video", "image", "mixed"}:
-            raise ValueError(f"未知媒体类型：{kind}")
+            raise ValueError(tr('未知媒体类型：{0}').format(kind))
         self.kind = normalized_kind
         self.source_root = Path(source_root)
         self.snapshot_provider = snapshot_provider
@@ -93,7 +95,7 @@ class UploadState:
     def _validate_checkpoint(self, data):
         expected = self._new()
         if any(data.get(k) != expected[k] for k in ("kind", "version", "source_root", "target")):
-            raise LegacyCheckpointError(f"断点的来源、类型或目标不匹配：{self.path}")
+            raise LegacyCheckpointError(tr('断点的来源、类型或目标不匹配：{0}').format(self.path))
         for key, row in data.get("completed", {}).items():
             if isinstance(row, dict):
                 path, size, stamp = (row.get(k) for k in ("relative_path", "size", "mtime_ns"))
@@ -101,7 +103,7 @@ class UploadState:
                         and type(stamp) is int
                         and sha256(snapshot_identity(path, size, stamp).encode()).hexdigest() == key):
                     continue
-            raise LegacyCheckpointError(f"上传断点损坏，请先核对：{self.path} / {key}")
+            raise LegacyCheckpointError(tr('上传断点损坏，请先核对：{0} / {1}').format(self.path, key))
         return data
 
     def _new(self):
@@ -124,11 +126,11 @@ class UploadState:
                 self._save(data)
             return data
         except (OSError, ValueError, TypeError) as exc:
-            raise RuntimeError(f"断点文件读取失败：{self.path}\n{exc}") from exc
+            raise RuntimeError(tr('断点文件读取失败：{0}\n{1}').format(self.path, exc)) from exc
         if not isinstance(data, dict) or data.get("version") != self.VERSION:
-            raise RuntimeError(f"V1.9 断点文件版本不兼容：{self.path}")
+            raise RuntimeError(tr('V1.9 断点文件版本不兼容：{0}').format(self.path))
         if not isinstance(data.get("completed", {}), dict):
-            raise RuntimeError(f"断点文件格式不兼容：{self.path}")
+            raise RuntimeError(tr('断点文件格式不兼容：{0}').format(self.path))
         data.setdefault("completed", {})
         return self._validate_checkpoint(data)
 
@@ -143,13 +145,13 @@ class UploadState:
                 except FileNotFoundError:
                     continue
                 except (OSError, ValueError, TypeError) as exc:
-                    raise LegacyCheckpointError(f"断点文件读取失败：{candidate}\n{exc}") from exc
+                    raise LegacyCheckpointError(tr('断点文件读取失败：{0}\n{1}').format(candidate, exc)) from exc
                 expected = self._new()
                 if (not isinstance(raw, dict) or not isinstance(raw.get("completed", {}), dict)
                         or any(raw.get(field) != expected[field] for field in (
                             "version", "kind", "source_root", "target"
                         ))):
-                    raise LegacyCheckpointError(f"V1.9 断点文件格式不兼容：{candidate}")
+                    raise LegacyCheckpointError(tr('V1.9 断点文件格式不兼容：{0}').format(candidate))
                 self._validate_checkpoint(raw)
                 self._store_records(connection, raw.get("completed", {}), metadata=raw)
                 break
@@ -210,7 +212,7 @@ class UploadState:
         path = Path(item["path"] if item else item_or_path)
         values = snapshot or _snapshot_for_item(item, path, self.snapshot_provider)
         if values is None:
-            raise OSError(f"文件暂时不可读取：{path}")
+            raise OSError(tr('文件暂时不可读取：{0}').format(path))
         signature = media_file_signature(path, root=self.source_root, snapshot=values)
         if "\\" in str(path) and hasattr(self, "data"):
             relative = relative_media_path(path, self.source_root)
@@ -220,7 +222,7 @@ class UploadState:
                 )
                 completed = self.data["completed"]
                 if signature not in completed and legacy in completed and not completed[legacy].get("native_path"):
-                    raise LegacyCheckpointError(f"旧断点路径存在歧义，请核对后重置：{path}")
+                    raise LegacyCheckpointError(tr('旧断点路径存在歧义，请核对后重置：{0}').format(path))
         return signature
 
     def is_completed(self, item_or_path) -> bool:
@@ -240,7 +242,7 @@ class UploadState:
             path = Path(item["path"])
             snapshot = _snapshot_for_item(item, path, self.snapshot_provider)
             if snapshot is None:
-                raise RuntimeError(f"上传完成但无法记录{self.kind}断点：{path}")
+                raise RuntimeError(tr('上传完成但无法记录{0}断点：{1}').format(self.kind, path))
             signature = self.signature(item, snapshot)
             record = {
                 "relative_path": relative_media_path(path, self.source_root),

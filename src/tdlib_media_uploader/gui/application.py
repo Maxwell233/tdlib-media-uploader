@@ -8,6 +8,8 @@ application window.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import sys
 from typing import Callable
 
@@ -34,13 +36,23 @@ def main() -> int:
 
     if not getattr(sys, "frozen", False):
         print(
-            "此应用仅支持从发布包运行，请从 GitHub Releases 下载对应平台的程序包。",
+            tr("此应用仅支持从发布包运行，请从 GitHub Releases 下载对应平台的程序包。"),
             file=sys.stderr,
         )
         return 2
 
+    # Several display tables are initialized when main_window is imported.
+    from ..i18n import select_language
+    from .preferences import UiPreferences
+
+    preference = UiPreferences().language
     if "--self-test" in sys.argv[1:]:
+        import locale
+        select_language(preference, locale.getlocale()[0] or "en")
         return run_self_test()
+
+    from PySide6.QtCore import QLocale
+    select_language(preference, QLocale.system().name())
     return _load_root_main()()
 
 

@@ -12,6 +12,8 @@ Public names (``THEME``, ``Palette``, ``DARK_PALETTE``, ``LIGHT_PALETTE``,
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import sys
 from typing import NamedTuple
 
@@ -1229,26 +1231,26 @@ def build_stylesheet(palette: Palette | str = THEME) -> str:
 # Status mapping
 # --------------------------------------------------------------------------
 _DANGER_KEYS = {
-    "FAILED", "CORRUPT", "DANGER", "ERROR", "失败", "损坏的上传记录", "停止/失败",
+    "FAILED", "CORRUPT", "DANGER", "ERROR", tr("失败"), tr("损坏的上传记录"), tr("停止/失败"),
 }
 _WARNING_KEYS = {
     "PARTIAL", "DEFERRED", "UNKNOWN", "INTERRUPTED", "NEEDS_REVIEW",
     "PREPARED", "SUBMITTED", "WARNING",
-    "部分完成", "暂缓", "待核对", "已中断", "待确认 / 尚未完成发送",
-    "已提交 / 等待确认", "未确认 / 禁止自动重试", "Telegram 已确认 / 本地断点待修复",
+    tr("部分完成"), tr("暂缓"), tr("待核对"), tr("已中断"), tr("待确认 / 尚未完成发送"),
+    tr("已提交 / 等待确认"), tr("未确认 / 禁止自动重试"), tr("Telegram 已确认 / 本地断点待修复"),
 }
-_ACTIVE_KEYS = {"RUNNING", "PREPARING", "INFO", "上传中", "准备中", "待上传"}
-_MUTED_KEYS = {"SKIPPED", "MUTED", "已跳过"}
-_PENDING_KEYS = {"PENDING", "等待中", "等待验证"}
-_SUCCESS_KEYS = {"COMPLETED", "CONFIRMED", "SUCCESS", "已完成", "成功"}
+_ACTIVE_KEYS = {"RUNNING", "PREPARING", "INFO", tr("上传中"), tr("准备中"), tr("待上传")}
+_MUTED_KEYS = {"SKIPPED", "MUTED", tr("已跳过")}
+_PENDING_KEYS = {"PENDING", tr("等待中"), tr("等待验证")}
+_SUCCESS_KEYS = {"COMPLETED", "CONFIRMED", "SUCCESS", tr("已完成"), tr("成功")}
 
 
 def status_tone(status: str) -> str:
     """Classify a status label into ``success`` / ``warning`` / ``danger`` / ``active`` / ``muted`` / ``pending``."""
     key = str(status or "").strip()
-    if key.endswith(" · 已排除"):
-        base = key[: -len(" · 已排除")].strip()
-        if base == "待上传":
+    if key.endswith(tr(" · 已排除")):
+        base = key[: -len(tr(" · 已排除"))].strip()
+        if base == tr("待上传"):
             return "muted"
         key = base
     upper = key.upper()
@@ -1256,7 +1258,7 @@ def status_tone(status: str) -> str:
         return "success"
     if upper in _DANGER_KEYS or key in _DANGER_KEYS:
         return "danger"
-    if upper in _WARNING_KEYS or key in _WARNING_KEYS or key.startswith("冷却中"):
+    if upper in _WARNING_KEYS or key in _WARNING_KEYS or key.startswith(tr("冷却中")):
         return "warning"
     if upper in _ACTIVE_KEYS or key in _ACTIVE_KEYS:
         return "active"
@@ -1334,7 +1336,7 @@ def __getattr__(name: str):
 
 
 __all__ = [
-    "APP_STYLE",
+    "APP_STYLE",  # noqa: F822 - lazy compatibility export via __getattr__
     "CONTROL_HEIGHT",
     "DARK_PALETTE",
     "DynamicTheme",

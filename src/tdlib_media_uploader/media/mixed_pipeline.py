@@ -10,6 +10,8 @@ checkpoint finalization. Mixed Albums retain per-item error isolation.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import stat
 from pathlib import Path
 
@@ -66,7 +68,7 @@ def _validate_extensions() -> None:
     if overlap:
         values = ", ".join(sorted(overlap))
         raise RuntimeError(
-            f"混合上传的图片和视频扩展名冲突：{values}。请在 [image]/[video] 中移除重复扩展名。"
+            tr('混合上传的图片和视频扩展名冲突：{0}。请在 [image]/[video] 中移除重复扩展名。').format(values)
         )
 
 
@@ -98,7 +100,7 @@ def file_signature(path: Path, snapshot=None) -> str:
     if snapshot is None:
         snapshot = file_snapshot(path)
     if snapshot is None:
-        raise OSError(f"文件暂时不可读取：{path}")
+        raise OSError(tr('文件暂时不可读取：{0}').format(path))
     return media_file_signature(path, root=pipeline_config(cfg).MIXED_DIR, snapshot=snapshot)
 
 
@@ -122,7 +124,7 @@ def _item_for_path(path: Path, group_name: str, snapshot=None) -> dict | None:
         return None
     snapshot = snapshot or file_snapshot(path)
     if snapshot is None:
-        runtime["LAST_SCAN_ERRORS"].append(f"{path}: 文件暂时不可读取或为空")
+        runtime["LAST_SCAN_ERRORS"].append(tr('{0}: 文件暂时不可读取或为空').format(path))
         return None
     size, mtime_ns = snapshot
     limit = config.VIDEO_MAX_BYTES if media_kind == "video" else config.IMAGE_MAX_BYTES
@@ -143,9 +145,7 @@ def _item_for_path(path: Path, group_name: str, snapshot=None) -> dict | None:
             ),
             "media_kind": media_kind,
             "reason": (
-                f"源文件大小 {format_size(size)} 超过 Telegram "
-                f"{'视频' if media_kind == 'video' else 'Photo'} 上限 {limit_label}；"
-                f"上传前将按{'转封装后的输出' if media_kind == 'video' else '规范化后的输出'}大小复核"
+                tr('源文件大小 {0} 超过 Telegram {1} 上限 {2}；上传前将按{3}大小复核').format(format_size(size), tr('视频') if media_kind == 'video' else 'Photo', limit_label, tr('转封装后的输出') if media_kind == 'video' else tr('规范化后的输出'))
             ),
         })
     return {
@@ -175,7 +175,7 @@ def _group_items(group_path: Path, group_name: str, cancel_event=None) -> list[d
     runtime["LAST_SCAN_ERRORS"].extend(scan_result.errors)
     runtime["LAST_SCAN_WARNINGS"].extend(scan_result.warnings)
     if scan_result.cancelled:
-        runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+        runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
         return []
     candidates = scan_result.paths
     snapshots = getattr(scan_result, "snapshots", {})
@@ -188,7 +188,7 @@ def _group_items(group_path: Path, group_name: str, cancel_event=None) -> list[d
         if item is not None:
             items.append(item)
     if cancel_event is not None and cancel_event.is_set():
-        runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+        runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
         return []
     sort_mode = str(getattr(config, "MIXED_SORT_MODE", "name")).strip().lower()
     def item_mtime(item):
@@ -222,7 +222,7 @@ def scan_mixed_groups(cancel_event=None) -> list[dict]:
             cancel_event=cancel_event,
         )
     except TimeoutError:
-        runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+        runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
         return []
     groups = []
     directories = []
@@ -238,7 +238,7 @@ def scan_mixed_groups(cancel_event=None) -> list[dict]:
             cancel_event=cancel_event,
         ):
             if cancel_event is not None and cancel_event.is_set():
-                runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+                runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
                 break
             try:
                 info = retry_fs_operation(
@@ -250,7 +250,7 @@ def scan_mixed_groups(cancel_event=None) -> list[dict]:
                 )
                 if stat.S_ISDIR(info.st_mode):
                     if is_link_or_junction(entry):
-                        runtime["LAST_SCAN_WARNINGS"].append(f"跳过符号链接或 junction：{entry.path}")
+                        runtime["LAST_SCAN_WARNINGS"].append(tr('跳过符号链接或 junction：{0}').format(entry.path))
                         continue
                     directories.append(Path(entry.path))
                 elif stat.S_ISREG(info.st_mode) and _kind_for(Path(entry.path)):
@@ -258,7 +258,7 @@ def scan_mixed_groups(cancel_event=None) -> list[dict]:
             except OSError as exc:
                 runtime["LAST_SCAN_ERRORS"].append(f"{entry.path}: {exc}")
     except TimeoutError:
-        runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+        runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
     except OSError as exc:
         # Keep groups discovered before an iterator failure.  A reconnecting
         # network share must not discard the portion we already enumerated or
@@ -360,27 +360,26 @@ def preflight_mixed(items, ui=None, cancel_event=None, *, executor=None) -> list
                 )
                 if snapshot[0] > config.VIDEO_MAX_BYTES and not video_core.can_remux_video(path, info=v_info):
                     raise VideoSizeLimitError(
-                        f"文件大小 {format_size(snapshot[0])} 超过 Telegram 视频上限 "
-                        f"{video_core.video_limit_text(config.VIDEO_MAX_BYTES)}"
+                        tr('文件大小 {0} 超过 Telegram 视频上限 {1}').format(format_size(snapshot[0]), video_core.video_limit_text(config.VIDEO_MAX_BYTES))
                     )
                 if getattr(v_info, "compatibility", "native") not in {"native", "legacy"}:
                     policy = getattr(config, "VIDEO_COMPATIBILITY_POLICY", "remux")
                     if getattr(v_info, "compatibility", "") == "remux":
                         if policy == "original":
                             raise RuntimeError(
-                                f"视频格式为 {v_info.container.upper()}，当前策略配置为 original（仅允许原生格式），已跳过：{path.name}"
+                                tr('视频格式为 {0}，当前策略配置为 original（仅允许原生格式），已跳过：{1}').format(v_info.container.upper(), path.name)
                             )
                     else:
                         from .video_probe import VideoMediaInfo, format_unsupported_reason
                         raise RuntimeError(
                             format_unsupported_reason(path, v_info)
                             if isinstance(v_info, VideoMediaInfo)
-                            else f"当前编码不在直接 Telegram Video 支持范围内，已跳过：{path.name}"
+                            else tr('当前编码不在直接 Telegram Video 支持范围内，已跳过：{0}').format(path.name)
                         )
             else:
                 img_info = image_core.cached_image_probe(path)
                 if img_info.animated:
-                    raise RuntimeError(f"检测到动画图片，不会自动转换为静态 Photo：{path.name}")
+                    raise RuntimeError(tr('检测到动画图片，不会自动转换为静态 Photo：{0}').format(path.name))
                 extreme_aspect_policy = getattr(config, "IMAGE_EXTREME_ASPECT_POLICY", "pad")
                 if img_info.needs_aspect_fix and extreme_aspect_policy == "skip":
                     from .image_probe import TELEGRAM_PHOTO_MAX_ASPECT_RATIO
@@ -390,11 +389,11 @@ def preflight_mixed(items, ui=None, cancel_event=None, *, executor=None) -> list
                         else 0.0
                     )
                     raise RuntimeError(
-                        f"图片长宽比（{ratio:.2f}）超过限制 {TELEGRAM_PHOTO_MAX_ASPECT_RATIO}，且配置为跳过：{path.name}"
+                        tr('图片长宽比（{0}）超过限制 {1}，且配置为跳过：{2}').format(f'{ratio:.2f}', TELEGRAM_PHOTO_MAX_ASPECT_RATIO, path.name)
                     )
             return None
         except TimeoutError as exc:
-            if (cancel_event is not None and cancel_event.is_set()) or "取消" in str(exc) or "cancelled" in str(exc).lower():
+            if (cancel_event is not None and cancel_event.is_set()) or tr("取消") in str(exc) or "cancelled" in str(exc).lower():
                 raise
             readiness_record = _readiness_record(exc)
             record = {
@@ -411,11 +410,11 @@ def preflight_mixed(items, ui=None, cancel_event=None, *, executor=None) -> list
             return record
         except Exception as exc:
             if cancel_event is not None and cancel_event.is_set():
-                raise TimeoutError("混合预检已取消")
+                raise TimeoutError(tr("混合预检已取消")) from exc
             text = str(exc)
             category = (
                 "size" if isinstance(exc, VideoSizeLimitError)
-                else "unsupported" if "不在直接 Telegram Video 支持范围内" in text or "已跳过" in text
+                else "unsupported" if tr("不在直接 Telegram Video 支持范围内") in text or tr("已跳过") in text
                 else "deferred" if _deferred(exc)
                 else "unreadable"
             )
@@ -436,13 +435,13 @@ def preflight_mixed(items, ui=None, cancel_event=None, *, executor=None) -> list
         1,
     ):
         if cancel_event is not None and cancel_event.is_set():
-            raise TimeoutError("混合预检已取消")
+            raise TimeoutError(tr("混合预检已取消"))
         if result:
             skipped.append(result)
-            target.warning(f"跳过无法读取的混合媒体：{relative_name(result['path'])}")
-            target.log(f"跳过混合媒体详情：{result['path']}\n原因：{result['reason']}")
+            target.warning(tr('跳过无法读取的混合媒体：{0}').format(relative_name(result['path'])))
+            target.log(tr('跳过混合媒体详情：{0}\n原因：{1}').format(result['path'], result['reason']))
         if getattr(config, "MIXED_VERIFY_MEDIA", False):
-            target.info(f"预检混合媒体 {index}/{len(items)} · {Path(items[index - 1]['path']).name}")
+            target.info(tr('预检混合媒体 {0}/{1} · {2}').format(index, len(items), Path(items[index - 1]['path']).name))
     return skipped
 
 
@@ -503,7 +502,7 @@ def build_mixed_contents(
     def build(item):
         media_kind = item.get("media_kind")
         if media_kind not in {"video", "image"}:
-            raise ValueError(f"未知混合媒体类型：{media_kind!r}")
+            raise ValueError(tr('未知混合媒体类型：{0}').format(f'{media_kind!r}'))
         try:
             if media_kind == "video":
                 video_kwargs = {}
@@ -557,8 +556,8 @@ def build_mixed_contents(
         if record:
             skipped.append(record)
             path = record["path"]
-            target.warning(f"跳过上传前无法读取的混合媒体：{relative_name(path)}")
-            target.log(f"跳过混合媒体详情：{path}\n原因：{record['reason']}")
+            target.warning(tr('跳过上传前无法读取的混合媒体：{0}').format(relative_name(path)))
+            target.log(tr('跳过混合媒体详情：{0}\n原因：{1}').format(path, record['reason']))
         else:
             if not contents:
                 content = {**content, "caption": formatted_text(caption)}

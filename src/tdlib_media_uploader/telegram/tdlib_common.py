@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import getpass
 import json
 import math
@@ -16,6 +18,8 @@ from pathlib import Path
 
 import tdjson
 
+from .validation import (InvalidTDLibInputPayload as InvalidTDLibInputPayload,
+                         _safe_payload_summary, _iter_local_input_paths, validate_input_message_contents)
 from ..config import loader as cfg
 from ..core.compat import call_supported
 from ..core.identity import validate_send_target
@@ -52,12 +56,9 @@ class TDLibCancelled(RuntimeError):
 
 class TDLibSessionClosed(ConnectionError):
     def __init__(self, *, submitted: bool):
-        super().__init__("Telegram 会话已关闭")
+        super().__init__(tr("Telegram 会话已关闭"))
         self.submitted = submitted
 
-
-class InvalidTDLibInputPayload(ValueError):
-    """A generated InputMessageContent does not match TDLib's schema."""
 
 
 class UploadUnknownError(RuntimeError):
@@ -99,7 +100,7 @@ def _send_failure_summary(result) -> str:
             error = detail.get("error")
             if error:
                 values.append(
-                    f"消息 {message_id}: {error}" if message_id is not None else str(error)
+                    tr('消息 {0}: {1}').format(message_id, error) if message_id is not None else str(error)
                 )
         elif detail:
             values.append(str(detail))
@@ -111,295 +112,6 @@ def _send_failure_summary(result) -> str:
 def formatted_text(text: str = "") -> dict:
     return {"@type": "formattedText", "text": text, "entities": []}
 
-
-_TDLIB_INPUT_FILE_TYPES = frozenset(
-    {
-        "inputFileLocal",
-        "inputFileId",
-        "inputFileRemote",
-        "inputFileGenerated",
-    }
-)
-
-
-def _safe_payload_summary(value, *, _depth: int = 0):
-    """Return a bounded, secret-free summary suitable for application logs."""
-
-    if _depth > 8:
-        return "<nested payload truncated>"
-    if isinstance(value, dict):
-        result = {}
-        payload_type = value.get("@type")
-        if payload_type is not None:
-            result["@type"] = str(payload_type)
-        for key, nested in value.items():
-            if key == "@type":
-                continue
-            if key in {"path", "original_path", "conversion"}:
-                if isinstance(nested, (str, Path)):
-                    text = str(nested)
-                    if key == "path":
-                        try:
-                            source = Path(text)
-                            exists = source.is_file()
-                            result[key] = {
-                                "value": text,
-                                "exists": exists,
-                                "size": source.stat().st_size if exists else None,
-                            }
-                        except (OSError, TypeError, ValueError):
-                            result[key] = {"value": text, "exists": False, "size": None}
-                    else:
-                        result[key] = text
-                else:
-                    result[key] = repr(nested)
-            elif key == "caption" and isinstance(nested, dict):
-                text = nested.get("text", "")
-                result[key] = {
-                    "@type": nested.get("@type"),
-                    "length": len(str(text)) if text is not None else 0,
-                    "entities": len(nested.get("entities") or []),
-                }
-            elif isinstance(nested, (dict, list, tuple)):
-                result[key] = _safe_payload_summary(nested, _depth=_depth + 1)
-            elif isinstance(nested, (str, int, float, bool)) or nested is None:
-                result[key] = nested
-            else:
-                result[key] = repr(nested)
-        return result
-    if isinstance(value, (list, tuple)):
-        return [_safe_payload_summary(item, _depth=_depth + 1) for item in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    return repr(value)
-
-
-def _payload_source_label(items, index: int, content) -> str:
-    """Get a useful source filename without assuming a particular item shape."""
-
-    if isinstance(items, (list, tuple)) and index < len(items):
-        item = items[index]
-        raw = item.get("path") if isinstance(item, dict) else item
-        if raw:
-            return str(raw)
-    for raw_path in TDJsonClient._iter_local_input_paths(content):
-        if raw_path:
-            return str(raw_path)
-    return "<未提供源文件>"
-
-
-def _invalid_payload(
-    *,
-    index: int,
-    content_type: str,
-    source: str,
-    field: str,
-    actual,
-    content,
-) -> InvalidTDLibInputPayload:
-    summary = json.dumps(
-        _safe_payload_summary(content),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return InvalidTDLibInputPayload(
-        f"TDLib InputMessageContent 无效：content index={index + 1}, "
-        f"content_type={content_type or '<missing>'}, source={source}, "
-        f"field={field}, actual={actual!r}, summary={summary}"
-    )
-
-
-def _validate_input_file(
-    value,
-    *,
-    index: int,
-    content_type: str,
-    source: str,
-    field: str,
-    content,
-) -> None:
-    if not isinstance(value, dict):
-        raise _invalid_payload(
-            index=index,
-            content_type=content_type,
-            source=source,
-            field=field,
-            actual=value,
-            content=content,
-        )
-    file_type = value.get("@type")
-    if file_type not in _TDLIB_INPUT_FILE_TYPES:
-        raise _invalid_payload(
-            index=index,
-            content_type=content_type,
-            source=source,
-            field=f"{field}.@type",
-            actual=file_type,
-            content=content,
-        )
-    if file_type == "inputFileLocal":
-        path = value.get("path")
-        if not isinstance(path, (str, Path)) or not str(path).strip():
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{field}.path",
-                actual=path,
-                content=content,
-            )
-    elif file_type == "inputFileId":
-        file_id = value.get("id")
-        if isinstance(file_id, bool) or not isinstance(file_id, int):
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{field}.id",
-                actual=file_id,
-                content=content,
-            )
-    elif file_type == "inputFileRemote":
-        remote_id = value.get("id")
-        if not isinstance(remote_id, str) or not remote_id.strip():
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{field}.id",
-                actual=remote_id,
-                content=content,
-            )
-    elif file_type == "inputFileGenerated":
-        original_path = value.get("original_path")
-        conversion = value.get("conversion")
-        if not isinstance(original_path, str) or not original_path.strip():
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{field}.original_path",
-                actual=original_path,
-                content=content,
-            )
-        if not isinstance(conversion, str) or not conversion.strip():
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{field}.conversion",
-                actual=conversion,
-                content=content,
-            )
-
-
-def _validate_input_thumbnail(
-    value,
-    *,
-    index: int,
-    content_type: str,
-    source: str,
-    field: str,
-    content,
-) -> None:
-    if not isinstance(value, dict) or value.get("@type") != "inputThumbnail":
-        raise _invalid_payload(
-            index=index,
-            content_type=content_type,
-            source=source,
-            field=f"{field}.@type",
-            actual=value,
-            content=content,
-        )
-    _validate_input_file(
-        value.get("thumbnail"),
-        index=index,
-        content_type=content_type,
-        source=source,
-        field=f"{field}.thumbnail",
-        content=content,
-    )
-    for dimension in ("width", "height"):
-        raw = value.get(dimension)
-        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or raw < 0):
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{field}.{dimension}",
-                actual=raw,
-                content=content,
-            )
-
-
-def validate_input_message_contents(contents, *, items=None) -> None:
-    """Validate generated photo/video content before any journal/request.
-
-    This checks the TDLib object shape and required InputFile types.  Local
-    path existence is checked separately by ``_validate_local_input_paths`` so
-    a disappearing file keeps its more actionable FileNotFoundError and can be
-    diagnosed as a source race.
-    """
-
-    if not isinstance(contents, (list, tuple)) or not contents:
-        raise InvalidTDLibInputPayload(
-            "TDLib InputMessageContent 无效：contents 必须是非空列表"
-        )
-    for index, content in enumerate(contents):
-        content_type = content.get("@type") if isinstance(content, dict) else ""
-        source = _payload_source_label(items, index, content)
-        if content_type not in {"inputMessagePhoto", "inputMessageVideo"}:
-            raise _invalid_payload(
-                index=index,
-                content_type=str(content_type or ""),
-                source=source,
-                field="@type",
-                actual=content_type,
-                content=content,
-            )
-        media_field, media_type = (
-            ("photo", "inputPhoto") if content_type == "inputMessagePhoto" else ("video", "inputVideo")
-        )
-        media = content.get(media_field)
-        if not isinstance(media, dict) or media.get("@type") != media_type:
-            raise _invalid_payload(
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{media_field}.@type",
-                actual=media,
-                content=content,
-            )
-        _validate_input_file(
-            media.get(media_field),
-            index=index,
-            content_type=content_type,
-            source=source,
-            field=f"{media_field}.{media_field}",
-            content=content,
-        )
-        thumbnail = media.get("thumbnail")
-        if thumbnail is not None:
-            _validate_input_thumbnail(
-                thumbnail,
-                index=index,
-                content_type=content_type,
-                source=source,
-                field=f"{media_field}.thumbnail",
-                content=content,
-            )
-        if content_type == "inputMessageVideo":
-            cover = media.get("cover")
-            if cover is not None:
-                _validate_input_file(
-                    cover,
-                    index=index,
-                    content_type=content_type,
-                    source=source,
-                    field="video.cover",
-                    content=content,
-                )
 
 
 class HeadlessUI:
@@ -428,7 +140,7 @@ class HeadlessUI:
         self._write_log("ERROR", text)
 
     def target(self, chat_title, topic_name, chat_id, topic_id):
-        self._write_log("INFO", f"Telegram 目标：{chat_title} / {topic_name or '频道'} ({chat_id})")
+        self._write_log("INFO", tr('Telegram 目标：{0} / {1} ({2})').format(chat_title, topic_name or tr('频道'), chat_id))
 
     def album(self, *, kind, title, subtitle="", rows=None, album_key: str = ""):
         self._write_log("INFO", f"{title}\n{subtitle}".strip())
@@ -437,7 +149,7 @@ class HeadlessUI:
         pass
 
     def finish(self):
-        self._write_log("INFO", "当前媒体组处理结束")
+        self._write_log("INFO", tr("当前媒体组处理结束"))
 
     def prompt(self, text: str, *, password: bool = False):
         return getpass.getpass(text) if password else input(text)
@@ -485,7 +197,7 @@ class TDJsonClient:
 
     def __init__(self, ui, device_model: str, *, config=None):
         if TDJsonClient.unclosed_instance() is not None:
-            raise RuntimeError("上一个 TDLib 客户端尚未关闭，请稍后重试。")
+            raise RuntimeError(tr("上一个 TDLib 客户端尚未关闭，请稍后重试。"))
         from ..config.snapshot import snapshot_config
         self._config = snapshot_config(config if config is not None else cfg, immutable=True)
         self.ui = ui
@@ -509,11 +221,11 @@ class TDJsonClient:
             if isinstance(result, dict) and result.get("@type") == "error":
                 write_app_log(
                     "WARNING",
-                    f"TDLib 日志流配置失败：{result.get('message', result)}",
+                    tr('TDLib 日志流配置失败：{0}').format(result.get('message', result)),
                     source="tdlib",
                 )
         except Exception as exc:
-            write_exception("TDLib 日志流配置失败", exc, source="tdlib")
+            write_exception(tr("TDLib 日志流配置失败"), exc, source="tdlib")
 
         self.execute({
             "@type": "setLogVerbosityLevel",
@@ -551,7 +263,7 @@ class TDJsonClient:
         with self._lifecycle_lock:
             previous = TDJsonClient._active_client
             if previous is not None and not previous.closed_event.is_set():
-                raise RuntimeError("上一个 TDLib 客户端尚未关闭，请稍后重试。")
+                raise RuntimeError(tr("上一个 TDLib 客户端尚未关闭，请稍后重试。"))
             self.client_id = tdjson.td_create_client_id()
             TDJsonClient._active_client = self
             self.receiver_thread.start()
@@ -643,7 +355,7 @@ class TDJsonClient:
         }, preliminary_generation=generation, cancel_token=cancel_token)
         if (response.get("@type") != "file" or type(response.get("id")) is not int
                 or response["id"] <= 0):
-            raise RuntimeError("TDLib 未返回有效的预上传文件 ID")
+            raise RuntimeError(tr("TDLib 未返回有效的预上传文件 ID"))
         return response
 
     def preliminary_file_status(self, file_id, *, timeout=None, generation=None, cancel_token=None):
@@ -677,7 +389,7 @@ class TDJsonClient:
 
     def _raise_if_cancelled(self):
         if self.cancel_event.is_set():
-            raise TDLibCancelled("上传任务已立即停止")
+            raise TDLibCancelled(tr("上传任务已立即停止"))
 
     def request(self, query: dict, timeout: int | float | None = None, *, retry_rate_limit=True):
         try:
@@ -694,8 +406,8 @@ class TDJsonClient:
 
     def _wait_for_retry(self, seconds):
         """Honor Telegram's delay without blocking immediate cancellation."""
-        self.ui.info(f"Telegram 限流，等待 {math.ceil(seconds)} 秒后重试；可以立即中断。"
-                     if seconds > 0 else "Telegram 允许重试，正在重发失败消息。")
+        self.ui.info(tr('Telegram 限流，等待 {0} 秒后重试；可以立即中断。').format(math.ceil(seconds))
+                     if seconds > 0 else tr("Telegram 允许重试，正在重发失败消息。"))
         show = getattr(self.ui, "rate_limit", None)
         deadline = time.monotonic() + seconds
         try:
@@ -710,7 +422,7 @@ class TDJsonClient:
                     show(seconds_left)
                     displayed = seconds_left
                 if self.cancel_event.wait(min(0.05, remaining)):
-                    error = TDLibCancelled("已取消限流等待")
+                    error = TDLibCancelled(tr("已取消限流等待"))
                     error.submitted = False
                     raise error
             return not self.closed_event.is_set() and not self._safe_stop_before_retry()
@@ -731,9 +443,9 @@ class TDJsonClient:
     def create_forum_topic(self, chat_id: int, name: str) -> tuple[int, str]:
         name = name.strip()
         if not 1 <= len(name) <= 128:
-            raise ValueError("话题名称须为 1 到 128 个字符")
+            raise ValueError(tr("话题名称须为 1 到 128 个字符"))
 
-        unconfirmed = "无法确认话题是否已创建。请先搜索同名话题，再决定是否重试。"
+        unconfirmed = tr("无法确认话题是否已创建。请先搜索同名话题，再决定是否重试。")
         try:
             # A request without a definite response may still have created a topic.
             topic = self._request_once({
@@ -747,16 +459,16 @@ class TDJsonClient:
             raise RuntimeError(unconfirmed) from error
         except (TDLibCancelled, TDLibSessionClosed) as error:
             if getattr(error, "submitted", None) is False:
-                raise RuntimeError("Telegram 会话当前不可用，请连接后再创建话题。") from error
+                raise RuntimeError(tr("Telegram 会话当前不可用，请连接后再创建话题。")) from error
             raise RuntimeError(unconfirmed) from error
         except TDLibError as error:
             if error.code == 403 or error.message in {
                 "Not enough rights to create a topic", "CHAT_ADMIN_REQUIRED", "CHAT_WRITE_FORBIDDEN",
             }:
-                raise RuntimeError("当前账号没有权限在此群组创建话题。") from error
+                raise RuntimeError(tr("当前账号没有权限在此群组创建话题。")) from error
             if error.code >= 500:
                 raise RuntimeError(unconfirmed) from error
-            raise RuntimeError(f"Telegram 未能创建话题（{error}）。") from error
+            raise RuntimeError(tr('Telegram 未能创建话题（{0}）。').format(error)) from error
 
         topic_id = topic.get("forum_topic_id")
         if topic.get("@type") != "forumTopicInfo" or topic.get("chat_id") != chat_id:
@@ -773,7 +485,7 @@ class TDJsonClient:
         def check_cancelled():
             self._raise_if_cancelled()
             if (task_stop is not None and task_stop.is_set()) or (cancel_token is not None and cancel_token()):
-                raise TDLibCancelled("上传任务已立即停止")
+                raise TDLibCancelled(tr("上传任务已立即停止"))
 
         try:
             check_cancelled()
@@ -801,7 +513,7 @@ class TDJsonClient:
             else:
                 with self._upload_work_lock:
                     if preliminary_generation != self.preliminary_generation:
-                        raise TDLibCancelled("预上传任务已结束")
+                        raise TDLibCancelled(tr("预上传任务已结束"))
                     check_cancelled()
                     self.send_raw(payload)
         except Exception:
@@ -814,7 +526,7 @@ class TDJsonClient:
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError(f"TDLib 请求超时：{query.get('@type')}")
+                    raise TimeoutError(tr('TDLib 请求超时：{0}').format(query.get('@type')))
                 try:
                     response = waiter.get(timeout=min(poll_interval, remaining))
                     if response is None:
@@ -916,10 +628,13 @@ class TDJsonClient:
                 for callback in list(self.update_callbacks):
                     try:
                         callback(obj)
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        now = time.monotonic()
+                        if now >= getattr(self, "_next_callback_warning", 0):
+                            self._next_callback_warning = now + 30
+                            self.ui.warning(tr('TDLib 事件回调异常 {0} · {1}').format(kind, type(error).__name__))
             except Exception as exc:
-                self.ui.warning(f"TDLib receiver 异常：{type(exc).__name__}: {exc}")
+                self.ui.warning(tr('TDLib receiver 异常：{0}: {1}').format(type(exc).__name__, exc))
                 self.stop_event.wait(1.0)
 
     def _configured_proxy(self) -> dict:
@@ -946,7 +661,7 @@ class TDJsonClient:
         else:
             # app_config validates this, but keep the client defensive when
             # tests or an embedding application provide a custom config.
-            raise RuntimeError(f"不支持的代理类型：{proxy_type}")
+            raise RuntimeError(tr('不支持的代理类型：{0}').format(proxy_type))
         return {
             "@type": "proxy",
             "server": self.config.PROXY_SERVER,
@@ -961,7 +676,7 @@ class TDJsonClient:
             # Explicitly disable it so the unchecked setting always means a
             # direct connection.
             self.request({"@type": "disableProxy"}, timeout=30)
-            self.ui.info("代理未启用，使用直连。")
+            self.ui.info(tr("代理未启用，使用直连。"))
             return
 
         proxy_payload = self._configured_proxy()
@@ -994,8 +709,7 @@ class TDJsonClient:
 
         labels = {"socks5": "SOCKS5", "http": "HTTP", "mtproto": "MTProto"}
         self.ui.info(
-            f"代理已启用：{labels.get(self.config.PROXY_TYPE, self.config.PROXY_TYPE)} "
-            f"{self.config.PROXY_SERVER}:{self.config.PROXY_PORT}"
+            tr('代理已启用：{0} {1}:{2}').format(labels.get(self.config.PROXY_TYPE, self.config.PROXY_TYPE), self.config.PROXY_SERVER, self.config.PROXY_PORT)
         )
 
     def login(self):
@@ -1009,10 +723,10 @@ class TDJsonClient:
         while True:
             self._raise_if_cancelled()
             if self._safe_stop_before_retry():
-                raise TDLibCancelled("等待 Telegram 登录时已停止")
+                raise TDLibCancelled(tr("等待 Telegram 登录时已停止"))
             remaining = auth_deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("等待 TDLib 授权状态超时")
+                raise TimeoutError(tr("等待 TDLib 授权状态超时"))
             try:
                 state = self.auth_queue.get(timeout=min(1, remaining))
             except queue.Empty:
@@ -1020,7 +734,7 @@ class TDJsonClient:
 
             state_type = state.get("@type")
             if state_type == "authorizationStateWaitTdlibParameters":
-                self.ui.info("正在初始化 TDLib…")
+                self.ui.info(tr("正在初始化 TDLib…"))
                 self.request(build_tdlib_parameters(self.device_model, self.config))
                 if not proxy_configured:
                     self._configure_proxy()
@@ -1033,33 +747,33 @@ class TDJsonClient:
 
             if state_type == "authorizationStateWaitPhoneNumber":
                 phone = self._prompt(
-                    "请输入 Telegram 手机号（国际格式，例如 +491234...）："
+                    tr("请输入 Telegram 手机号（国际格式，例如 +491234...）：")
                 )
                 self.request({"@type": "setAuthenticationPhoneNumber", "phone_number": phone})
             elif state_type == "authorizationStateWaitCode":
-                code = self._prompt("请输入 Telegram 登录验证码：")
+                code = self._prompt(tr("请输入 Telegram 登录验证码："))
                 self.request({"@type": "checkAuthenticationCode", "code": code})
             elif state_type == "authorizationStateWaitPassword":
-                password = self._prompt("请输入 Telegram 两步验证密码：", password=True)
+                password = self._prompt(tr("请输入 Telegram 两步验证密码："), password=True)
                 self.request({"@type": "checkAuthenticationPassword", "password": password})
             elif state_type == "authorizationStateWaitEmailAddress":
-                email = self._prompt("请输入 Telegram 要求的邮箱地址：")
+                email = self._prompt(tr("请输入 Telegram 要求的邮箱地址："))
                 self.request({"@type": "setAuthenticationEmailAddress", "email_address": email})
             elif state_type == "authorizationStateWaitEmailCode":
-                code = self._prompt("请输入邮箱验证码：")
+                code = self._prompt(tr("请输入邮箱验证码："))
                 self.request({
                     "@type": "checkAuthenticationEmailCode",
                     "code": {"@type": "emailAddressAuthenticationCode", "code": code},
                 })
             elif state_type == "authorizationStateWaitOtherDeviceConfirmation":
-                self.ui.warning("请在已经登录 Telegram 的设备确认此次登录：")
+                self.ui.warning(tr("请在已经登录 Telegram 的设备确认此次登录："))
                 if state.get("link"):
                     self.ui.log(state["link"])
             elif state_type == "authorizationStateReady":
-                self.ui.success("TDLib 登录成功。")
+                self.ui.success(tr("TDLib 登录成功。"))
                 return
             elif state_type == "authorizationStateClosed":
-                raise RuntimeError("TDLib 已关闭。")
+                raise RuntimeError(tr("TDLib 已关闭。"))
             # User input time does not consume the next network-state timeout.
             auth_deadline = time.monotonic() + 120
 
@@ -1077,7 +791,7 @@ class TDJsonClient:
         if not value:
             self._raise_if_cancelled()
             if self._safe_stop_before_retry():
-                raise TDLibCancelled("等待 Telegram 验证时已停止")
+                raise TDLibCancelled(tr("等待 Telegram 验证时已停止"))
         return value
 
     def _try_get_chat(self, chat_id: int):
@@ -1089,11 +803,11 @@ class TDJsonClient:
             raise
 
     def _load_chat_list_until_found(self, chat_id, chat_list, label: str, max_rounds: int = 100):
-        self.ui.info(f"正在加载 Telegram {label}，以定位目标群…")
+        self.ui.info(tr('正在加载 Telegram {0}，以定位目标群…').format(label))
         for index in range(1, max_rounds + 1):
             chat = self._try_get_chat(chat_id)
             if chat is not None:
-                self.ui.success(f"已在{label}中找到目标聊天。")
+                self.ui.success(tr('已在{0}中找到目标聊天。').format(label))
                 return chat
             try:
                 self.request({
@@ -1109,7 +823,7 @@ class TDJsonClient:
                 self._raise_if_cancelled()
             chat = self._try_get_chat(chat_id)
             if chat is not None:
-                self.ui.success(f"已在{label}中找到目标聊天（第 {index} 批）。")
+                self.ui.success(tr('已在{0}中找到目标聊天（第 {1} 批）。').format(label, index))
                 return chat
         return None
 
@@ -1117,11 +831,11 @@ class TDJsonClient:
         chat = self._try_get_chat(chat_id)
         if chat is not None:
             return chat
-        self.ui.info("当前 TDLib 数据库尚未加载目标聊天，开始加载聊天列表。")
-        chat = self._load_chat_list_until_found(chat_id, None, "主聊天列表")
+        self.ui.info(tr("当前 TDLib 数据库尚未加载目标聊天，开始加载聊天列表。"))
+        chat = self._load_chat_list_until_found(chat_id, None, tr("主聊天列表"))
         if chat is not None:
             return chat
-        chat = self._load_chat_list_until_found(chat_id, {"@type": "chatListArchive"}, "归档聊天列表")
+        chat = self._load_chat_list_until_found(chat_id, {"@type": "chatListArchive"}, tr("归档聊天列表"))
         if chat is not None:
             return chat
         if chat_id <= -1000000000001:
@@ -1135,7 +849,7 @@ class TDJsonClient:
             except TDLibError:
                 pass
         raise RuntimeError(
-            "找不到目标聊天。请确认登录账号仍在目标群组/频道中，且 config.toml 中的 chat_id 正确。"
+            tr("找不到目标聊天。请确认登录账号仍在目标群组/频道中，且 config.toml 中的 chat_id 正确。")
         )
 
     def validate_target(self, *, target=None, media_kinds=(), cancelled=None):
@@ -1146,7 +860,7 @@ class TDJsonClient:
         directory = TargetDirectory(lambda query: self.request_target_info(query, cancelled=cancelled))
         check = directory.check(target, media_kinds, chat=self.ensure_target_chat(chat_id))
         if not check.verified:
-            raise TargetRejected("无法确认当前账号的 Telegram 发送权限，请核对账号权限后重新验证任务")
+            raise TargetRejected(tr("无法确认当前账号的 Telegram 发送权限，请核对账号权限后重新验证任务"))
         self.ui.target(check.chat_title, check.topic_name, chat_id, topic_id or None)
         return check
 
@@ -1243,13 +957,13 @@ class TDJsonClient:
                             # Keep the original failed message IDs and preserve
                             # the latest rejection for whole-Album eligibility.
                             resend_rejections.update(dict.fromkeys(originals, error))
-                            self.ui.warning(f"重发失败：{error}")
+                            self.ui.warning(tr('重发失败：{0}').format(error))
                             continue
                         retry_payload = map_send_result(messages, updates.values()).as_dict()
-                    raise SendResultUnknown(f"重发结果未确认：{error}", retry_payload) from error
+                    raise SendResultUnknown(tr('重发结果未确认：{0}').format(error), retry_payload) from error
                 resent = response.get("messages", [])
                 if len(resent) != len(order):
-                    raise SendResultUnknown("Telegram 返回的重发消息数量不完整", retry_payload)
+                    raise SendResultUnknown(tr("Telegram 返回的重发消息数量不完整"), retry_payload)
                 for row, message in zip(order, resent):
                     index = row["index"]
                     if message is None:
@@ -1266,20 +980,20 @@ class TDJsonClient:
 
             if not result.pending_ids:
                 if result.status.value == UNKNOWN:
-                    raise SendResultUnknown("Telegram 返回的消息确认不完整", payload)
+                    raise SendResultUnknown(tr("Telegram 返回的消息确认不完整"), payload)
                 return payload
             if self.cancel_event.is_set():
-                raise SendResultUnknown("上传在 Telegram 状态确认前被取消", payload)
+                raise SendResultUnknown(tr("上传在 Telegram 状态确认前被取消"), payload)
             with self.send_condition:
                 # A confirmation can arrive while the result callback writes
                 # the journal. Consume queued updates before waiting again.
                 if any(key in self.send_events for key in receipt_keys):
                     continue
                 if closed is not None and closed.is_set():
-                    raise SendResultUnknown("Telegram 会话在发送确认前关闭", payload)
+                    raise SendResultUnknown(tr("Telegram 会话在发送确认前关闭"), payload)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise SendResultUnknown("等待 Telegram 确认发送成功超时", payload)
+                    raise SendResultUnknown(tr("等待 Telegram 确认发送成功超时"), payload)
                 self.send_condition.wait(min(1, remaining))
 
     @staticmethod
@@ -1299,17 +1013,17 @@ class TDJsonClient:
         for index, item in enumerate(items or [], 1):
             path = self._item_source(item)
             if path is None:
-                records.append(f"媒体 {index}: 未提供本地源路径")
+                records.append(tr('媒体 {0}: 未提供本地源路径').format(index))
                 continue
             snapshot = snapshot_file(path)
             if snapshot is None:
-                records.append(f"媒体 {index}: 源文件不存在或不可 stat · {path}")
+                records.append(tr('媒体 {0}: 源文件不存在或不可 stat · {1}').format(index, path))
                 continue
             try:
                 probe_readable(path, snapshot=snapshot, probe_bytes=4096)
-                state = "源文件可读取"
+                state = tr("源文件可读取")
             except Exception as probe_error:
-                state = f"源文件读取失败：{type(probe_error).__name__}: {probe_error}"
+                state = tr('源文件读取失败：{0}: {1}').format(type(probe_error).__name__, probe_error)
             # Keep this comparison defensive for legacy callers that pass
             # tuples/Path objects instead of scanner item dictionaries.
             if isinstance(item, dict):
@@ -1318,29 +1032,24 @@ class TDJsonClient:
                 if expected_size is not None and expected_mtime_ns is not None and (
                     int(expected_size), int(expected_mtime_ns)
                 ) != snapshot.as_tuple():
-                    state += "；相对扫描快照已发生变化"
+                    state += tr("；相对扫描快照已发生变化")
             records.append(
-                f"媒体 {index}: {state} · {path}"
-                f" (size={snapshot.size}, mtime_ns={snapshot.mtime_ns}, id={stable_path(path)})"
+                tr('媒体 {0}: {1} · {2} (size={3}, mtime_ns={4}, id={5})').format(index, state, path, snapshot.size, snapshot.mtime_ns, stable_path(path))
             )
-        detail = "\n".join(records) or "未提供媒体列表，无法检查本地源文件"
+        detail = "\n".join(records) or tr("未提供媒体列表，无法检查本地源文件")
         payload_rows = self._payload_diagnostic_lines(contents, items)
-        payload_detail = "\n".join(payload_rows) or "<无媒体 payload>"
+        payload_detail = "\n".join(payload_rows) or tr("<无媒体 payload>")
         request_type = getattr(self, "_active_request_type", None)
         if not request_type:
             request_type = "sendMessage" if len(contents or []) == 1 else "sendMessageAlbum"
         message = (
-            f"TDLib 上传失败源诊断：{type(exc).__name__}: {exc}\n"
-            f"request_type={request_type}\n"
-            f"{detail}\n"
-            "TDLib payload:\n"
-            f"{payload_detail}"
+            tr('TDLib 上传失败源诊断：{0}: {1}\nrequest_type={2}\n{3}\nTDLib payload:\n{4}').format(type(exc).__name__, exc, request_type, detail, payload_detail)
         )
         write_app_log("ERROR", message, source="upload")
         warning = getattr(self.ui, "warning", None)
         if callable(warning):
             try:
-                warning("TDLib 上传失败，已记录源文件诊断；请查看运行日志。")
+                warning(tr("TDLib 上传失败，已记录源文件诊断；请查看运行日志。"))
             except Exception:
                 pass
 
@@ -1381,7 +1090,7 @@ class TDJsonClient:
             self._diagnose_upload_failure(contents, items, exc)
         except Exception as diagnostic_error:
             write_exception(
-                "TDLib 上传失败源诊断自身失败",
+                tr("TDLib 上传失败源诊断自身失败"),
                 diagnostic_error,
                 source="upload",
             )
@@ -1409,7 +1118,7 @@ class TDJsonClient:
             if work_lock is not None:
                 with work_lock:
                     if self._upload_work_cancelled.is_set():
-                        error = TDLibCancelled("上传任务已立即停止")
+                        error = TDLibCancelled(tr("上传任务已立即停止"))
                         error.submitted = False
                         raise error
                     self._message_send_active = True
@@ -1472,22 +1181,10 @@ class TDJsonClient:
                 continue
             if len(str(text)) > limit:
                 raise ValueError(
-                    f"标题超过 Telegram Caption 限制（{len(str(text))}/{limit} 字符）"
+                    tr('标题超过 Telegram Caption 限制（{0}/{1} 字符）').format(len(str(text)), limit)
                 )
 
-    @staticmethod
-    def _iter_local_input_paths(value):
-        """Yield every ``inputFileLocal`` path contained in a TDLib payload."""
-
-        if isinstance(value, dict):
-            if value.get("@type") == "inputFileLocal":
-                yield value.get("path")
-                return
-            for nested in value.values():
-                yield from TDJsonClient._iter_local_input_paths(nested)
-        elif isinstance(value, (list, tuple)):
-            for nested in value:
-                yield from TDJsonClient._iter_local_input_paths(nested)
+    _iter_local_input_paths = staticmethod(_iter_local_input_paths)
 
     def _validate_local_input_paths(self, contents) -> None:
         """Fail before a TDLib request when a generated local input vanished.
@@ -1512,9 +1209,9 @@ class TDJsonClient:
         if missing:
             preview = ", ".join(missing[:5])
             if len(missing) > 5:
-                preview += f" …（另有 {len(missing) - 5} 个）"
+                preview += tr(' …（另有 {0} 个）').format(len(missing) - 5)
             raise FileNotFoundError(
-                f"TDLib 本地输入文件不存在或不可读取：{preview}"
+                tr('TDLib 本地输入文件不存在或不可读取：{0}').format(preview)
             )
 
     @staticmethod
@@ -1648,8 +1345,7 @@ class TDJsonClient:
             unresolved = journal.unresolved(selected_kind, album_key, target=journal_target)
             if unresolved is not None:
                 message = (
-                    "发送状态未知，为避免重复未自动重试："
-                    f"{selected_kind} Album {album_key}。请在 Telegram 中确认后再手动处理。"
+                    tr('发送状态未知，为避免重复未自动重试：{0} Album {1}。请在 Telegram 中确认后再手动处理。').format(selected_kind, album_key)
                 )
                 warning = getattr(self.ui, "warning", None)
                 if callable(warning):
@@ -1716,7 +1412,7 @@ class TDJsonClient:
                 on_submitted([message.get("id") for message in messages])
             if len(messages) != len(contents):
                 raise SendResultUnknown(
-                    f"TDLib 返回消息数量异常：{len(messages)}/{len(contents)}",
+                    tr('TDLib 返回消息数量异常：{0}/{1}').format(len(messages), len(contents)),
                     result={"succeeded": [], "failed": [],
                             "pending": [message.get("id") for message in messages]},
                 )
@@ -1764,9 +1460,9 @@ class TDJsonClient:
                 if journal_active:
                     status = FAILED if all_failed else UNKNOWN
                     journal_error = (
-                        "Album 内消息全部失败"
+                        tr("Album 内消息全部失败")
                         if status == FAILED
-                        else "Album 内消息结果不完整"
+                        else tr("Album 内消息结果不完整")
                     )
                     if failure_detail:
                         journal_error += f"：{failure_detail}"
@@ -1784,12 +1480,12 @@ class TDJsonClient:
                     )
                     journal_terminal = True
                 if all_failed:
-                    message = "Album 内消息全部发送失败"
+                    message = tr("Album 内消息全部发送失败")
                     if failure_detail:
                         message += f"：{failure_detail}"
                     raise SendResultFailed(message, result)
                 raise SendResultUnknown(
-                    "Album 仅部分消息确认，已标记 UNKNOWN，暂不自动重试。", result
+                    tr("Album 仅部分消息确认，已标记 UNKNOWN，暂不自动重试。"), result
                 )
             if journal_active:
                 journal.update(
@@ -1838,7 +1534,7 @@ class TDJsonClient:
             )
             if getattr(self.config, "TARGET_MODE", "forum_topic") == "channel" and forbidden:
                 raise SendRequestRejected(
-                    exc.error_code, "当前账号没有在该频道发布内容的权限。", None
+                    exc.error_code, tr("当前账号没有在该频道发布内容的权限。"), None
                 ) from exc
             raise
         except (TimeoutError, TDLibCancelled, TDLibSessionClosed) as exc:
@@ -1868,7 +1564,7 @@ class TDJsonClient:
         if not self.closed_event.wait(max(0.0, float(timeout))):
             # The receiver remains alive so a delayed Closed can still arrive.
             # Surface this failure instead of permitting silent teardown.
-            raise TimeoutError("TDLib 尚未确认关闭数据库，请等待后再退出或重试。")
+            raise TimeoutError(tr("TDLib 尚未确认关闭数据库，请等待后再退出或重试。"))
         self.stop_event.set()
         with self.send_condition:
             self.send_condition.notify_all()

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
@@ -59,12 +61,10 @@ class StoragePanel(SettingsPanel):
         diag_row.setContentsMargins(0, 0, 0, 0)
         diag_row.setSpacing(14)
 
-        data_box = QGroupBox("用户数据目录")
+        data_box = QGroupBox(tr("用户数据目录"))
         data_layout = QVBoxLayout(data_box)
         data_hint = QLabel(
-            f"数据根目录：{DATA_DIR}\n"
-            f"TDLib 登录数据库：{TDLIB_DATABASE_DIR}\n"
-            f"TDLib 传输缓存：{TDLIB_FILES_DIR}"
+            tr('数据根目录：{0}\nTDLib 登录数据库：{1}\nTDLib 传输缓存：{2}').format(DATA_DIR, TDLIB_DATABASE_DIR, TDLIB_FILES_DIR)
         )
         data_hint.setObjectName("mutedLabel")
         data_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -72,12 +72,10 @@ class StoragePanel(SettingsPanel):
         data_layout.addWidget(data_hint)
         diag_row.addWidget(data_box, 1)
 
-        log_box = QGroupBox("运行日志")
+        log_box = QGroupBox(tr("运行日志"))
         log_layout = QVBoxLayout(log_box)
         log_hint = QLabel(
-            f"应用日志：{APP_LOG_PATH}\n"
-            f"TDLib 核心日志：{TDLIB_LOG_PATH}\n"
-            "日志会跨应用重启保留；执行“清理所有缓存”时一并清空。"
+            tr('应用日志：{0}\nTDLib 核心日志：{1}\n日志会跨应用重启保留；执行“清理所有缓存”时一并清空。').format(APP_LOG_PATH, TDLIB_LOG_PATH)
         )
         log_hint.setObjectName("mutedLabel")
         log_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -88,16 +86,16 @@ class StoragePanel(SettingsPanel):
         layout.addWidget(diag_widget)
 
         # 2. Cache Management Card
-        cache_card, cache_layout = self.create_card("存储与缓存维护")
+        cache_card, cache_layout = self.create_card(tr("存储与缓存维护"))
 
-        self.cache_status = QLabel("就绪，点击“重新统计”可统计缓存占用空间")
+        self.cache_status = QLabel(tr("就绪，点击“重新统计”可统计缓存占用空间"))
         self.cache_status.setObjectName("valueLabel")
         self.cache_status.setWordWrap(True)
         cache_layout.addWidget(self.cache_status)
 
         cache_hint = QLabel(
-            "“清理所有”将清空上传断点、标题、封面、处理缓存、暂存副本、历史记录和日志。\n"
-            "保留未确认记录、配置和 Telegram 登录会话。"
+            tr("“清理所有”将清空上传断点、标题、封面、处理缓存、暂存副本、历史记录和日志。\n"
+            "保留未确认记录、配置和 Telegram 登录会话。")
         )
         cache_hint.setObjectName("mutedLabel")
         cache_hint.setWordWrap(True)
@@ -111,37 +109,37 @@ class StoragePanel(SettingsPanel):
             spin.setRange(0, 1024 ** 2)
             spin.setSuffix(" MiB")
         self.metadata_cache_max.setRange(0, 1_000_000)
-        self.metadata_cache_max.setSuffix(" 条")
-        limits.addRow("缩略图缓存上限", self.thumbnail_cache_max)
-        limits.addRow("压缩图片缓存上限", self.image_cache_max)
-        limits.addRow("媒体元数据缓存上限", self.metadata_cache_max)
+        self.metadata_cache_max.setSuffix(tr(" 条"))
+        limits.addRow(tr("缩略图缓存上限"), self.thumbnail_cache_max)
+        limits.addRow(tr("压缩图片缓存上限"), self.image_cache_max)
+        limits.addRow(tr("媒体元数据缓存上限"), self.metadata_cache_max)
         cache_layout.addLayout(limits)
         for spin in (self.thumbnail_cache_max, self.image_cache_max, self.metadata_cache_max):
             spin.valueChanged.connect(self._check_dirty)
 
         cache_buttons = QHBoxLayout()
-        calc_cache = QPushButton("重新统计")
+        calc_cache = QPushButton(tr("重新统计"))
         calc_cache.setObjectName("secondaryButton")
         set_themed_icon(calc_cache, "refresh")
         calc_cache.clicked.connect(self.refresh_cache_stats)
 
-        clear_thumb = QPushButton("仅清理视频封面缓存")
+        clear_thumb = QPushButton(tr("仅清理视频封面缓存"))
         clear_thumb.setObjectName("secondaryButton")
         set_themed_icon(clear_thumb, "delete")
         clear_thumb.clicked.connect(lambda: self.clear_thumb_requested.emit())
 
-        clear_video_processed = QPushButton("仅清理已处理视频")
+        clear_video_processed = QPushButton(tr("仅清理已处理视频"))
         clear_video_processed.setObjectName("secondaryButton")
         set_themed_icon(clear_video_processed, "delete")
         clear_video_processed.clicked.connect(lambda: self.clear_video_processed_requested.emit())
 
-        clear_all = QPushButton("清理所有缓存与断点")
+        clear_all = QPushButton(tr("清理所有缓存与断点"))
         clear_all.setObjectName("dangerButton")
         set_themed_icon(clear_all, "delete", color="#ffffff")
         clear_all.clicked.connect(lambda: self.clear_all_requested.emit())
 
         self._maintenance_buttons = (calc_cache, clear_thumb, clear_video_processed, clear_all)
-        self.cancel_cleanup = QPushButton("取消清理")
+        self.cancel_cleanup = QPushButton(tr("取消清理"))
         self.cancel_cleanup.setVisible(False)
         self.cancel_cleanup.clicked.connect(self.cancel_cleanup_requested.emit)
         cache_buttons.addWidget(self.cancel_cleanup)
@@ -167,13 +165,13 @@ class StoragePanel(SettingsPanel):
         if active:
             if self._cache_worker is not None:
                 self._cache_worker.request_stop()
-            self.cache_status.setText("正在清理缓存…")
+            self.cache_status.setText(tr("正在清理缓存…"))
 
     def refresh_cache_stats(self):
         """Asynchronously compute cache size on a worker thread to avoid freezing UI."""
         if self._cleaning or (self._cache_worker is not None and self._cache_worker.isRunning()):
             return
-        self.cache_status.setText("正在计算缓存占用…")
+        self.cache_status.setText(tr("正在计算缓存占用…"))
         from ..workers import CacheStatsWorker  # noqa: PLC0415
 
         if self._cache_worker is not None:

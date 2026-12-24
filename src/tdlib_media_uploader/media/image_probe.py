@@ -6,6 +6,8 @@ checks for Telegram Photo uploads.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,7 +55,7 @@ class ImageMediaInfo(Mapping[str, Any]):
         try:
             return getattr(self, key)
         except AttributeError:
-            raise KeyError(key)
+            raise KeyError(key) from None
 
     def __iter__(self):
         return iter(
@@ -81,12 +83,12 @@ def probe_image(path: Path | str) -> ImageMediaInfo:
     """Probe image file with Pillow, respecting EXIF orientation."""
     file_path = Path(path)
     if not file_path.is_file():
-        raise RuntimeError(f"图片文件不存在：{file_path}")
+        raise RuntimeError(tr('图片文件不存在：{0}').format(file_path))
 
     stat = file_path.stat()
     file_size = stat.st_size
     if file_size <= 0:
-        raise RuntimeError(f"图片文件为空：{file_path.name}")
+        raise RuntimeError(tr('图片文件为空：{0}').format(file_path.name))
     snapshot = (file_path, file_size, stat.st_mtime_ns)
     config = pipeline_config(None)
     cached = load_media_metadata(_CACHE_PROBE, (snapshot,), config=config).get(stable_path(file_path))
@@ -116,11 +118,11 @@ def probe_image(path: Path | str) -> ImageMediaInfo:
                 width, height = height, width
 
             if width <= 0 or height <= 0:
-                raise RuntimeError(f"图片尺寸异常：{file_path.name}")
+                raise RuntimeError(tr('图片尺寸异常：{0}').format(file_path.name))
 
             exif_rotated = orientation not in (None, 1)
     except Exception as exc:
-        raise RuntimeError(f"无法读取图片：{file_path.name}\n{type(exc).__name__}: {exc}") from exc
+        raise RuntimeError(tr('无法读取图片：{0}\n{1}: {2}').format(file_path.name, type(exc).__name__, exc)) from exc
 
     aspect_ratio = (
         max(width / height, height / width) if width > 0 and height > 0 else 0.0

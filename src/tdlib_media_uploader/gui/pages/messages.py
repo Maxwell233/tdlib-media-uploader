@@ -1,5 +1,7 @@
 """Message management. Workers borrow the application's existing Telegram session."""
 
+from ...i18n import tr
+
 from PySide6.QtCore import QDate, QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
@@ -23,7 +25,9 @@ from ..theme import SPACE
 
 def combo(*values):
     box = QComboBox()
-    box.addItems(values)
+    # Keep the original value as the stable key for previously saved rules.
+    for value in values:
+        box.addItem(tr(value), value)
     return box
 
 
@@ -84,14 +88,15 @@ class MessagesPage(QWidget):
         self.records = actions.Records(paths.DATA_DIR / "messages.sqlite3")
         self.worker = self.source = self.target = self.account = None
         self.groups = []
+        self.link_cache = {}
         self.drafts = {}
         self.checked = {}
         self.rows = []
         self.text_limit, self.caption_limit = 4096, 1024
         layout = QVBoxLayout(self)
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
-        header = PageHeader("工作区", "消息管理", "读取 Telegram 历史，生成目录或整理视频标题。")
-        self.stop = button("停止", self.cancel)
+        header = PageHeader(tr("工作区"), tr("消息管理"), tr("读取 Telegram 历史，生成目录或整理视频标题。"))
+        self.stop = button(tr("停止"), self.cancel)
         self.stop.setEnabled(False)
         header.actions.addWidget(self.stop)
         layout.addWidget(header)
@@ -102,10 +107,10 @@ class MessagesPage(QWidget):
         self.source_mode = combo("频道", "超级群", "群组话题")
         self.source_label = QLineEdit()
         self.source_label.setReadOnly(True)
-        self.source_label.setPlaceholderText("选择来源，首次使用可在选择窗口登录")
+        self.source_label.setPlaceholderText(tr("选择来源，首次使用可在选择窗口登录"))
         self.source_mode.currentIndexChanged.connect(self._clear_source)
-        row(body, "来源", self.source_mode, button("选择来源", lambda: self._pick(True)), self.source_label)
-        self.scope = combo("最近 N 组", "日期范围", "全部历史")
+        row(body, tr("来源"), self.source_mode, button(tr("选择来源"), lambda: self._pick(True)), self.source_label)
+        self.scope = combo(tr("最近 N 组"), tr("日期范围"), tr("全部历史"))
         self.maximum = QSpinBox()
         self.maximum.setRange(1, 100000)
         self.maximum.setValue(100)
@@ -117,35 +122,41 @@ class MessagesPage(QWidget):
             field.dateChanged.connect(self._invalidate)
         self.maximum.valueChanged.connect(self._invalidate)
         self.scope.currentIndexChanged.connect(self._invalidate)
-        self.split = QCheckBox("按单条消息")
-        self.split.setToolTip("将相册拆成独立目录条目。批量改标题须按整组扫描。")
+        self.split = QCheckBox(tr("按单条消息"))
+        self.split.setToolTip(tr("将相册拆成独立目录条目。批量改标题须按整组扫描。"))
         self.split.toggled.connect(self._invalidate)
         row(body, self.scope, self.maximum, self.start, self.end, self.split, None,
-            button("扫描历史", self._scan, True))
+            button(tr("扫描历史"), self._scan, True))
         self.kind = combo("全部媒体", "视频", "图片", "混合")
         self.titles = combo("全部标题", "有标题", "无标题")
-        self.order = combo("时间升序", "时间降序")
-        row(body, self.kind, self.titles, self.order, None, button("全选", lambda: self._select("all")),
-            button("反选", lambda: self._select("invert")), button("仅选空标题", lambda: self._select("empty")))
+        self.order = combo(tr("时间升序"), tr("时间降序"))
+        row(body, self.kind, self.titles, self.order, None, button(tr("全选"), lambda: self._select("all")),
+            button(tr("反选"), lambda: self._select("invert")), button(tr("仅选空标题"), lambda: self._select("empty")))
+        self.page_number = QSpinBox()
+        self.page_number.setPrefix(tr("第 "))
+        self.page_number.valueChanged.connect(self._refresh)
+        self.page_number.setToolTip(tr("每页 300 行。选择和操作覆盖筛选结果的所有页。"))
+        row(body, self.page_number, None)
         self.tabs = QTabWidget()
         body.addWidget(self.tabs, 1)
-        self.catalog = table(["日期", "媒体", "目录标题（双击编辑）", "链接"])
+        self.catalog = table([tr("日期"), tr("媒体"), tr("目录标题（双击编辑）"), tr("链接")])
         self.catalog.itemChanged.connect(self._remember)
-        self.edits = table(["日期", "原始标题", "新标题", "状态"])
+        self.edits = table([tr("日期"), tr("原始标题"), tr("新标题"), tr("状态")])
         self.edits.itemChanged.connect(self._remember)
-        self.history = table(["时间", "账号", "会话 / 消息", "操作"])
+        from ..message_history_model import OperationTable
+        self.history = OperationTable()
         self._catalog_tab()
         self._edit_tab()
-        history = self._tab("操作记录", self.history)
-        row(history, button("刷新", self._history), button("增量更新", self._increment),
-            button("关闭自动更新", self._disable_auto), None, button("恢复原标题", self._restore))
+        history = self._tab(tr("操作记录"), self.history)
+        row(history, button(tr("刷新"), self._history), button(tr("增量更新"), self._increment),
+            button(tr("关闭自动更新"), self._disable_auto), button(tr("核对并续发"), self._resume), None, button(tr("恢复原标题"), self._restore))
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
         self.progress.connect(self.status.setText, Qt.ConnectionType.QueuedConnection)
-        self.tabs.currentChanged.connect(self._refresh)
+        self.tabs.currentChanged.connect(self._change_tab)
         for field in (self.kind, self.titles, self.order, self.fallback):
             field.currentIndexChanged.connect(self._refresh)
         self._invalidate()
@@ -154,7 +165,7 @@ class MessagesPage(QWidget):
             if settings:
                 self._load_settings(settings[0])
         except Exception as exc:
-            self.status.setText(f"消息设置加载失败 · {exc}")
+            self.status.setText(tr('消息设置加载失败 · {0}').format(exc))
 
     def _tab(self, name, view):
         widget = QWidget()
@@ -164,41 +175,41 @@ class MessagesPage(QWidget):
         return layout
 
     def _catalog_tab(self):
-        layout = self._tab("目录生成", self.catalog)
+        layout = self._tab(tr("目录生成"), self.catalog)
         self.group = combo("相册", "日期", "月份", "话题")
         self.group.currentIndexChanged.connect(self._refresh)
-        self.fallback = combo("用文件名", "用日期和 ID", "跳过")
-        self.heading = QLineEdit("媒体目录")
-        row(layout, "分组", self.group, "缺标题", self.fallback, "目录名", self.heading)
+        self.fallback = combo(tr("用文件名"), tr("用日期和 ID"), tr("跳过"))
+        self.heading = QLineEdit(tr("媒体目录"))
+        row(layout, tr("分组"), self.group, tr("缺标题"), self.fallback, tr("目录名"), self.heading)
         self.template = QLineEdit("{index}. {title}")
         self.template.setToolTip("{index} {title} {date} {filename} {video_count} {photo_count} {duration} {topic} {link}")
-        row(layout, "条目模板", self.template, button("保存规则", self._save_settings))
+        row(layout, tr("条目模板"), self.template, button(tr("保存规则"), self._save_settings))
         self.dest_mode = combo("原会话", "频道", "超级群", "群组话题", "普通会话")
         self.dest_mode.currentIndexChanged.connect(self._clear_target)
         self.dest_label = QLineEdit()
         self.dest_label.setReadOnly(True)
-        self.choose_target = button("选择目标", lambda: self._pick(False))
-        row(layout, "发送到", self.dest_mode, self.choose_target, self.dest_label)
+        self.choose_target = button(tr("选择目标"), lambda: self._pick(False))
+        row(layout, tr("发送到"), self.dest_mode, self.choose_target, self.dest_label)
         self._clear_target()
-        self.auto = QCheckBox("上传后自动增量更新")
-        self.auto.setToolTip("仅同一来源和目标可用。按筛选条件加入之后的所有新增媒体，新增分页需人工确认。")
-        row(layout, self.auto, None, button("更新已有目录", lambda: self._preview(True)),
-            button("预览并发送", lambda: self._preview(False), True))
+        self.auto = QCheckBox(tr("上传后自动增量更新"))
+        self.auto.setToolTip(tr("仅同一来源和目标可用。按筛选条件加入之后的所有新增媒体，新增分页需人工确认。"))
+        row(layout, self.auto, None, button(tr("更新已有目录"), lambda: self._preview(True)),
+            button(tr("预览并发送"), lambda: self._preview(False), True))
 
     def _edit_tab(self):
-        layout = self._tab("视频标题管理", self.edits)
+        layout = self._tab(tr("视频标题管理"), self.edits)
         self.policy = combo("仅补空标题", "追加", "替换")
-        self.style = combo("首个文件名", "全部文件名", "编号清单", "自定义模板")
+        self.style = combo(tr("首个文件名"), tr("全部文件名"), tr("编号清单"), tr("自定义模板"))
         self.style.setCurrentIndex(2)
         self.pattern = QLineEdit("{numbered_filenames}")
-        self.pattern.setToolTip(r"{first_filename} {filenames} {numbered_filenames} {date} {video_count} {duration}，用 \n 换行")
+        self.pattern.setToolTip(tr(r"{first_filename} {filenames} {numbered_filenames} {date} {video_count} {duration}，用 \n 换行"))
         self.pattern.setReadOnly(True)
         self.style.currentIndexChanged.connect(self._style)
         self.policy.currentIndexChanged.connect(self._refresh)
         self.pattern.editingFinished.connect(self._refresh)
         row(layout, self.policy, self.style, self.pattern)
-        row(layout, button("保存规则", self._save_settings), None,
-            button("预览并修改", self._apply, True))
+        row(layout, button(tr("保存规则"), self._save_settings), None,
+            button(tr("预览并修改"), self._apply, True))
 
     def _style(self, index):
         self.pattern.setReadOnly(index != 3)
@@ -207,29 +218,29 @@ class MessagesPage(QWidget):
         self._refresh()
 
     def _settings(self):
-        return dict(group="单条消息" if self.split.isChecked() else self.group.currentText(),
+        return dict(group="单条消息" if self.split.isChecked() else self.group.currentData(),
                     descending=bool(self.order.currentIndex()), heading=self.heading.text().strip(),
                     template=self.template.text(), fallback=("filename", "date", "skip")[self.fallback.currentIndex()],
-                    kind=self.kind.currentText(), titles=self.titles.currentText())
+                    kind=self.kind.currentData(), titles=self.titles.currentData())
 
     def _save_settings(self):
         try:
-            self.records.save("settings", dict(self._settings(), id="settings", policy=self.policy.currentText(),
+            self.records.save("settings", dict(self._settings(), id="settings", policy=self.policy.currentData(),
                                                style=self.style.currentIndex(), pattern=self.pattern.text()))
-            self.status.setText("已保存目录模板、筛选与标题规则。")
+            self.status.setText(tr("已保存目录模板、筛选与标题规则。"))
         except Exception as exc:
             self.status.setText(str(exc))
 
     def _load_settings(self, data):
         self.split.setChecked(data["group"] == "单条消息")
-        self.group.setCurrentText(data["group"])
+        self.group.setCurrentText(tr(data["group"]))
         self.heading.setText(data["heading"])
         self.template.setText(data["template"])
         self.order.setCurrentIndex(int(data["descending"]))
         self.fallback.setCurrentIndex(("filename", "date", "skip").index(data["fallback"]))
-        self.kind.setCurrentText(data["kind"])
-        self.titles.setCurrentText(data["titles"])
-        self.policy.setCurrentText(data["policy"])
+        self.kind.setCurrentText(tr(data["kind"]))
+        self.titles.setCurrentText(tr(data["titles"]))
+        self.policy.setCurrentText(tr(data["policy"]))
         self.style.setCurrentIndex(data["style"])
         self.pattern.setText(data["pattern"])
 
@@ -237,7 +248,7 @@ class MessagesPage(QWidget):
         self.target = None
         self.dest_label.clear()
         self.choose_target.setEnabled(self.dest_mode.currentIndex() != 0)
-        self.dest_label.setPlaceholderText("与来源相同" if not self.dest_mode.currentIndex() else "请选择目标")
+        self.dest_label.setPlaceholderText(tr("与来源相同") if not self.dest_mode.currentIndex() else tr("请选择目标"))
 
     def _clear_source(self):
         self.source = None
@@ -246,6 +257,8 @@ class MessagesPage(QWidget):
 
     def _invalidate(self):
         self.groups = []
+        self.page_number.setValue(1)
+        self.link_cache.clear()
         self.drafts.clear()
         self.checked.clear()
         self.account = None
@@ -253,15 +266,15 @@ class MessagesPage(QWidget):
         self.end.setVisible(self.scope.currentIndex() == 1)
         self.maximum.setVisible(self.scope.currentIndex() == 0)
         self.group.setEnabled(not self.split.isChecked())
-        self.scope.setItemText(0, "最近 N 条" if self.split.isChecked() else "最近 N 组")
+        self.scope.setItemText(0, tr("最近 N 条") if self.split.isChecked() else tr("最近 N 组"))
         if self.split.isChecked() and self.tabs.currentIndex() == 1:
             self.tabs.setCurrentIndex(0)
         self.tabs.setTabEnabled(1, not self.split.isChecked())
         self._refresh()
-        self.status.setText("选择来源和范围后扫描。日期使用本机时区。")
+        self.status.setText(tr("选择来源和范围后扫描。日期使用本机时区。"))
 
     def _pick(self, source):
-        mode = (self.source_mode if source else self.dest_mode).currentText()
+        mode = (self.source_mode if source else self.dest_mode).currentData()
         key = {"频道": "channel", "超级群": "supergroup", "群组话题": "forum_topic", "普通会话": "chat"}[mode]
         host = self.host
         picker = TargetPicker(host.telegram_session, config_service.get_config(), host.nav_sidebar.preferences,
@@ -287,7 +300,7 @@ class MessagesPage(QWidget):
     def _run(self, operation, success, *, writing=False):
         host = self.host
         if self.worker or host.worker or host._cache_clear_worker or host._target_editor_open:
-            self.status.setText("请等待当前任务结束")
+            self.status.setText(tr("请等待当前任务结束"))
             return
         from ...telegram.tdlib_common import TDJsonClient
 
@@ -295,7 +308,7 @@ class MessagesPage(QWidget):
         session = host.telegram_session
         expected = session.target_client(config)
         if expected is None:
-            self.status.setText("请先在“选择来源”中登录 Telegram。")
+            self.status.setText(tr("请先在“选择来源”中登录 Telegram。"))
             return
         ui = GuiConsoleUI(AuthBridge(), "messages")
         ui.message_added.connect(lambda _, message: self.progress.emit(message))
@@ -303,10 +316,10 @@ class MessagesPage(QWidget):
 
         def work(cancelled):
             def report(message):
-                self.progress.emit(f"已读取 {message} 条消息" if isinstance(message, int) else message)
+                self.progress.emit(tr('已读取 {0} 条消息').format(message) if isinstance(message, int) else message)
             with session.acquire(ui, "TDLib Media Uploader", config=config, factory=TDJsonClient) as client:
                 if client is not expected:
-                    raise RuntimeError("会话已切换，请重新登录并扫描")
+                    raise RuntimeError(tr("会话已切换，请重新登录并扫描"))
                 return operation(client, cancelled, report)
 
         self.worker = TargetLookupWorker(work, self)
@@ -316,7 +329,7 @@ class MessagesPage(QWidget):
         self.worker.finished.connect(self._finished)
         self.panel.setEnabled(False)
         self.stop.setEnabled(True)
-        self.status.setText("正在处理 Telegram 消息…")
+        self.status.setText(tr("正在处理 Telegram 消息…"))
         host._update_disconnect_button()
         self.worker.start()
 
@@ -324,7 +337,7 @@ class MessagesPage(QWidget):
         if self.worker:
             self.worker.request_stop()
             self.ui.request_safe_stop()
-            self.status.setText("已请求停止，正在等待当前请求确认…")
+            self.status.setText(tr("已请求停止，正在等待当前请求确认…"))
 
     @Slot()
     def _finished(self):
@@ -337,9 +350,9 @@ class MessagesPage(QWidget):
                 self._invalidate()
             if worker.error:
                 self.status.setText(str(worker.error))
-                self.host.statusBar().showMessage(f"消息管理 · {worker.error}")
+                self.host.statusBar().showMessage(tr('消息管理 · {0}').format(worker.error))
             elif worker.cancelled.is_set():
-                self.status.setText("任务已停止，已完成的操作保留在操作记录中。")
+                self.status.setText(tr("任务已停止，已完成的操作保留在操作记录中。"))
             else:
                 self.success(worker.result)
             if self.tabs.currentIndex() == 2:
@@ -352,16 +365,17 @@ class MessagesPage(QWidget):
 
     def _scan(self):
         if not self.source:
-            self.status.setText("请先选择来源")
+            self.status.setText(tr("请先选择来源"))
             return
         scope = self.scope.currentIndex()
         options = dict(maximum=self.maximum.value() if scope == 0 else 0, single=self.split.isChecked())
         if scope == 1:
             options.update(since=self.start.date().toPython(), until=self.end.date().toPython())
             if options["since"] > options["until"]:
-                self.status.setText("开始日期不能晚于结束日期")
+                self.status.setText(tr("开始日期不能晚于结束日期"))
                 return
         source = self.source
+        options["links"] = False
 
         def scan(client, cancelled, progress):
             account = client.request({"@type": "getMe"})["id"]
@@ -386,8 +400,14 @@ class MessagesPage(QWidget):
             elif item.column() == 0:
                 self.checked[(self.tabs.currentIndex(), key)] = item.checkState() == Qt.CheckState.Checked
 
+    def _change_tab(self):
+        with QSignalBlocker(self.page_number):
+            self.page_number.setValue(1)
+        self._refresh()
+
     def _refresh(self):
         tab = self.tabs.currentIndex()
+        self.page_number.setVisible(tab != 2 and len(self.groups) > 300)
         if tab == 2:
             self._history()
             return
@@ -401,30 +421,36 @@ class MessagesPage(QWidget):
             filtered.sort(key=lambda g: g.first.topic)
         view = self.edits if tab else self.catalog
         blocker = QSignalBlocker(view)
-        view.setRowCount(len(filtered))
+        with QSignalBlocker(self.page_number):
+            pages = max(1, (len(filtered)+299)//300)
+            self.page_number.setMaximum(pages)
+            self.page_number.setSuffix(tr(' / {0} 页').format(pages))
+        start = (self.page_number.value()-1)*300
+        view.setRowCount(min(300,len(filtered)-start))
         self.rows = []
         enabled = 0
-        for i, group in enumerate(filtered):
+        self.filtered = filtered
+        for i, group in enumerate(filtered[start:start+300]):
             change = None
             if tab:
                 try:
                     change, reason = caption_change(group, self._options(), self.caption_limit)
                 except ValueError as exc:
                     reason = str(exc)
-                values = ("\n".join(m.text for m in group.items if m.text) or "（空）",
-                          change.new["text"] if change else "", reason or "可修改")
+                values = ("\n".join(m.text for m in group.items if m.text) or tr("（空）"),
+                          change.new["text"] if change else "", reason or tr("可修改"))
                 valid = bool(change)
             else:
                 title = self.drafts.get(group.first.id, group.label(opts["fallback"]))
-                values = (f"{group.media_kind} · {len(group.items)}", title,
-                          ("公开" if group.public else "仅成员") if group.link else group.error or "无链接")
-                valid = bool(group.link and title)
+                values = (f"{tr(group.media_kind)} · {len(group.items)}", title,
+                          (tr("公开") if group.public else tr("仅成员")) if group.link else group.error or tr("预览时获取"))
+                valid = bool(not group.error and title)
             self.rows.append((group, change))
             first = cell(group.date)
             first.setData(Qt.ItemDataRole.UserRole, group.first.id)
             selected = self.checked.get((tab, group.first.id), valid)
-            first.setCheckState(Qt.CheckState.Checked if selected and (valid or (not tab and group.link)) else Qt.CheckState.Unchecked)
-            if not (change if tab else group.link):
+            first.setCheckState(Qt.CheckState.Checked if selected and (valid or (not tab and not group.error)) else Qt.CheckState.Unchecked)
+            if not (change if tab else not group.error):
                 first.setFlags(first.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             view.setItem(i, 0, first)
             for column, value in enumerate(values, 1):
@@ -436,22 +462,34 @@ class MessagesPage(QWidget):
                 view.setItem(i, column, item)
             enabled += valid
         blocker.unblock()
-        unit = "条" if self.split.isChecked() else "组"
-        self.status.setText(f"扫描 {len(self.groups)} {unit} · 显示 {len(filtered)} {unit} · 可操作 {enabled} {unit}")
+        unit = tr("条") if self.split.isChecked() else tr("组")
+        self.status.setText(tr('扫描 {0} {1} · 显示 {2} {3} · 本页可操作 {4} {5}').format(len(self.groups), unit, len(filtered), unit, enabled, unit))
 
     def _options(self):
-        return dict(policy=self.policy.currentText(), template=self.pattern.text().replace("\\n", "\n"))
+        return dict(policy=self.policy.currentData(), template=self.pattern.text().replace("\\n", "\n"))
 
     def _select(self, mode):
         if self.tabs.currentIndex() == 2:
             return
-        view = self.edits if self.tabs.currentIndex() else self.catalog
-        for i, (group, _) in enumerate(self.rows):
-            item = view.item(i, 0)
-            if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
-                check = (not group.title if mode == "empty" else
-                         mode == "all" or item.checkState() != Qt.CheckState.Checked)
-                item.setCheckState(Qt.CheckState.Checked if check else Qt.CheckState.Unchecked)
+        tab = self.tabs.currentIndex()
+        for group, value in self._eligible(tab):
+            key = (tab, group.first.id)
+            self.checked[key] = (not group.title if mode == "empty" else
+                                 mode == "all" or not self.checked.get(key, True))
+        self._refresh()
+
+    def _eligible(self, tab):
+        opts = self._options() if tab else self._settings()
+        for g in getattr(self, "filtered", ()):
+            if tab:
+                try:
+                    value = caption_change(g, opts, self.caption_limit)[0]
+                except ValueError:
+                    continue
+            else:
+                value = self.drafts.get(g.first.id, g.label(opts["fallback"])) if not g.error else ""
+            if value:
+                yield g, value
 
     def _confirm(self, title, detail, pages, action):
         dialog = QDialog(self)
@@ -465,14 +503,14 @@ class MessagesPage(QWidget):
         view = QTextEdit()
         view.setReadOnly(True)
         if len(pages) > 1:
-            choose = combo(*(f"第 {i+1} 页 / 共 {len(pages)} 页" for i in range(len(pages))))
+            choose = combo(*(tr('第 {0} 页 / 共 {1} 页').format(i + 1, len(pages)) for i in range(len(pages))))
             choose.currentIndexChanged.connect(lambda i: show_formatted(view, pages[i]))
             layout.addWidget(choose)
         show_formatted(view, pages[0])
         layout.addWidget(view)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText(action)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("取消"))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -481,34 +519,58 @@ class MessagesPage(QWidget):
         dialog.deleteLater()
         return confirmed
 
-    def _preview(self, update):
+    def _preview(self, update, resolved=None):
         target = self.target if self.dest_mode.currentIndex() else self.source
         if not target or not self.account:
-            self.status.setText("请先扫描并选择发送目标")
+            self.status.setText(tr("请先扫描并选择发送目标"))
             return
         try:
             opts = self._settings()
-            entries = [entry(g, self.catalog.item(i, 2).text(), self.split.isChecked())
-                       for i, (g, _) in enumerate(self.rows)
-                       if self.catalog.item(i, 0).checkState() == Qt.CheckState.Checked]
+            if resolved is None:
+                selected = [(g, title) for g, title in self._eligible(0)
+                            if self.checked.get((0, g.first.id), True)]
+                single = self.split.isChecked()
+                account = self.account
+                def resolve(client, stopped, report):
+                    from ...telegram.message_history import with_link
+                    actions.check_account(client, account)
+                    rows = []
+                    for g, title in selected:
+                        if stopped():
+                            raise InterruptedError(tr("已取消"))
+                        key = (account, g.first.chat, g.first.id, single)
+                        linked = self.link_cache.get(key)
+                        if linked is None:
+                            linked = with_link(client, g, single=single)
+                            if linked.link:
+                                self.link_cache[key] = linked
+                        if not linked.link:
+                            raise ValueError(tr('消息 {0} 无法获取链接，请取消勾选。{1}').format(g.first.id, linked.error))
+                        rows.append(entry(linked, title, single))
+                        if len(rows) % 100 == 0:
+                            report(tr('正在获取链接 {0}/{1}').format(len(rows), len(selected)))
+                    return rows
+                self._run(resolve, lambda rows: self._preview(update, rows))
+                return
+            entries = resolved
             if not entries:
-                raise ValueError("请勾选有标题和链接的条目")
+                raise ValueError(tr("请勾选有标题和链接的条目"))
             plan = {}
             if update:
                 from PySide6.QtWidgets import QInputDialog
                 choices = [p for p in self.records.list("catalog") if p["account"] == self.account
                            and same_place(p["source"], self.source) and same_place(p["target"], target)
-                           and p["sent"] and not p["pending"]]
+                           and p["sent"] and not p["pending"] and not p.get("operation")]
                 if not choices:
-                    raise ValueError("没有同账号、来源和目标的已发布目录")
+                    raise ValueError(tr("没有同账号、来源和目标的已发布目录"))
                 names = [f"{p['time']} · {p['settings']['heading']} · {p['sent'][0]['id']}" for p in choices]
-                name, ok = QInputDialog.getItem(self, "替换目录", "将用本次勾选内容替换所选目录", names, 0, False)
+                name, ok = QInputDialog.getItem(self, tr("替换目录"), tr("将用本次勾选内容替换所选目录"), names, 0, False)
                 if not ok:
                     return
                 plan = dict(choices[names.index(name)])
             auto = self.auto.isChecked()
             if auto and not same_place(self.source, target):
-                raise ValueError("自动更新仅支持发布到原会话和原话题")
+                raise ValueError(tr("自动更新仅支持发布到原会话和原话题"))
             plan.update(source=self.source, target=target, account=self.account, auto=auto,
                         entries=entries, settings=opts, cursor=max(g.first.id for g in self.groups))
             self._publish(plan, pages_for(entries, opts, self.text_limit))
@@ -517,97 +579,142 @@ class MessagesPage(QWidget):
 
     def _publish(self, plan, pages):
         target = plan["target"]
-        action = "更新目录" if plan.get("sent") else "发送目录"
-        detail = f"{destination(target)}\n共 {len(plan['entries'])} 条，将发布 {len(pages)} 页。"
+        action = tr("更新目录") if plan.get("sent") else tr("发送目录")
+        detail = tr('{0}\n共 {1} 条，将发布 {2} 页。').format(destination(target), len(plan['entries']), len(pages))
         if plan.get("sent"):
-            detail += f" 将替换原目录（首条 ID {plan['sent'][0]['id']}）。"
+            detail += tr(' 将替换原目录（首条 ID {0}）。').format(plan['sent'][0]['id'])
         if not same_place(plan["source"], target):
-            detail += "\n跨会话发布会公开标题。私有链接只能由有权访问来源的成员打开。"
+            detail += tr("\n跨会话发布会公开标题。私有链接只能由有权访问来源的成员打开。")
         if plan["auto"]:
-            detail += "\n以后每次向此处上传成功后，自动加入来源中所有符合当前筛选的新媒体，不限本次上传。"
+            detail += tr("\n以后每次向此处上传成功后，自动加入来源中所有符合当前筛选的新媒体，不限本次上传。")
         if self._confirm(action, detail, pages, action):
             self._run(lambda c, stop, report: actions.publish(c, self.records, plan, pages, stop),
                       self._published)
 
     def _published(self, record):
-        self.status.setText(f"目录已确认 · {len(record['sent'])} 页 · 消息 ID {record['sent'][0]['id']}")
+        self.status.setText(tr('目录已确认 · {0} 页 · 消息 ID {1}').format(len(record['sent']), record['sent'][0]['id']))
 
     def _apply(self):
-        changes = [change for i, (_, change) in enumerate(self.rows)
-                   if change and self.edits.item(i, 0).checkState() == Qt.CheckState.Checked]
+        changes = [change for g, change in self._eligible(1)
+                   if self.checked.get((1,g.first.id), True)]
         if not changes or self.split.isChecked():
-            self.status.setText("请先按整组扫描并勾选可修改的视频")
+            self.status.setText(tr("请先按整组扫描并勾选可修改的视频"))
             return
-        before_after = "\n\n".join(f"消息 {c.item.id}\n原文　{c.item.text or '（空）'}\n改为　{c.new['text']}"
+        before_after = "\n\n".join(tr('消息 {0}\n原文\u3000{1}\n改为\u3000{2}').format(c.item.id, c.item.text or tr('（空）'), c.new['text'])
                                    for c in changes)
-        detail = f"{destination(self.source)}\n将按「{self.policy.currentText()}」修改 {len(changes)} 组。执行前逐条备份。"
-        if self._confirm("核对视频标题", detail, [dict(text=before_after, entities=[])], "确认修改"):
+        detail = tr('{0}\n将按「{1}」修改 {2} 组。执行前逐条备份。').format(destination(self.source), self.policy.currentText(), len(changes))
+        if self._confirm(tr("核对视频标题"), detail, [dict(text=before_after, entities=[])], tr("确认修改")):
             account = self.account
             self._run(lambda c, stop, report: actions.apply_changes(c, self.records, account, changes, stop, report),
                       self.status.setText, writing=True)
 
     def _history(self):
         try:
-            self.logs = sorted(self.records.list("caption") + self.records.list("catalog"),
-                               key=lambda r: r["time"], reverse=True)
+            offset = (self.page_number.value()-1)*300 if self.tabs.currentIndex() == 2 else 0
+            total, self.logs = self.records.summaries(offset,300)
+            if self.tabs.currentIndex() == 2:
+                blocker = QSignalBlocker(self.page_number)
+                pages = max(1,(total+299)//300)
+                self.page_number.setMaximum(pages)
+                self.page_number.setSuffix(tr(' / {0} 页').format(pages))
+                self.page_number.setVisible(pages > 1)
+                del blocker
         except Exception as exc:
             self.status.setText(str(exc))
             return
-        self.history.setRowCount(len(self.logs))
+        rows = []
         for i, record in enumerate(self.logs):
             if "ref" in record:
                 ref = record["ref"]
                 target = f"{ref['chat_id']} / {ref['message_id']}"
-                state = record["state"]
+                state = tr(record["state"])
             else:
                 target = destination(record["target"])
-                state = "目录 · " + ("待核对" if record["pending"] else "自动更新" if record["auto"] else "已发布")
-                if record["sent"]:
-                    target += f" / {record['sent'][0]['id']}"
-            for j, text in enumerate((record["time"], record["account"], target, state)):
-                self.history.setItem(i, j, cell(text))
+                state = tr("目录 · ") + (tr("待核对") if record["pending"] else tr("可重试") if record.get("rejected") else tr("已暂停") if record.get("operation") else tr("自动更新") if record["auto"] else tr("已发布"))
+                mid = record.get("first_id") or (record["sent"][0]["id"] if record.get("sent") else None)
+                if mid:
+                    target += f" / {mid}"
+            rows.append((record["time"], record["account"], target, state))
+        self.history.model().reset_rows(rows)
 
     def _selected_record(self, caption=False):
         index = self.history.currentRow()
         if index < 0 or ("ref" in self.logs[index]) != caption:
-            self.status.setText("请选择一条标题修改记录" if caption else "请选择一条目录记录")
+            self.status.setText(tr("请选择一条标题修改记录") if caption else tr("请选择一条目录记录"))
             return None
-        return self.logs[index]
+        try:
+            return self.records.get(self.logs[index]["id"])
+        except Exception as error:
+            self.status.setText(str(error))
+            return None
 
     def _restore(self):
         record = self._selected_record(True)
         if not record or record["state"] == "已恢复":
             return
         ref = record["ref"]
-        if self._confirm("恢复原标题", f"会话 {ref['chat_id']} · 消息 {ref['message_id']} · 空白表示移除标题",
-                         [record["before"]], "确认恢复"):
+        if self._confirm(tr("恢复原标题"), tr('会话 {0} · 消息 {1} · 空白表示移除标题').format(ref['chat_id'], ref['message_id']),
+                         [record["before"]], tr("确认恢复")):
             self._run(lambda c, stop, report: actions.restore(c, self.records, record),
                       self.status.setText, writing=True)
 
     def _disable_auto(self):
         record = self._selected_record()
-        if record:
+        if record and not record.get("operation"):
             try:
                 self.records.save("catalog", dict(record, auto=False))
                 self._history()
-                self.status.setText("已关闭该目录自动更新")
+                self.status.setText(tr("已关闭该目录自动更新"))
             except Exception as exc:
                 self.status.setText(str(exc))
+
+    def _resume(self):
+        plan = self._selected_record()
+        if not plan or not plan.get("pages"):
+            self.status.setText(tr("请选择可恢复的分页目录记录"))
+            return
+        if not plan["pending"]:
+            self._publish(plan, plan["pages"])
+            return
+        from PySide6.QtWidgets import QInputDialog
+        value, ok = QInputDialog.getText(self, tr("核对目录"),
+            tr('第 {0} 页请核对 Telegram。粘贴 t.me 消息链接或输入 TDLib 消息 ID 回读，确认未发送请输入 未发送。').format(plan['pending']))
+        if not ok:
+            return
+        if value.startswith("https://t.me/"):
+            def from_link(client, stop, report):
+                actions.check_account(client, plan["account"])
+                info = client.request({"@type": "getMessageLinkInfo", "url": value})
+                msg = info.get("message") or {}
+                if msg.get("chat_id") != plan["target"]["chat_id"] or not msg.get("id"):
+                    raise ValueError(tr("链接不属于目标会话或消息不存在"))
+                return actions.reconcile_page(client, self.records, plan, msg["id"])
+            self._run(from_link, lambda updated: self._publish(updated, updated["pages"]))
+            return
+        if value == tr("未发送"):
+            mid = 0
+        elif value.isdecimal() and len(value) <= 19 and int(value):
+            mid = int(value)
+        else:
+            self.status.setText(tr("请输入有效的消息 ID"))
+            return
+        self._run(lambda c, stop, report: actions.reconcile_page(c, self.records, plan, mid),
+                  lambda updated: self._publish(updated, updated["pages"]))
 
     def _increment(self):
         plan = self._selected_record()
         if not plan:
             return
-        if plan["pending"]:
-            self.status.setText("请先在 Telegram 核对上次结果，未确认目录不能自动续发")
+        if plan["pending"] or plan.get("operation"):
+            self.status.setText(tr("请先在 Telegram 核对上次结果，未确认目录不能自动续发"))
             return
         self._run(lambda c, stop, report: actions.incremental(c, plan, stop, report),
                   lambda result: self._publish(*result) if len(result[0]["entries"]) > len(plan["entries"])
-                  else self.status.setText("没有符合条件的新条目"))
+                  else self.status.setText(tr("没有符合条件的新条目")))
 
     def after_upload(self, target):
         try:
-            plans = [p for p in self.records.list("catalog") if p.get("auto") and not p["pending"]
+            plans = [p for p in self.records.auto_catalogs(target) if not p.get("operation")
                      and same_place(p["source"], target) and same_place(p["target"], target)]
         except Exception as exc:
             self.status.setText(str(exc))
@@ -623,10 +730,10 @@ class MessagesPage(QWidget):
                     continue
                 new, pages = actions.incremental(client, plan, stopped, report)
                 if len(pages) > len(plan["sent"]):
-                    raise ValueError("新增条目需要分页，请在操作记录中手动增量更新")
+                    raise ValueError(tr("新增条目需要分页，请在操作记录中手动增量更新"))
                 if len(new["entries"]) > len(plan["entries"]):
                     actions.publish(client, self.records, new, pages, stopped)
                     count += 1
-            return f"自动更新了 {count} 份目录"
+            return tr('自动更新了 {0} 份目录').format(count)
 
         self._run(update, self.status.setText)

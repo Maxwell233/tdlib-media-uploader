@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import functools
 import importlib
 import json
@@ -54,7 +56,7 @@ def initialize_config() -> str:
         _CONFIG_CREATED = ensure_config_file() or _CONFIG_CREATED
     except OSError as exc:
         cfg = None
-        _CONFIG_ERROR = f"无法初始化配置文件：{CONFIG_PATH}\n{type(exc).__name__}: {exc}"
+        _CONFIG_ERROR = tr('无法初始化配置文件：{0}\n{1}: {2}').format(CONFIG_PATH, type(exc).__name__, exc)
         return _CONFIG_ERROR
     return reload_config()
 
@@ -183,7 +185,7 @@ def write_config_values(
     try:
         if not path.exists():
             if not TEMPLATE_CONFIG_PATH.exists():
-                return "找不到 config.toml 和默认配置资源。"
+                return tr("找不到 config.toml 和默认配置资源。")
             atomic_write_text(path, TEMPLATE_CONFIG_PATH.read_text(encoding="utf-8"))
         with path.open(encoding="utf-8", newline="") as stream:
             previous = stream.read()
@@ -197,18 +199,18 @@ def write_config_values(
             text = update_toml_value(text, section, key, value)
         candidate = tomllib.loads(text)
         if not _same_config(candidate, expected):
-            return "配置结构复杂，无法安全更新指定字段，原文件已保留。"
+            return tr("配置结构复杂，无法安全更新指定字段，原文件已保留。")
         atomic_write_text(path, text)
         try:
             error = reloader_fn()
         except Exception as exc:
-            error = f"配置重载失败：{exc}"
+            error = tr('配置重载失败：{0}').format(exc)
         if error:
             atomic_write_text(path, previous)
             reloader_fn()
         return error
     except Exception as exc:
-        return f"配置保存失败：{type(exc).__name__}: {exc}"
+        return tr('配置保存失败：{0}: {1}').format(type(exc).__name__, exc)
 
 
 __all__ = [

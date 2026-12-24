@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import importlib
 from importlib.metadata import version
 import json
@@ -67,12 +69,12 @@ def check_tdjson():
     binding = version("tdjson")
     for symbol in ("td_create_client_id", "td_execute", "td_send", "td_receive"):
         if not callable(getattr(tdjson, symbol, None)):
-            raise RuntimeError(f"tdjson 缺少 {symbol}")
+            raise RuntimeError(tr('tdjson 缺少 {0}').format(symbol))
     option = json.loads(tdjson.td_execute(b'{"@type":"getOption","name":"version"}'))
     native = option.get("value")
     if (binding != TDJSON_VERSION or option.get("@type") != "optionValueString"
             or native != TDJSON_VERSION.split(".post")[0]):
-        raise RuntimeError(f"预期 tdjson {TDJSON_VERSION}，实际绑定 {binding}、原生 TDLib {native}")
+        raise RuntimeError(tr('预期 tdjson {0}，实际绑定 {1}、原生 TDLib {2}').format(TDJSON_VERSION, binding, native))
     return binding, native
 
 
@@ -80,20 +82,20 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
     configure_cli_encoding()
     failures: list[str] = list(dependency_errors)
     emit(f"TDLib Media Uploader V{read_version()}")
-    emit(f"资源目录：{RESOURCE_DIR}")
-    emit(f"数据目录：{DATA_DIR}")
-    emit(f"TDLib 数据库目录：{TDLIB_DATABASE_DIR}")
-    emit(f"TDLib 文件目录：{TDLIB_FILES_DIR}")
+    emit(tr('资源目录：{0}').format(RESOURCE_DIR))
+    emit(tr('数据目录：{0}').format(DATA_DIR))
+    emit(tr('TDLib 数据库目录：{0}').format(TDLIB_DATABASE_DIR))
+    emit(tr('TDLib 文件目录：{0}').format(TDLIB_FILES_DIR))
     try:
         ensure_data_dirs()
         expected_database = DATA_DIR / "telegram" / "database"
         expected_files = DATA_DIR / "telegram" / "files"
         if TDLIB_DATABASE_DIR != expected_database:
-            failures.append(f"TDLib database_directory 路径错误：{TDLIB_DATABASE_DIR}")
+            failures.append(tr('TDLib database_directory 路径错误：{0}').format(TDLIB_DATABASE_DIR))
         if TDLIB_FILES_DIR != expected_files:
-            failures.append(f"TDLib files_directory 路径错误：{TDLIB_FILES_DIR}")
+            failures.append(tr('TDLib files_directory 路径错误：{0}').format(TDLIB_FILES_DIR))
         if not _is_within(TDLIB_DATABASE_DIR, DATA_DIR) or not _is_within(TDLIB_FILES_DIR, DATA_DIR):
-            failures.append("TDLib 登录数据目录必须位于 DATA_DIR 内。")
+            failures.append(tr("TDLib 登录数据目录必须位于 DATA_DIR 内。"))
         # Developer/CI checks intentionally place ``data`` below the
         # repository, so RESOURCE_DIR is an ancestor there. A frozen bundle must keep its
         # writable data beside the executable (Windows) or in Application
@@ -102,7 +104,7 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
             _is_within(TDLIB_DATABASE_DIR, RESOURCE_DIR)
             or _is_within(TDLIB_FILES_DIR, RESOURCE_DIR)
         ):
-            failures.append("TDLib 登录数据目录不能位于 RESOURCE_DIR 或 PyInstaller _internal 内。")
+            failures.append(tr("TDLib 登录数据目录不能位于 RESOURCE_DIR 或 PyInstaller _internal 内。"))
         # Validate the payload that login actually sends, rather than only
         # checking the exported constants above.  Importing this pure helper
         # does not create a client or connect to Telegram.
@@ -110,24 +112,24 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
 
         parameters = build_tdlib_parameters("self-test")
         if parameters.get("database_directory") != str(TDLIB_DATABASE_DIR.resolve()):
-            failures.append("setTdlibParameters.database_directory 未使用 DATA_DIR。")
+            failures.append(tr("setTdlibParameters.database_directory 未使用 DATA_DIR。"))
         if parameters.get("files_directory") != str(TDLIB_FILES_DIR.resolve()):
-            failures.append("setTdlibParameters.files_directory 未使用 DATA_DIR。")
+            failures.append(tr("setTdlibParameters.files_directory 未使用 DATA_DIR。"))
         if not _is_within(Path(parameters["database_directory"]), DATA_DIR):
-            failures.append("TDLib 参数中的 database_directory 不在 DATA_DIR 内。")
+            failures.append(tr("TDLib 参数中的 database_directory 不在 DATA_DIR 内。"))
         if not _is_within(Path(parameters["files_directory"]), DATA_DIR):
-            failures.append("TDLib 参数中的 files_directory 不在 DATA_DIR 内。")
+            failures.append(tr("TDLib 参数中的 files_directory 不在 DATA_DIR 内。"))
         with TemporaryFile(dir=DATA_DIR) as probe:
             probe.write(b"ok")
     except OSError as exc:
-        failures.append(f"data 不可写：{exc}")
+        failures.append(tr('data 不可写：{0}').format(exc))
     if not TEMPLATE_CONFIG_PATH.is_file():
-        failures.append(f"缺少配置模板：{TEMPLATE_CONFIG_PATH}")
+        failures.append(tr('缺少配置模板：{0}').format(TEMPLATE_CONFIG_PATH))
     try:
         binding, native = check_tdjson()
         emit(f"tdjson {binding} / TDLib {native}")
     except Exception as exc:
-        failures.append(f"TDLib 版本自检失败：{exc}")
+        failures.append(tr('TDLib 版本自检失败：{0}').format(exc))
     for module_name in (
         "PIL", "tdlib_media_uploader.telegram.tdlib_common",
         "tdlib_media_uploader.media.video_pipeline", "tdlib_media_uploader.media.image_pipeline",
@@ -136,7 +138,7 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
         try:
             importlib.import_module(module_name)
         except Exception as exc:
-            failures.append(f"导入 {module_name} 失败：{type(exc).__name__}: {exc}")
+            failures.append(tr('导入 {0} 失败：{1}: {2}').format(module_name, type(exc).__name__, exc))
     try:
         import subprocess
         from ..processes.media_tools import find_ffmpeg, find_ffprobe, hidden_subprocess_kwargs
@@ -145,12 +147,12 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
         for name, executable in (("FFmpeg", find_ffmpeg()), ("FFprobe", find_ffprobe())):
             if not executable:
                 if IS_FROZEN:
-                    failures.append(f"发布包缺少必需的 {name}，请重新安装完整发布包。")
+                    failures.append(tr('发布包缺少必需的 {0}，请重新安装完整发布包。').format(name))
                 else:
-                    emit(f"提示：源码检查未找到 {name}（可选依赖）；视频探测、重新封装或封面功能受限。")
+                    emit(tr('提示：源码检查未找到 {0}（可选依赖）；视频探测、重新封装或封面功能受限。').format(name))
                 continue
             if IS_FROZEN and not _is_within(Path(executable).resolve(), RESOURCE_DIR.resolve()):
-                failures.append(f"发布包缺少内置 {name}，检测到的外部工具不能代替发布包文件：{executable}")
+                failures.append(tr('发布包缺少内置 {0}，检测到的外部工具不能代替发布包文件：{1}').format(name, executable))
                 continue
             emit(f"{name}：{executable}")
             try:
@@ -163,12 +165,12 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
                     **hidden_subprocess_kwargs(),
                 )
             except Exception as exc:
-                failures.append(f"{name} 检查失败：{exc}")
+                failures.append(tr('{0} 检查失败：{1}').format(name, exc))
     except Exception as exc:
-        failures.append(f"媒体工具查找失败：{exc}")
+        failures.append(tr('媒体工具查找失败：{0}').format(exc))
     if failures:
         for failure in failures:
-            emit(f"失败：{failure}")
+            emit(tr('失败：{0}').format(failure))
         return 1
     emit("SELF-TEST OK")
     return 0

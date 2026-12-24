@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -38,9 +40,9 @@ from ..tools import format_eta, format_size, kind_label
 
 
 _ALBUM_STATUS_LABELS = {
-    AlbumStatus.PENDING: "待上传", AlbumStatus.COMPLETED: "已完成",
-    AlbumStatus.PARTIAL: "部分完成", AlbumStatus.DEFERRED: "暂缓",
-    AlbumStatus.FAILED: "失败", AlbumStatus.UNKNOWN: "待核对", AlbumStatus.SKIPPED: "已跳过",
+    AlbumStatus.PENDING: tr("待上传"), AlbumStatus.COMPLETED: tr("已完成"),
+    AlbumStatus.PARTIAL: tr("部分完成"), AlbumStatus.DEFERRED: tr("暂缓"),
+    AlbumStatus.FAILED: tr("失败"), AlbumStatus.UNKNOWN: tr("待核对"), AlbumStatus.SKIPPED: tr("已跳过"),
 }
 
 
@@ -90,21 +92,21 @@ class TaskPage(QWidget):
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["sm"])
 
-        header = PageHeader("工作区", "任务中心", "查看上传进度，调整队列顺序或核对媒体组。")
+        header = PageHeader(tr("工作区"), tr("任务中心"), tr("查看上传进度，调整队列顺序或核对媒体组。"))
         self.title = header.title
-        self.stop_button = QPushButton("安全停止")
+        self.stop_button = QPushButton(tr("安全停止"))
         self.stop_button.setObjectName("secondaryButton")
-        self.stop_button.setToolTip("当前 Album 发送完并保存断点后停止")
+        self.stop_button.setToolTip(tr("当前 Album 发送完并保存断点后停止"))
         self.stop_button.clicked.connect(self.safe_stop_requested)
-        self.immediate_stop_button = QPushButton("立即中断")
+        self.immediate_stop_button = QPushButton(tr("立即中断"))
         self.immediate_stop_button.setObjectName("dangerButton")
         self.immediate_stop_button.clicked.connect(self.immediate_stop_requested)
         header.actions.addWidget(self.stop_button)
         header.actions.addWidget(self.immediate_stop_button)
         layout.addWidget(header)
 
-        transfer = Panel("当前传输", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
-        self.task_status = ElidedLabel("无正在运行的任务")
+        transfer = Panel(tr("当前传输"), padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
+        self.task_status = ElidedLabel(tr("无正在运行的任务"))
         self.task_status.setObjectName("valueLabel")
         self.active_task_label = ElidedLabel()
         self.active_task_label.setObjectName("valueLabel")
@@ -152,8 +154,8 @@ class TaskPage(QWidget):
         body.addWidget(self._build_queue(), 6)
         self.detail_tabs = QTabWidget()
         self.detail_tabs.setObjectName("taskDetailTabs")
-        self.detail_tabs.addTab(self._build_album_details(), "Album 明细")
-        self.detail_tabs.addTab(self._build_log(), "实时日志")
+        self.detail_tabs.addTab(self._build_album_details(), tr("Album 明细"))
+        self.detail_tabs.addTab(self._build_log(), tr("实时日志"))
         body.addWidget(self.detail_tabs, 5)
         layout.addLayout(body, 1)
 
@@ -168,7 +170,7 @@ class TaskPage(QWidget):
         self.albums.setColumnWidth(1, 86 if compact else 104)
         self.albums.setColumnWidth(3, 58 if compact else 70)
         self.albums.setColumnWidth(4, 36 if compact else 62)
-        self.albums.headerItem().setText(4, "" if compact else "详情")
+        self.albums.headerItem().setText(4, "" if compact else tr("详情"))
 
     def _build_album_details(self) -> QWidget:
         page = QWidget()
@@ -179,10 +181,10 @@ class TaskPage(QWidget):
         self.albums = QTreeWidget()
         self.albums.setObjectName("taskAlbumList")
         self.albums.setRootIsDecorated(False)
-        self.albums.setHeaderLabels(["Album", "状态", "文件", "进度", "详情"])
+        self.albums.setHeaderLabels(["Album", tr("状态"), tr("文件"), tr("进度"), tr("详情")])
         self.albums.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.albums.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.albums.setToolTip("点击 Album 查看文件和处理原因")
+        self.albums.setToolTip(tr("点击 Album 查看文件和处理原因"))
         self.albums.setMinimumHeight(66)
         header = self.albums.header()
         header.setStretchLastSection(False)
@@ -199,8 +201,8 @@ class TaskPage(QWidget):
         self.album_views.addWidget(self.albums)
         self.album_empty = EmptyState(
             "mixed",
-            "尚未选择任务",
-            "选择左侧任务，查看媒体组和文件。",
+            tr("尚未选择任务"),
+            tr("选择左侧任务，查看媒体组和文件。"),
         )
         self.album_empty.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.album_views.addWidget(self.album_empty)
@@ -212,7 +214,7 @@ class TaskPage(QWidget):
         details.setSpacing(4)
 
         controls = QHBoxLayout()
-        back = QPushButton("返回列表")
+        back = QPushButton(tr("返回列表"))
         back.setObjectName("ghostButton")
         back.clicked.connect(self._back_to_album_list)
         controls.addWidget(back)
@@ -223,8 +225,8 @@ class TaskPage(QWidget):
 
         actions = QHBoxLayout()
         actions.addStretch(1)
-        self.album_skip = QPushButton("跳过 Album")
-        self.album_retry = QPushButton("重试该 Album")
+        self.album_skip = QPushButton(tr("跳过 Album"))
+        self.album_retry = QPushButton(tr("重试该 Album"))
         for button in (self.album_skip, self.album_retry):
             button.setObjectName("secondaryButton")
             button.hide()
@@ -237,7 +239,7 @@ class TaskPage(QWidget):
         )
         self.album_reason = QPlainTextEdit()
         self.album_reason.setObjectName("taskAlbumReason")
-        self.album_reason.setAccessibleName("Album 处理原因")
+        self.album_reason.setAccessibleName(tr("Album 处理原因"))
         self.album_reason.setReadOnly(True)
         self.album_reason.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.album_reason.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -248,7 +250,7 @@ class TaskPage(QWidget):
 
         self.album_files = QListWidget()
         self.album_files.setObjectName("albumFilesList")
-        self.album_files.setAccessibleName("所选 Album 的文件")
+        self.album_files.setAccessibleName(tr("所选 Album 的文件"))
         self.album_files.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.album_files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.album_files.setMinimumHeight(34)
@@ -265,23 +267,23 @@ class TaskPage(QWidget):
         controls = QHBoxLayout()
         controls.setSpacing(6)
         self.log_filter = QComboBox()
-        self.log_filter.addItem("全部日志", "all")
-        self.log_filter.addItem("仅警告/错误", "issues")
+        self.log_filter.addItem(tr("全部日志"), "all")
+        self.log_filter.addItem(tr("仅警告/错误"), "issues")
         self.log_filter.currentIndexChanged.connect(self._rebuild_log_view)
         controls.addWidget(self.log_filter)
 
         controls.addStretch(1)
 
-        log_options = QPushButton("更多")
+        log_options = QPushButton(tr("更多"))
         log_options.setObjectName("ghostButton")
-        log_options.setAccessibleName("更多日志操作")
+        log_options.setAccessibleName(tr("更多日志操作"))
         menu = QMenu(log_options)
-        self.auto_scroll = menu.addAction("自动滚动")
+        self.auto_scroll = menu.addAction(tr("自动滚动"))
         self.auto_scroll.setCheckable(True)
         self.auto_scroll.setChecked(True)
         menu.addSeparator()
-        menu.addAction("复制日志", self._copy_log)
-        menu.addAction("清空日志", self._clear_log)
+        menu.addAction(tr("复制日志"), self._copy_log)
+        menu.addAction(tr("清空日志"), self._clear_log)
         log_options.setMenu(menu)
         controls.addWidget(log_options)
         layout.addLayout(controls)
@@ -317,7 +319,7 @@ class TaskPage(QWidget):
                     topic_part = topic_name or str(target["forum_topic_id"])
                     display = f"{chat_part} / {topic_part}"
                 else:
-                    display = f"{chat_part}（频道）" if chat_title else raw
+                    display = tr('{0}（频道）').format(chat_part) if chat_title else raw
                 return display, f"{display}\nID: {raw}"
         return raw, raw
 
@@ -336,30 +338,36 @@ class TaskPage(QWidget):
         controls = QHBoxLayout()
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(SPACE["2xs"])
-        title = QLabel("上传队列")
+        title = QLabel(tr("上传队列"))
         title.setObjectName("sectionTitle")
         controls.addWidget(title)
         controls.addStretch(1)
-        self.queue_toggle = QPushButton("暂停队列")
+        self.queue_toggle = QPushButton(tr("暂停队列"))
         self.queue_toggle.setObjectName("secondaryButton")
         self.queue_toggle.clicked.connect(lambda: self.queue_pause_requested.emit(not self._queue_paused))
         controls.addWidget(self.queue_toggle)
 
-        options = QPushButton("更多")
+        options = QPushButton(tr("更多"))
         options.setObjectName("ghostButton")
-        options.setAccessibleName("更多队列操作")
+        options.setAccessibleName(tr("更多队列操作"))
         self.queue_menu = QMenu(options)
         options.setMenu(self.queue_menu)
         controls.addWidget(options)
-        self.queue_task_details = self.queue_menu.addAction("查看任务详情", self._show_task_details)
-        self.queue_up = self.queue_menu.addAction("上移", lambda: self.queue_move_requested.emit(self._selected_task(), -1))
-        self.queue_down = self.queue_menu.addAction("下移", lambda: self.queue_move_requested.emit(self._selected_task(), 1))
-        self.queue_top = self.queue_menu.addAction("置顶", lambda: self.queue_top_requested.emit(self._selected_task()))
-        self.queue_remove = self.queue_menu.addAction("移除", lambda: self.queue_remove_requested.emit(self._selected_task()))
+        self.queue_task_details = self.queue_menu.addAction(tr("查看任务详情"), self._show_task_details)
+        self.queue_up = self.queue_menu.addAction(tr("上移"), lambda: self.queue_move_requested.emit(self._selected_task(), -1))
+        self.queue_down = self.queue_menu.addAction(tr("下移"), lambda: self.queue_move_requested.emit(self._selected_task(), 1))
+        self.queue_top = self.queue_menu.addAction(tr("置顶"), lambda: self.queue_top_requested.emit(self._selected_task()))
+        self.queue_remove = self.queue_menu.addAction(tr("移除"), lambda: self.queue_remove_requested.emit(self._selected_task()))
+        self.quit_when_done = self.queue_menu.addAction(tr("队列全部成功后退出（本次运行）"))
+        self.quit_when_done.setCheckable(True)
+        self.prevent_sleep = self.queue_menu.addAction(tr("上传期间避免系统休眠（Windows）"))
+        self.prevent_sleep.setCheckable(True)
+        import sys
+        self.prevent_sleep.setVisible(sys.platform == "win32")
         self.queue_menu.addSeparator()
-        self.queue_clear = self.queue_menu.addAction("清理已结束", self.queue_clear_requested.emit)
+        self.queue_clear = self.queue_menu.addAction(tr("清理已结束"), self.queue_clear_requested.emit)
         self.queue_clear.setEnabled(False)
-        self.disconnect_button = self.queue_menu.addAction("断开 Telegram", self.disconnect_requested.emit)
+        self.disconnect_button = self.queue_menu.addAction(tr("断开 Telegram"), self.disconnect_requested.emit)
         self.disconnect_button.setEnabled(False)
         layout.addLayout(controls)
 
@@ -369,7 +377,7 @@ class TaskPage(QWidget):
         self.queue_list.setAlternatingRowColors(True)
         self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.queue_list.setHeaderLabels(["序", "状态", "进度", "任务", "目标", ""])
+        self.queue_list.setHeaderLabels([tr("序"), tr("状态"), tr("进度"), tr("任务"), tr("目标"), ""])
         self.queue_list.setMinimumHeight(57)
         header = self.queue_list.header()
         header.setStretchLastSection(False)
@@ -383,9 +391,9 @@ class TaskPage(QWidget):
         self.queue_list.itemClicked.connect(self._open_row_menu)
         self.queue_empty = EmptyState(
             "task",
-            "队列是空的",
-            "扫描媒体目录后，将任务加入队列。",
-            "前往媒体上传",
+            tr("队列是空的"),
+            tr("扫描媒体目录后，将任务加入队列。"),
+            tr("前往媒体上传"),
         )
         self.queue_empty.action_button.clicked.connect(self.open_upload)
         self.queue_views = QStackedWidget()
@@ -399,11 +407,11 @@ class TaskPage(QWidget):
         actions = QHBoxLayout()
         actions.setSpacing(6)
         actions.addStretch(1)
-        self.queue_restore = QPushButton("重新验证并恢复")
-        self.queue_skip = QPushButton("跳过此任务")
-        self.queue_recheck = QPushButton("重新核对状态")
-        self.queue_inflight = QPushButton("前往未确认上传")
-        self.queue_cancel = QPushButton("取消检查")
+        self.queue_restore = QPushButton(tr("重新验证并恢复"))
+        self.queue_skip = QPushButton(tr("跳过此任务"))
+        self.queue_recheck = QPushButton(tr("重新核对状态"))
+        self.queue_inflight = QPushButton(tr("前往未确认上传"))
+        self.queue_cancel = QPushButton(tr("取消检查"))
         for button in (self.queue_restore, self.queue_skip, self.queue_recheck,
                        self.queue_inflight, self.queue_cancel):
             button.setObjectName("secondaryButton")
@@ -440,21 +448,21 @@ class TaskPage(QWidget):
             return
         row = self._queue_rows[task.task_id]
         fields = [
-            f"媒体类型：{kind_label(task.kind)}",
-            f"状态：{row.text(1)}",
-            f"来源目录：{task.source_root}",
-            f"目标：{self._format_task_target(task.target)[1]}",
-            f"文件：{len(task.items)} · 大小：{self._size_formatter(task.total_bytes)}",
+            tr('媒体类型：{0}').format(kind_label(task.kind)),
+            tr('状态：{0}').format(row.text(1)),
+            tr('来源目录：{0}').format(task.source_root),
+            tr('目标：{0}').format(self._format_task_target(task.target)[1]),
+            tr('文件：{0} · 大小：{1}').format(len(task.items), self._size_formatter(task.total_bytes)),
         ]
         if task.error:
-            fields.extend(("", "任务处理信息", task.error))
-        self._show_text_details("上传任务详情", "\n".join(fields), str(task.source_root))
+            fields.extend(("", tr("任务处理信息"), task.error))
+        self._show_text_details(tr("上传任务详情"), "\n".join(fields), str(task.source_root))
 
     def _show_file_details(self, item):
         if item.flags() & Qt.ItemFlag.ItemIsSelectable:
             path = item.toolTip()
             text = f"{item.text()}\n\n{path}" if path else item.text()
-            self._show_text_details("文件详情", text, path)
+            self._show_text_details(tr("文件详情"), text, path)
 
     def _show_text_details(self, title, text, path):
         dialog = QDialog(self)
@@ -467,7 +475,7 @@ class TaskPage(QWidget):
         layout.addWidget(content)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         if path:
-            copy = buttons.addButton("复制路径", QDialogButtonBox.ButtonRole.ActionRole)
+            copy = buttons.addButton(tr("复制路径"), QDialogButtonBox.ButtonRole.ActionRole)
             copy.clicked.connect(lambda: QApplication.clipboard().setText(path))
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -524,7 +532,7 @@ class TaskPage(QWidget):
         row = self.albums.currentItem()
         if task is None or row is None:
             self.album_skip.hide()
-            self.album_retry.setText("重试该 Album")
+            self.album_retry.setText(tr("重试该 Album"))
             self.album_retry.setToolTip("")
             self.album_retry.setEnabled(False)
             self.album_retry.hide()
@@ -532,14 +540,14 @@ class TaskPage(QWidget):
         outcome = row.data(1, Qt.ItemDataRole.UserRole)
         scope, _ = task.album_retry_policy(outcome.album_key)
         if scope == "review_required":
-            self.album_retry.setText("需要人工核对")
-            self.album_retry.setToolTip("存在未确认、持久化异常或缺少阶段信息的旧记录，请先核对或使用整任务“重新验证并恢复”")
+            self.album_retry.setText(tr("需要人工核对"))
+            self.album_retry.setToolTip(tr("存在未确认、持久化异常或缺少阶段信息的旧记录，请先核对或使用整任务“重新验证并恢复”"))
         elif scope == "failed_files":
-            self.album_retry.setText("仅重试失败文件")
-            self.album_retry.setToolTip("仅重试部分投递中明确失败且已解除保护的未确认成员")
+            self.album_retry.setText(tr("仅重试失败文件"))
+            self.album_retry.setToolTip(tr("仅重试部分投递中明确失败且已解除保护的未确认成员"))
         else:
-            self.album_retry.setText("重试该 Album")
-            self.album_retry.setToolTip("按原 Album 顺序、目标与标题重试全部未确认成员")
+            self.album_retry.setText(tr("重试该 Album"))
+            self.album_retry.setToolTip(tr("按原 Album 顺序、目标与标题重试全部未确认成员"))
         can_skip = task.status in RECOVERABLE | {TaskStatus.PENDING} and outcome.status not in {
             AlbumStatus.COMPLETED, AlbumStatus.UNKNOWN, AlbumStatus.SKIPPED,
         }
@@ -591,17 +599,17 @@ class TaskPage(QWidget):
         for item in plan.items:
             key = stable_path(item.path)
             if outcome is not None and outcome.status is AlbumStatus.UNKNOWN:
-                state_text = "待核对"
+                state_text = tr("待核对")
             elif key in confirmed:
-                state_text = "已完成"
+                state_text = tr("已完成")
             elif (outcome is not None and outcome.status is AlbumStatus.SKIPPED) or task.status is TaskStatus.SKIPPED:
-                state_text = "已跳过"
+                state_text = tr("已跳过")
             elif key in failed:
-                state_text = "失败"
+                state_text = tr("失败")
             elif key in deferred:
-                state_text = "暂缓"
+                state_text = tr("暂缓")
             else:
-                state_text = "待上传"
+                state_text = tr("待上传")
             entry = QListWidgetItem(
                 f"{kind_label(item.media_kind)} · {state_text} · {self._size_formatter(item.snapshot.size)} · {item.path.name}"
             )
@@ -651,7 +659,7 @@ class TaskPage(QWidget):
                 names = [item.path.name for item in plan.items]
                 summary = "、".join(names[:3])
                 if len(names) > 3:
-                    summary += f" 等 {len(names)} 个"
+                    summary += tr(' 等 {0} 个').format(len(names))
                 row = QTreeWidgetItem([
                     f"{plan.group_label} · {plan.number}", "", summary, "", "›",
                 ])
@@ -708,18 +716,20 @@ class TaskPage(QWidget):
         self.queue_list.clear()
         self._queue_rows.clear()
         labels = {
-            TaskStatus.PENDING: "等待中", TaskStatus.PREPARING: "准备中", TaskStatus.RUNNING: "上传中",
-            TaskStatus.COMPLETED: "已完成", TaskStatus.FAILED: "失败", TaskStatus.INTERRUPTED: "已中断",
-            TaskStatus.NEEDS_REVIEW: "待核对", TaskStatus.SKIPPED: "已跳过",
+            TaskStatus.PENDING: tr("等待中"), TaskStatus.PREPARING: tr("准备中"), TaskStatus.RUNNING: tr("上传中"),
+            TaskStatus.COMPLETED: tr("已完成"), TaskStatus.FAILED: tr("失败"), TaskStatus.INTERRUPTED: tr("已中断"),
+            TaskStatus.NEEDS_REVIEW: tr("待核对"), TaskStatus.SKIPPED: tr("已跳过"),
         }
         for index, task in enumerate(store.tasks, 1):
-            state = "部分完成" if task.status is TaskStatus.FAILED and task.outcome == "PARTIAL" else labels[task.status]
+            state = tr("部分完成") if task.status is TaskStatus.FAILED and task.outcome == "PARTIAL" else labels[task.status]
             if task.status is TaskStatus.PENDING and not task.target_verified:
-                state = "等待验证"
+                state = tr("等待验证")
+            if task.status is TaskStatus.PENDING and task.schedule.label():
+                state = task.schedule.label()
             status_tooltip = task.error or state
             if task.task_id == self._active_task_id and self._cooldown_seconds:
-                state = "冷却中"
-                status_tooltip = f"{self._cooldown_seconds} 秒后重试"
+                state = tr("冷却中")
+                status_tooltip = tr('{0} 秒后重试').format(self._cooldown_seconds)
             display_target, target_tooltip = self._format_task_target(task.target)
             name = task.source_root.name or str(task.source_root)
             progress = (
@@ -736,7 +746,7 @@ class TaskPage(QWidget):
             row.setToolTip(1, status_tooltip)
             row.setToolTip(3, str(task.source_root))
             row.setToolTip(4, target_tooltip)
-            row.setToolTip(5, "任务操作")
+            row.setToolTip(5, tr("任务操作"))
             row.setTextAlignment(5, Qt.AlignmentFlag.AlignCenter)
             self.queue_list.addTopLevelItem(row)
             self._queue_rows[task.task_id] = row
@@ -754,25 +764,25 @@ class TaskPage(QWidget):
             for status in self._queue_states.values()
         )
         self.queue_clear.setEnabled(has_finished and not recovering and not blocked and not store.error)
-        self.queue_toggle.setText("继续队列" if store.paused else "暂停队列")
+        self.queue_toggle.setText(tr("继续队列") if store.paused else tr("暂停队列"))
         self.queue_toggle.setEnabled(not (
             recovering or blocked or store.error
         ))
         self.queue_cancel.setVisible(recovering)
         if not recovering and not blocked:
             self.queue_notice.setText(store.error or store.blocked_reason or (
-                "队列已暂停。继续后按顺序执行等待任务。" if store.paused else
-                f"{len(self._queue_pending)} 个任务等待上传" if self._queue_pending else
-                "没有等待上传的任务" if store.tasks else "暂无上传任务"
+                tr("队列已暂停。继续后按顺序执行等待任务。") if store.paused else
+                tr('{0} 个任务等待上传').format(len(self._queue_pending)) if self._queue_pending else
+                tr("没有等待上传的任务") if store.tasks else tr("暂无上传任务")
             ))
         self._queue_selection_changed()
 
     def show_album_attempt(self, event):
-        text = f"Album {event.album_number} · 第 {event.attempt}/{event.max_attempts} 次尝试"
+        text = tr('Album {0} · 第 {1}/{2} 次尝试').format(event.album_number, event.attempt, event.max_attempts)
         if event.last_error:
-            text += f" · 上次失败 {event.last_error.splitlines()[0][:160]}"
+            text += tr(' · 上次失败 {0}').format(event.last_error.splitlines()[0][:160])
         if event.retry_in_seconds is not None:
-            text += f" · {event.retry_in_seconds} 秒后重试"
+            text += tr(' · {0} 秒后重试').format(event.retry_in_seconds)
         self.attempt_label.setText(text)
         self.attempt_label.show()
         self._show_queue_cooldown(self._cooldown_seconds or event.retry_in_seconds)
@@ -780,7 +790,7 @@ class TaskPage(QWidget):
             key = event.album_key.split(":retry:", 1)[0]
             row = self._album_rows.get(key) if key not in self._settled_albums else None
             if row is not None:
-                status = "冷却中" if event.retry_in_seconds is not None else "上传中"
+                status = tr("冷却中") if event.retry_in_seconds is not None else tr("上传中")
                 row.setText(1, status)
                 row.setForeground(1, QColor(status_color(status)))
                 row.setToolTip(4, event.last_error or "")
@@ -820,9 +830,9 @@ class TaskPage(QWidget):
         self._live_album_key = None
         self._live_album_rows = []
         name = result.get("task_name") or kind_label(kind)
-        self.active_task_label.setText(f"当前任务：{name}" if len(name) <= 72 else f"当前任务：{name[:71]}…")
+        self.active_task_label.setText(tr('当前任务：{0}').format(name) if len(name) <= 72 else tr('当前任务：{0}…').format(name[:71]))
         self.active_task_label.setToolTip(name)
-        self.task_status.setText("正在启动…")
+        self.task_status.setText(tr("正在启动…"))
         self.stop_button.setEnabled(True)
         self.immediate_stop_button.setEnabled(True)
         for widget in (self.active_task_label, self.stop_button, self.immediate_stop_button, self.metrics):
@@ -831,9 +841,7 @@ class TaskPage(QWidget):
         self.album_label.hide()
         self.attempt_label.hide()
         self.metrics.setText(
-            f"待上传 {result['pending_files']} 个 · "
-            f"{self._size_formatter(result['pending_bytes'])} · "
-            f"{result['album_count']} 个 Album"
+            tr('待上传 {0} 个 · {1} · {2} 个 Album').format(result['pending_files'], self._size_formatter(result['pending_bytes']), result['album_count'])
         )
         self._update_transfer_notice()
         self._render_album_files()
@@ -886,8 +894,8 @@ class TaskPage(QWidget):
         self.album_label.setText(title if len(title) <= 105 else f"{title[:104]}…")
         self.album_label.setToolTip(" · ".join(part for part in (title, payload.get("subtitle")) if part))
         self.album_label.setVisible(bool(title))
-        if self.task_status.text() == "正在启动…":
-            self.task_status.setText("上传中")
+        if self.task_status.text() == tr("正在启动…"):
+            self.task_status.setText(tr("上传中"))
         self._live_album_key = str(payload.get("album_key") or "").split(":retry:", 1)[0] or None
         self._live_album_rows = [str(row) for row in payload.get("rows", [])]
         self._render_album_files()
@@ -896,13 +904,13 @@ class TaskPage(QWidget):
     def show_progress(self, payload: dict):
         ratio = max(0.0, min(float(payload.get("ratio", 0)), 1.0))
         self.progress.setValue(round(ratio * 1000))
+        if "transfer_bytes" in payload:
+            self.progress.setToolTip(
+                tr('源文件进度 {0} / {1}\n观测到的传输量 {2} · 预计处理后总量 {3}').format(self._size_formatter(payload['done_bytes']), self._size_formatter(payload['total_bytes']), self._size_formatter(payload['transfer_bytes']), self._size_formatter(payload['estimated_transfer_total']))
+            )
         speed = float(payload.get("speed", 0) or 0)
         self.metrics.setText(
-            f"速度 {self._size_formatter(speed)}/s · "
-            f"剩余 {self._eta_formatter(payload.get('eta'))} · "
-            f"文件 {payload.get('done_files', 0)}/{payload.get('total_files', 0)} · "
-            f"已传 {self._size_formatter(payload.get('done_bytes', 0))} / "
-            f"{self._size_formatter(payload.get('total_bytes', 0))}"
+            tr('速度 {0}/s · 剩余 {1} · 文件 {2}/{3} · 已传 {4} / {5}').format(self._size_formatter(speed), self._eta_formatter(payload.get('eta')), payload.get('done_files', 0), payload.get('total_files', 0), self._size_formatter(payload.get('done_bytes', 0)), self._size_formatter(payload.get('total_bytes', 0)))
         )
         active_row = self._queue_rows.get(self._active_task_id)
         if active_row is not None:
@@ -924,7 +932,7 @@ class TaskPage(QWidget):
         self._update_transfer_notice()
 
     def _update_transfer_notice(self):
-        cooldown = f"Telegram 限流，{self._cooldown_seconds} 秒后重试" if self._cooldown_seconds else ""
+        cooldown = tr('Telegram 限流，{0} 秒后重试').format(self._cooldown_seconds) if self._cooldown_seconds else ""
         text = " · ".join(part for part in (cooldown, self._connection_notice) if part)
         self.transfer_notice.setText(text)
         self.transfer_notice.setVisible(self._has_transfer and bool(text))
@@ -932,18 +940,17 @@ class TaskPage(QWidget):
     def _show_queue_cooldown(self, seconds):
         row = self._queue_rows.get(self._active_task_id)
         if row is not None:
-            status = "上传中" if seconds is None else "冷却中"
+            status = tr("上传中") if seconds is None else tr("冷却中")
             row.setText(1, status)
             row.setData(1, Qt.ItemDataRole.UserRole, status)
             row.setForeground(1, QColor(status_color(status)))
-            row.setToolTip(1, status if seconds is None else f"{seconds} 秒后重试")
+            row.setToolTip(1, status if seconds is None else tr('{0} 秒后重试').format(seconds))
 
     @Slot(object)
     def show_preliminary_progress(self, event):
         size = self._size_formatter
         self.preliminary_metrics.setText(
-            f"预上传 {size(event.uploaded_bytes)} / {size(event.total_bytes)}"
-            f" · {size(event.bytes_per_second)}/s"
+            tr('预上传 {0} / {1} · {2}/s').format(size(event.uploaded_bytes), size(event.total_bytes), size(event.bytes_per_second))
         )
         self.preliminary_metrics.show()
 
@@ -960,7 +967,7 @@ class TaskPage(QWidget):
             self.metrics, self.attempt_label, self.preliminary_metrics,
         ):
             widget.hide()
-        self.task_status.setText("已完成" if success else message)
+        self.task_status.setText(tr("已完成") if success else message)
         self._append_log_line("success" if success else "warning", ("✓ " if success else "! ") + message)
 
     def refresh_theme(self):

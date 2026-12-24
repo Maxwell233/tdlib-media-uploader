@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,28 +25,28 @@ from .primitives import BrandMark, ElidedLabel, NavList, StatusDot
 
 #: Flat route table kept for compatibility with existing callers.
 NAV_ITEMS = (
-    ("概览", "dashboard", "dashboard"),
-    ("媒体上传", "upload", "upload"),
-    ("任务中心", "task", "task"),
-    ("消息管理", "messages", "telegram"),
-    ("未确认上传", "inflight", "inflight"),
-    ("历史记录", "history", "history"),
-    ("设置与诊断", "settings", "settings"),
+    (tr("概览"), "dashboard", "dashboard"),
+    (tr("媒体上传"), "upload", "upload"),
+    (tr("任务中心"), "task", "task"),
+    (tr("消息管理"), "messages", "telegram"),
+    (tr("未确认上传"), "inflight", "inflight"),
+    (tr("历史记录"), "history", "history"),
+    (tr("设置与诊断"), "settings", "settings"),
 )
 
 #: Keep route order in sync with the stack in MainWindow.
 NAV_GROUPS = (
-    ("工作区", (("dashboard", "概览", "dashboard"), ("upload", "媒体上传", "upload"), ("task", "任务中心", "task"),
-               ("messages", "消息管理", "telegram"))),
-    ("核对与记录", (("inflight", "未确认上传", "inflight"), ("history", "历史记录", "history"))),
-    ("系统", (("settings", "设置与诊断", "settings"),)),
+    (tr("工作区"), (("dashboard", tr("概览"), "dashboard"), ("upload", tr("媒体上传"), "upload"), ("task", tr("任务中心"), "task"),
+               ("messages", tr("消息管理"), "telegram"))),
+    (tr("核对与记录"), (("inflight", tr("未确认上传"), "inflight"), ("history", tr("历史记录"), "history"))),
+    (tr("系统"), (("settings", tr("设置与诊断"), "settings"),)),
 )
 
 EXPANDED_WIDTH = 210
 COLLAPSED_WIDTH = 64
 
-_BUSY_KEYWORDS = ("等待", "正在", "需要登录", "连接", "同步", "关闭")
-_IDLE_KEYWORDS = ("未连接", "已断开", "已关闭", "离线")
+_BUSY_KEYWORDS = (tr("等待"), tr("正在"), tr("需要登录"), tr("连接"), tr("同步"), tr("关闭"))
+_IDLE_KEYWORDS = (tr("未连接"), tr("已断开"), tr("已关闭"), tr("离线"))
 
 
 def _connection_tone(label: str, connected: bool) -> str:
@@ -72,7 +74,7 @@ class NavigationSidebar(QFrame):
         self.version = str(version or read_version()).strip()
         self.preferences = preferences if preferences is not None else UiPreferences()
         self._collapsed = False
-        self.setAccessibleName("主导航")
+        self.setAccessibleName(tr("主导航"))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -105,7 +107,7 @@ class NavigationSidebar(QFrame):
         self.app_title = QLabel("TDLib Uploader")
         self.app_title.setObjectName("sidebarAppTitle")
         text_column.addWidget(self.app_title)
-        self.subtitle = QLabel("Telegram 媒体上传")
+        self.subtitle = QLabel(tr("Telegram 媒体上传"))
         self.subtitle.setObjectName("sidebarSubtitle")
         text_column.addWidget(self.subtitle)
         self._brand_text = QWidget()
@@ -139,7 +141,7 @@ class NavigationSidebar(QFrame):
         self._status_layout.setContentsMargins(10, 7, 10, 7)
         self._status_layout.setSpacing(8)
         self.status_dot = StatusDot("neutral", 8)
-        self.status_text = ElidedLabel("Telegram 未连接")
+        self.status_text = ElidedLabel(tr("Telegram 未连接"))
         self.status_text.setObjectName("sidebarStatusText")
         self.status_text.setWordWrap(False)
         self._status_layout.addWidget(self.status_dot)
@@ -176,7 +178,7 @@ class NavigationSidebar(QFrame):
         try:
             self.preferences.save_theme(mode)
         except (OSError, ValueError) as exc:
-            error = f"主题已切换，保存失败：{exc}"
+            error = tr('主题已切换，保存失败：{0}').format(exc)
         app = QApplication.instance()
         if app is not None:
             apply_theme(app)
@@ -193,10 +195,10 @@ class NavigationSidebar(QFrame):
             return
         self.theme_btn.setIcon(get_svg_icon("sun" if mode == "dark" else "moon", 16, 16))
         self.theme_btn.setProperty("themeMode", mode)
-        mode_text = "浅色" if mode == "light" else "深色"
-        self.theme_btn.setAccessibleName("切换主题")
-        self.theme_btn.setAccessibleDescription(f"当前为{mode_text}模式")
-        self.theme_btn.setToolTip(f"当前{mode_text}模式，点击切换主题")
+        mode_text = tr("浅色") if mode == "light" else tr("深色")
+        self.theme_btn.setAccessibleName(tr("切换主题"))
+        self.theme_btn.setAccessibleDescription(tr('当前为{0}模式').format(mode_text))
+        self.theme_btn.setToolTip(tr('当前{0}模式，点击切换主题').format(mode_text))
 
     def set_badge(self, key: str, count: int | None, tone: str = "accent"):
         self.list.set_badge(key, count, tone)
@@ -231,7 +233,7 @@ class NavigationSidebar(QFrame):
         self.status_dot.update()
 
     def set_connection_status(self, connected: bool, text: str = ""):
-        label = text or ("Telegram 已连接" if connected else "Telegram 未连接")
+        label = text or (tr("Telegram 已连接") if connected else tr("Telegram 未连接"))
         self.status_dot.set_tone(_connection_tone(label, connected))
         self.status_text.setText(label)
         self.status_box.setAccessibleName(label)

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ...i18n import tr
+
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QInputDialog, QTextEdit, QToolButton,
     QDialog,
@@ -44,7 +46,7 @@ class CaptionEditDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("编辑媒体组标题")
+        self.setWindowTitle(tr("编辑媒体组标题"))
         self.setMinimumWidth(600)
         self.resize(680, 530)
 
@@ -65,22 +67,22 @@ class CaptionEditDialog(QDialog):
 
         self.base_edit = QLineEdit(base_label)
         self.base_edit.setReadOnly(kind == "image")
-        form.addRow("基础组标题", self.base_edit)
+        form.addRow(tr("基础组标题"), self.base_edit)
         form.setRowVisible(self.base_edit, include_base)
 
         self.custom_edit = QPlainTextEdit(custom_text)
-        self.custom_edit.setPlaceholderText("可输入多行追加文字；留空表示仅使用基础标题")
+        self.custom_edit.setPlaceholderText(tr("可输入多行追加文字；留空表示仅使用基础标题"))
         self.custom_edit.setMaximumHeight(90)
-        form.addRow("自定义追加", self.custom_edit)
+        form.addRow(tr("自定义追加"), self.custom_edit)
 
         self.format_mode = QComboBox()
-        for label, key in (("纯文本", "plain"), ("简易 Markdown", "markdown"), ("MarkdownV2", "markdown_v2")):
+        for label, key in ((tr("纯文本"), "plain"), (tr("简易 Markdown"), "markdown"), ("MarkdownV2", "markdown_v2")):
             self.format_mode.addItem(label, key)
         self.format_mode.setCurrentIndex(max(0, self.format_mode.findData(mode)))
-        form.insertRow(1, "追加文字格式", self.format_mode)
+        form.insertRow(1, tr("追加文字格式"), self.format_mode)
         self.tools = QHBoxLayout()
         self.buttons = {}
-        for label in ("粗体", "斜体", "下划线", "删除线", "剧透", "链接", "引用", "代码", "代码块", "表情", "转义"):
+        for label in (tr("粗体"), tr("斜体"), tr("下划线"), tr("删除线"), tr("剧透"), tr("链接"), tr("引用"), tr("代码"), tr("代码块"), tr("表情"), tr("转义")):
             button = QToolButton()
             button.setText(label)
             button.clicked.connect(lambda _, key=label: self._insert(key))
@@ -90,7 +92,7 @@ class CaptionEditDialog(QDialog):
         form.insertRow(2, self.tools)
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
-        form.addRow("最终发送预览", self.preview)
+        form.addRow(tr("最终发送预览"), self.preview)
 
         layout.addLayout(form)
 
@@ -101,11 +103,10 @@ class CaptionEditDialog(QDialog):
 
         if caption_limit is None:
             hint = (
-                f"账号上限待确认。自动附加文件名按 {DEFAULT_CAPTION_LIMIT} 字符计算，"
-                f"手写标题最多 {OFFLINE_CAPTION_EDIT_LIMIT} 字符，发送前按实际账号上限核对。"
+                tr('账号上限待确认。自动附加文件名按 {0} 字符计算，手写标题最多 {1} 字符，发送前按实际账号上限核对。').format(DEFAULT_CAPTION_LIMIT, OFFLINE_CAPTION_EDIT_LIMIT)
             )
         else:
-            hint = f"当前预览按已读取的 Telegram 账号上限 {caption_limit} 字符计算。"
+            hint = tr('当前预览按已读取的 Telegram 账号上限 {0} 字符计算。').format(caption_limit)
         caption_hint = QLabel(hint)
         caption_hint.setObjectName("mutedLabel")
         caption_hint.setWordWrap(True)
@@ -132,23 +133,23 @@ class CaptionEditDialog(QDialog):
         cursor = self.custom_edit.textCursor()
         text = cursor.selectedText().replace("\u2029", "\n")
         strict = self.mode == "markdown_v2"
-        if key in {"链接", "表情"}:
-            emoji = key == "表情"
-            url, ok = QInputDialog.getText(self, key, "自定义表情 ID" if emoji else "链接地址")
+        if key in {tr("链接"), tr("表情")}:
+            emoji = key == tr("表情")
+            url, ok = QInputDialog.getText(self, key, tr("自定义表情 ID") if emoji else tr("链接地址"))
             if not ok or not url.strip():
                 return
             if emoji:
                 value = f"![{text or '👍'}](tg://emoji?id={url.strip()})"
             else:
-                value = f"[{text or '链接'}]({url.strip()})"
-        elif key == "引用":
-            value = ("" if cursor.selectionStart() == 0 else "\n") + ">" + (text or "引用").replace("\n", "\n>")
-        elif key == "转义":
+                value = f"[{text or tr('链接')}]({url.strip()})"
+        elif key == tr("引用"):
+            value = ("" if cursor.selectionStart() == 0 else "\n") + ">" + (text or tr("引用")).replace("\n", "\n>")
+        elif key == tr("转义"):
             value = "".join(("\\" if c in r"\_*[]()~`>#+-=|{}.!" else "") + c for c in text)
         else:
-            marker = {"粗体": "*", "斜体": "_", "下划线": "__", "删除线": "~",
-                      "剧透": "||", "代码": "`", "代码块": "```"}[key]
-            if not strict and key in {"粗体", "斜体", "删除线"}:
+            marker = {tr("粗体"): "*", tr("斜体"): "_", tr("下划线"): "__", tr("删除线"): "~",
+                      tr("剧透"): "||", tr("代码"): "`", tr("代码块"): "```"}[key]
+            if not strict and key in {tr("粗体"), tr("斜体"), tr("删除线")}:
                 marker *= 2
             value = marker + (text or key) + marker
         cursor.insertText(value)
@@ -157,7 +158,7 @@ class CaptionEditDialog(QDialog):
     def _update_preview(self):
         for label, button in self.buttons.items():
             button.setEnabled(self.mode == "markdown_v2" or (
-                self.mode == "markdown" and label not in {"下划线", "引用", "表情", "转义"}))
+                self.mode == "markdown" and label not in {tr("下划线"), tr("引用"), tr("表情"), tr("转义")}))
         caption = compose_caption(
             self.base_edit.text() if self.include_base else "",
             self.custom_edit.toPlainText(),
@@ -175,10 +176,10 @@ class CaptionEditDialog(QDialog):
         except CaptionLimitError as exc:
             valid = False
             preview = str(exc)
-            count = "请修正标题后再保存"
+            count = tr("请修正标题后再保存")
         else:
             valid = True
-            count = f"手写标题 {len(parsed['text'])} 字符 · 发送预览 {len(rendered)} 字符"
+            count = tr('手写标题 {0} 字符 · 发送预览 {1} 字符').format(len(parsed['text']), len(rendered))
         if valid:
             show_formatted(self.preview, {**parsed, "text": rendered})
         else:

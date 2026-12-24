@@ -1,5 +1,7 @@
 """Local checkpoint recovery independent of TDLib transport."""
 
+from ..i18n import tr
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,27 +47,27 @@ def _item_delivery(record: dict) -> list[dict]:
     if not observed:
         return rows
     if len(observed) != len(items):
-        raise ValueError("上传日志的文件与消息数量不一致，已保留保护记录")
+        raise ValueError(tr("上传日志的文件与消息数量不一致，已保留保护记录"))
     seen = set()
     confirmed_ids = set()
     old_ids = set()
     for raw in observed:
         if not isinstance(raw, dict):
-            raise ValueError("上传日志中的逐项结果无效")
+            raise ValueError(tr("上传日志中的逐项结果无效"))
         index = raw.get("index")
         if type(index) is not int or not 0 <= index < len(rows) or index in seen:
-            raise ValueError("上传日志中的文件顺序无效，已保留保护记录")
+            raise ValueError(tr("上传日志中的文件顺序无效，已保留保护记录"))
         status = raw.get("status")
         if status not in {"succeeded", "failed", "pending"}:
-            raise ValueError("上传日志中的文件状态无效")
+            raise ValueError(tr("上传日志中的文件状态无效"))
         for field, values in (("old_message_id", old_ids), ("message_id", confirmed_ids)):
             value = raw.get(field)
             if value is not None:
                 if type(value) is not int or value == 0 or value in values:
-                    raise ValueError("上传日志包含无效或重复的消息 ID，已保留保护记录")
+                    raise ValueError(tr("上传日志包含无效或重复的消息 ID，已保留保护记录"))
                 values.add(value)
         if status == "succeeded" and raw.get("message_id") is None:
-            raise ValueError("成功消息缺少最终 ID，已保留保护记录")
+            raise ValueError(tr("成功消息缺少最终 ID，已保留保护记录"))
         rows[index] = dict(raw)
         seen.add(index)
     return rows
@@ -111,9 +113,9 @@ class ReconciliationService:
     def _snapshot_items(cls, record: dict) -> list[dict]:
         items = cls._journal_items(record)
         if len(items) != len(record.get("items", [])):
-            raise RuntimeError("上传日志包含缺失路径的文件，已保留保护记录")
+            raise RuntimeError(tr("上传日志包含缺失路径的文件，已保留保护记录"))
         if not items:
-            raise RuntimeError("上传日志缺少源文件快照，已保留保护记录")
+            raise RuntimeError(tr("上传日志缺少源文件快照，已保留保护记录"))
         missing = [
             str(item.get("path"))
             for item in items
@@ -121,7 +123,7 @@ class ReconciliationService:
         ]
         if missing:
             raise RuntimeError(
-                "上传日志缺少完整文件快照，已保留保护记录：" + "、".join(missing)
+                tr("上传日志缺少完整文件快照，已保留保护记录：") + "、".join(missing)
             )
         return items
 
@@ -140,11 +142,11 @@ class ReconciliationService:
         if record.get("source_root"):
             roots.add(str(record["source_root"]))
         if len(roots) > 1:
-            raise ValueError("上传记录包含多个来源目录，已保留保护记录")
+            raise ValueError(tr("上传记录包含多个来源目录，已保留保护记录"))
         root = next(iter(roots), None) or source_root
         if root is None:
             if require_explicit:
-                raise SourceRootRequired("旧记录缺少来源目录，请选择当时扫描的根目录；不会使用当前配置猜测")
+                raise SourceRootRequired(tr("旧记录缺少来源目录，请选择当时扫描的根目录；不会使用当前配置猜测"))
             return None
         from ..core.filesystem import stable_path
 
@@ -154,7 +156,7 @@ class ReconciliationService:
             for item in record.get("items", ())
             if isinstance(item, dict) and item.get("path")
         ):
-            raise ValueError("来源目录不包含上传记录中的文件，已保留保护记录")
+            raise ValueError(tr("来源目录不包含上传记录中的文件，已保留保护记录"))
         return normalized_root
 
     def _state_for_journal(self, kind: str, record: dict, *, fallback_target=None, source_root=None):
@@ -186,7 +188,7 @@ class ReconciliationService:
         elif kind == "mixed":
             module = importlib.import_module("tdlib_media_uploader.media.mixed_pipeline")
         else:
-            raise ValueError(f"无法为未知媒体类型恢复上传断点：{kind}")
+            raise ValueError(tr('无法为未知媒体类型恢复上传断点：{0}').format(kind))
         root = self._resolve_record_source_root(record, source_root=source_root, require_explicit=True)
         from ..core.upload_state import UploadState
         return UploadState(kind=kind, source_root=Path(root), target=target,
@@ -229,7 +231,7 @@ class ReconciliationService:
         )
         reason = fallback_reason
         if not syncable and not reason:
-            reason = "旧记录缺少目标、来源目录或完整文件快照，已保留对账结果，请重新扫描目录。"
+            reason = tr("旧记录缺少目标、来源目录或完整文件快照，已保留对账结果，请重新扫描目录。")
         return ReconciledAlbum(
             source_root=verified_source_root,
             target=target,
@@ -260,11 +262,11 @@ class ReconciliationService:
         selected_kind = kind or self._journal_kind_for(album_key, target=lookup_target)
         _path, record = self.inflight_journal.get_entry(selected_kind, album_key, lookup_target)
         if record is None:
-            raise RuntimeError(f"未找到未确认上传记录：{selected_kind} / {album_key}")
+            raise RuntimeError(tr('未找到未确认上传记录：{0} / {1}').format(selected_kind, album_key))
         if record.get("status") == CORRUPT:
-            raise RuntimeError("损坏的上传记录，已保留保护")
+            raise RuntimeError(tr("损坏的上传记录，已保留保护"))
         if record.get("status") == CONFIRMED and not sent:
-            raise ValueError("Telegram 已确认，不能标记为未发送")
+            raise ValueError(tr("Telegram 已确认，不能标记为未发送"))
         confirmed = record.get("status") == CONFIRMED
         rows = _item_delivery(record) if not confirmed and record.get("item_results") else ()
         if not sent:
@@ -272,7 +274,7 @@ class ReconciliationService:
             if not set(record.get("succeeded_ids") or ()).issubset(
                 row["message_id"] for row in successful
             ):
-                raise ValueError("上传记录中的成功消息无法对应到源文件，已保留保护记录")
+                raise ValueError(tr("上传记录中的成功消息无法对应到源文件，已保留保护记录"))
             confirmed_items: list[dict] = []
             reupload_items: list[dict] = []
             verified_root: Path | None = None
@@ -385,14 +387,14 @@ class ReconciliationService:
         if current is None:
             return False
         if current.get("status") == CORRUPT:
-            raise RuntimeError(f"损坏的上传记录：{current.get('journal_path')}")
+            raise RuntimeError(tr('损坏的上传记录：{0}').format(current.get('journal_path')))
         if current.get("status") != CONFIRMED:
             return False
         recorded_target = _record_target(current)
         if not recorded_target or current.get("kind") != kind or current.get("album_key") != album_key:
-            raise RuntimeError("已确认记录的目标或分组不明确，请人工核对")
+            raise RuntimeError(tr("已确认记录的目标或分组不明确，请人工核对"))
         if requested_target and requested_target != recorded_target:
-            raise RuntimeError("CONFIRMED 上传记录的 Telegram 目标与当前目标不一致")
+            raise RuntimeError(tr("CONFIRMED 上传记录的 Telegram 目标与当前目标不一致"))
         effective_target = recorded_target or requested_target
         items = self._snapshot_items(current)
         ids = list(current.get("message_ids", []))

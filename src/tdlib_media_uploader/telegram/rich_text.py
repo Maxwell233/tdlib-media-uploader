@@ -1,5 +1,7 @@
 """TDLib text parsing and entity coordinates. No session or network needed."""
 
+from ..i18n import tr
+
 from ..core.album import CaptionLimitError
 
 
@@ -19,7 +21,7 @@ def formatted(text, entities=()):
 
 def validate_entities(text, entities):
     if not isinstance(entities, (list, tuple)):
-        raise ValueError("标题实体列表无效")
+        raise ValueError(tr("标题实体列表无效"))
     if not entities:
         return
     boundaries = {0}
@@ -29,12 +31,12 @@ def validate_entities(text, entities):
         boundaries.add(offset)
     for e in entities:
         if not isinstance(e, dict) or not isinstance(e.get("type"), dict):
-            raise ValueError("标题实体无效")
+            raise ValueError(tr("标题实体无效"))
         start, length = e.get("offset"), e.get("length")
         if (type(start) is not int or type(length) is not int or length <= 0
                 or start not in boundaries or start + length not in boundaries
                 or not str(e["type"].get("@type")).startswith("textEntityType")):
-            raise ValueError("标题实体类型或 UTF-16 范围无效")
+            raise ValueError(tr("标题实体类型或 UTF-16 范围无效"))
 
 
 def parse_caption(raw, custom, mode="plain"):
@@ -45,7 +47,7 @@ def parse_caption(raw, custom, mode="plain"):
 
     custom = custom.strip()
     if not raw.endswith(custom):
-        raise CaptionLimitError("自定义标题已变更，请重新编辑该组")
+        raise CaptionLimitError(tr("自定义标题已变更，请重新编辑该组"))
     prefix = raw[:-len(custom)]
     if mode == "markdown":
         query = {"@type": "parseMarkdown", "text": formatted(custom)}
@@ -53,10 +55,10 @@ def parse_caption(raw, custom, mode="plain"):
         query = {"@type": "parseTextEntities", "text": custom,
                  "parse_mode": {"@type": "textParseModeMarkdown", "version": 2}}
     else:
-        raise CaptionLimitError("标题格式无效")
+        raise CaptionLimitError(tr("标题格式无效"))
     result = TDJsonClient.execute(query) or {}
     if result.get("@type") != "formattedText":
-        raise CaptionLimitError("Markdown 解析失败，检查标记或转义符号。 " + result.get("message", ""))
+        raise CaptionLimitError(tr("Markdown 解析失败，检查标记或转义符号。 ") + result.get("message", ""))
     entities = result.get("entities", [])
     if prefix and any(e["offset"] == 0 and e["type"]["@type"].endswith("BlockQuote") for e in entities):
         prefix = prefix.rstrip() + "\n"

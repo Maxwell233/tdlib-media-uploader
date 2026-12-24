@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections import OrderedDict
 from datetime import datetime
 import threading
@@ -81,7 +83,7 @@ def _snapshot_for_path(path: Path):
 def file_signature(path: Path, snapshot=None) -> str:
     snapshot = snapshot or _snapshot_for_path(path)
     if snapshot is None:
-        raise OSError(f"文件暂时不可读取：{path}")
+        raise OSError(tr('文件暂时不可读取：{0}').format(path))
     return media_file_signature(path, root=pipeline_config(cfg).IMAGE_DIR, snapshot=snapshot)
 
 
@@ -101,7 +103,7 @@ def _taken_time(path):
     except Exception:
         # A corrupt metadata block is not a reason to drop the file during discovery.
         return None
-    return None
+    return (None, "")
 
 
 def _modified_time(mtime_ns):
@@ -126,7 +128,7 @@ def scan_images(cancel_event=None, *, photo_dates=None) -> list[Path]:
         )
     except TimeoutError:
         runtime["LAST_SCAN_ERRORS"] = []
-        runtime["LAST_SCAN_WARNINGS"] = ["目录扫描已取消"]
+        runtime["LAST_SCAN_WARNINGS"] = [tr("目录扫描已取消")]
         runtime["LAST_SCAN_SIZE_SKIPS"] = []
         runtime["IMAGE_SCAN_SNAPSHOTS"] = {}
         return []
@@ -142,7 +144,7 @@ def scan_images(cancel_event=None, *, photo_dates=None) -> list[Path]:
     runtime["LAST_SCAN_ERRORS"] = list(scan_result.errors)
     runtime["LAST_SCAN_WARNINGS"] = list(scan_result.warnings)
     if scan_result.cancelled:
-        runtime["LAST_SCAN_WARNINGS"].append("目录扫描已取消")
+        runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
     runtime["LAST_SCAN_SIZE_SKIPS"] = []
     runtime["IMAGE_SCAN_SNAPSHOTS"] = {
         key: snapshot.as_tuple()
@@ -152,7 +154,7 @@ def scan_images(cancel_event=None, *, photo_dates=None) -> list[Path]:
     for path in images:
         snapshot = runtime["IMAGE_SCAN_SNAPSHOTS"].get(stable_path(path)) or file_snapshot(path)
         if snapshot is None:
-            runtime["LAST_SCAN_ERRORS"].append(f"{path}: 文件暂时不可读取或为空")
+            runtime["LAST_SCAN_ERRORS"].append(tr('{0}: 文件暂时不可读取或为空').format(path))
             continue
         size, _mtime_ns = snapshot
         if size > config.IMAGE_MAX_BYTES:
@@ -163,8 +165,7 @@ def scan_images(cancel_event=None, *, photo_dates=None) -> list[Path]:
                 "category": "size",
                 "action": "normalize",
                 "reason": (
-                    f"文件大小 {format_size(size)} 超过 Telegram Photo 上限 "
-                    f"{format_size(config.IMAGE_MAX_BYTES)}，将在上传前规范化"
+                    tr('文件大小 {0} 超过 Telegram Photo 上限 {1}，将在上传前规范化').format(format_size(size), format_size(config.IMAGE_MAX_BYTES))
                 ),
             }
             runtime["LAST_SCAN_SIZE_SKIPS"].append(record)
@@ -186,9 +187,25 @@ def scan_images(cancel_event=None, *, photo_dates=None) -> list[Path]:
         return paths
     dates = photo_dates if photo_dates is not None else {}
     if by_capture:
-        results = media_io_results(paths, _taken_time, config=config, root=root, cancel_event=cancel_event)
-        for path, taken in zip(paths, results, strict=True):
-            dates[path] = taken or _modified_time(snapshots[stable_path(path)][1])
+        from ..core.uploader_database import load_media_metadata, store_media_metadata
+        from PIL import __version__ as pillow_version
+        probe = f"pillow-exif-date-v2:{pillow_version}"
+        cached = load_media_metadata(probe, ((p, *snapshots[stable_path(p)]) for p in paths), config=config)
+        missing = []
+        for path in paths:
+            try:
+                stamp, source = cached[stable_path(path)]
+                dates[path] = (datetime.fromisoformat(stamp), source) if stamp else _modified_time(snapshots[stable_path(path)][1])
+            except (KeyError, ValueError, TypeError):
+                missing.append(path)
+        results = media_io_results(missing, _taken_time, config=config, root=root, cancel_event=cancel_event) if missing else ()
+        records = []
+        for path, taken in zip(missing, results, strict=True):
+            if taken:
+                records.append((path, *snapshots[stable_path(path)], (taken[0].isoformat() if taken[0] else None, taken[1])))
+            dates[path] = taken if taken and taken[0] else _modified_time(snapshots[stable_path(path)][1])
+        if records:
+            store_media_metadata(probe, records, config=config)
         paths.sort(key=lambda path: dates[path][0] or datetime.min, reverse=descending)
     elif photo_dates is not None:
         for path in paths:
@@ -227,7 +244,7 @@ def cached_image_probe(path: Path):
     info = probe_image(path)
     after = path.stat()
     if (after.st_size, after.st_mtime_ns) != key[1:]:
-        raise OSError(f"图片解码期间文件变化：{path}")
+        raise OSError(tr('图片解码期间文件变化：{0}').format(path))
     with _IMAGE_INFO_CACHE_LOCK:
         _IMAGE_INFO_CACHE[key] = info
         _IMAGE_INFO_CACHE.move_to_end(key)
@@ -263,7 +280,7 @@ def preflight_images(paths, ui=None, cancel_event=None, *, executor=None) -> lis
             size = readiness.snapshot.size
             info = cached_image_probe(path)
             if info.animated:
-                raise RuntimeError(f"检测到动画图片，不会自动转换为静态 Photo：{path.name}")
+                raise RuntimeError(tr('检测到动画图片，不会自动转换为静态 Photo：{0}').format(path.name))
             extreme_aspect_policy = getattr(config, "IMAGE_EXTREME_ASPECT_POLICY", "pad")
             if info.needs_aspect_fix and extreme_aspect_policy == "skip":
                 ratio = (
@@ -272,13 +289,13 @@ def preflight_images(paths, ui=None, cancel_event=None, *, executor=None) -> lis
                     else 0.0
                 )
                 raise RuntimeError(
-                    f"图片长宽比（{ratio:.2f}）超过限制 {TELEGRAM_PHOTO_MAX_ASPECT_RATIO}，且配置为跳过：{path.name}"
+                    tr('图片长宽比（{0}）超过限制 {1}，且配置为跳过：{2}').format(f'{ratio:.2f}', TELEGRAM_PHOTO_MAX_ASPECT_RATIO, path.name)
                 )
             if info.needs_normalization or size > config.IMAGE_MAX_BYTES:
                 return {"path": path, "oversize": True}
             return None
         except TimeoutError as exc:
-            if (cancel_event is not None and cancel_event.is_set()) or "取消" in str(exc) or "cancelled" in str(exc).lower():
+            if (cancel_event is not None and cancel_event.is_set()) or tr("取消") in str(exc) or "cancelled" in str(exc).lower():
                 raise
             readiness_record = _readiness_record(exc)
             record = {
@@ -294,13 +311,13 @@ def preflight_images(paths, ui=None, cancel_event=None, *, executor=None) -> lis
             return record
         except Exception as exc:
             if cancel_event is not None and cancel_event.is_set():
-                raise TimeoutError("图片预检已取消")
+                raise TimeoutError(tr("图片预检已取消")) from exc
             readiness_record = _readiness_record(exc)
             record = {
                 "path": path,
                 "reason": f"{type(exc).__name__}: {exc}",
                 "category": (
-                    "size" if "Telegram Photo 上限" in str(exc)
+                    "size" if tr("Telegram Photo 上限") in str(exc)
                     else readiness_record["category"] if readiness_record
                     else "deferred" if isinstance(exc, (OSError, TimeoutError))
                     else "unreadable"
@@ -316,18 +333,18 @@ def preflight_images(paths, ui=None, cancel_event=None, *, executor=None) -> lis
         1,
     ):
         if cancel_event is not None and cancel_event.is_set():
-            raise TimeoutError("图片预检已取消")
+            raise TimeoutError(tr("图片预检已取消"))
         if result and result.get("oversize"):
             target.info(
-                f"预检发现需规范化图片，将在上传时生成兼容副本：{relative_name(result['path'])}"
+                tr('预检发现需规范化图片，将在上传时生成兼容副本：{0}').format(relative_name(result['path']))
             )
         elif result:
             skipped.append(result)
-            target.warning(f"跳过图片：{relative_name(result['path'])}")
-            target.log(f"跳过图片详情：{result['path']}\n原因：{result['reason']}")
+            target.warning(tr('跳过图片：{0}').format(relative_name(result['path'])))
+            target.log(tr('跳过图片详情：{0}\n原因：{1}').format(result['path'], result['reason']))
 
         if getattr(config, "IMAGE_VERIFY_ALL_IMAGES", False):
-            target.info(f"预检图片 {index}/{total} · {paths[index-1].name}")
+            target.info(tr('预检图片 {0}/{1} · {2}').format(index, total, paths[index - 1].name))
 
     return skipped
 
@@ -386,8 +403,7 @@ def input_photo(
         upload_size = source_path.stat().st_size
         if upload_size != snapshot.size:
             (ui or UI).info(
-                f"图片规范化完成：{relative_name(path)} · "
-                f"{format_size(snapshot.size)} → {format_size(upload_size)}；原文件未修改"
+                tr('图片规范化完成：{0} · {1} → {2}；原文件未修改').format(relative_name(path), format_size(snapshot.size), format_size(upload_size))
             )
         width, height = image_info(source_path)
     else:
@@ -459,8 +475,8 @@ def build_image_contents(
     ):
         if record:
             skipped.append(record)
-            target.warning(f"跳过上传前变得无法读取的图片：{relative_name(path)}")
-            target.log(f"跳过图片详情：{path}\n原因：{record['reason']}")
+            target.warning(tr('跳过上传前变得无法读取的图片：{0}').format(relative_name(path)))
+            target.log(tr('跳过图片详情：{0}\n原因：{1}').format(path, record['reason']))
         else:
             if not contents:
                 content = {**content, "caption": formatted_text(caption)}

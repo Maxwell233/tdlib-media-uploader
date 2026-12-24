@@ -1,5 +1,7 @@
 """GUI boundary, application window and Qt-free V2 integration adapters."""
 
+from ..i18n import tr
+
 
 def gui_dependency_errors():
     """Check packaged Qt modules without constructing a window."""
@@ -11,5 +13,5 @@ def gui_dependency_errors():
         try:
             import_module(module)
         except Exception as error:
-            failures.append(f"导入 {module} 失败：{type(error).__name__}: {error}")
+            failures.append(tr('导入 {0} 失败：{1}: {2}').format(module, type(error).__name__, error))
     return failures

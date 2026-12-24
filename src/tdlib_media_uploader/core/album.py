@@ -8,6 +8,8 @@ TDLib upload state so editing a caption never invalidates resumable uploads.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import hashlib
 import json
 import os
@@ -35,7 +37,7 @@ def path_for(kind: str) -> Path:
     }
     normalized = str(kind).strip().lower()
     if normalized not in names:
-        raise ValueError(f"未知媒体类型：{kind}")
+        raise ValueError(tr('未知媒体类型：{0}').format(kind))
     return CAPTIONS_DIR / names[normalized]
 
 
@@ -60,7 +62,7 @@ def _item_signature(item, *, root=None, snapshot_provider=None) -> str:
     # make the key depend on whether an SMB/NAS share happens to be online
     # after the scan, which could change the Album boundary or caption key.
     raise ValueError(
-        f"Album key 缺少扫描快照：{path}；请传入 scan_size/scan_mtime_ns 或 snapshot_provider"
+        tr('Album key 缺少扫描快照：{0}；请传入 scan_size/scan_mtime_ns 或 snapshot_provider').format(path)
     )
 
 
@@ -144,7 +146,7 @@ def with_filename_description(
     caption = str(caption or "")
     if len(caption) > limit:
         raise CaptionLimitError(
-            f"用户标题超过 Telegram Caption 限制（{len(caption)}/{limit} 字符）"
+            tr('用户标题超过 Telegram Caption 限制（{0}/{1} 字符）').format(len(caption), limit)
         )
     if not enabled:
         return caption
@@ -164,9 +166,18 @@ def validate_caption(caption: str, limit: int = DEFAULT_CAPTION_LIMIT) -> str:
     maximum = max(1, int(limit))
     if len(value) > maximum:
         raise CaptionLimitError(
-            f"标题超过 Telegram Caption 限制（{len(value)}/{maximum} 字符）"
+            tr('标题超过 Telegram Caption 限制（{0}/{1} 字符）').format(len(value), maximum)
         )
     return value
+
+
+def caption_for_pending(plan):
+    rule = plan.filename_rule
+    if rule and len(plan.pending_items) != rule[3]:
+        return format_upload_caption(
+            rule[0], (item.path for item in plan.pending_items), True, rule[1], account_limit=rule[2]
+        )
+    return plan.caption
 
 
 def format_upload_caption(
@@ -203,10 +214,10 @@ class CaptionStore:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(value, dict):
-                raise ValueError("标题文件必须是 JSON 对象")
+                raise ValueError(tr("标题文件必须是 JSON 对象"))
             return value
         except (OSError, ValueError, TypeError) as exc:
-            raise RuntimeError(f"标题文件读取失败，已保留原文件：{self.path} · {exc}") from exc
+            raise RuntimeError(tr('标题文件读取失败，已保留原文件：{0} · {1}').format(self.path, exc)) from exc
 
     def get(self, key: str, default_label: str) -> dict:
         # A store belongs to one plan/scan. Parse once, not once per Album.

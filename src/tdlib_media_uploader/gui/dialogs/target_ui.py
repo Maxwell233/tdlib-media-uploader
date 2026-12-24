@@ -1,5 +1,7 @@
 """Shared presentation for Telegram target selection and lookup."""
 
+from ...i18n import tr
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialogButtonBox, QListWidget, QVBoxLayout
 
@@ -23,7 +25,7 @@ def target_buttons(dialog, label, on_accept):
     confirm.setText(label)
     confirm.setObjectName("primaryButton")
     cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-    cancel.setText("取消")
+    cancel.setText(tr("取消"))
     cancel.setObjectName("secondaryButton")
     for button in buttons.buttons():
         button.setAutoDefault(False)
@@ -50,18 +52,18 @@ def target_ids(target):
 def target_title(target, names):
     chat = names.get("chat_title")
     if target["target_mode"] == "channel":
-        title = f"频道 · {chat}" if chat else "频道"
+        title = tr('频道 · {0}').format(chat) if chat else tr("频道")
     else:
         topic = names.get("topic_name")
-        title = "群组话题"
+        title = tr("群组话题")
         if chat or topic:
-            title += f" · {chat or '未命名群组'} / {topic or '未命名话题'}"
+            title += f" · {chat or tr('未命名群组')} / {topic or tr('未命名话题')}"
     return " ".join(title.splitlines())
 
 
 def target_row(target, names):
     # Keep the name, type and IDs in the same order as online search results.
-    kind = "频道" if target["target_mode"] == "channel" else "群组话题"
+    kind = tr("频道") if target["target_mode"] == "channel" else tr("群组话题")
     name = names.get("chat_title") or ""
     if target["target_mode"] == "forum_topic" and names.get("topic_name"):
         name = f"{name} / {names['topic_name']}" if name else names["topic_name"]

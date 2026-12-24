@@ -6,6 +6,8 @@ These helpers translate their shared outcomes and verify complete partitions.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -59,9 +61,9 @@ def emit_event(event_sink: EventSink | None, event: Any) -> None:
     if callable(emit):
         try:
             emit(event)
-        except Exception:
-            # Presentation must not change a media decision.
-            pass
+        except Exception as error:
+            from ..core.diagnostics import report_callback
+            report_callback("media", error)
 
 
 class StrategyLogUI:
@@ -121,7 +123,7 @@ def raw_snapshot(raw: Mapping[str, Any], path: Path, *, item_label: str) -> File
     size = raw.get("scan_size", raw.get("size"))
     mtime_ns = raw.get("scan_mtime_ns", raw.get("mtime_ns"))
     if size is None or mtime_ns is None:
-        raise ValueError(f"{item_label}项缺少扫描快照：{path}")
+        raise ValueError(tr('{0}项缺少扫描快照：{1}').format(item_label, path))
     return FileSnapshot(str(path), int(size), int(mtime_ns))
 
 
@@ -134,7 +136,7 @@ def state_completed(
         return False
     checker = getattr(state, "is_completed", None)
     if not callable(checker):
-        raise TypeError("state 必须提供 is_completed()")
+        raise TypeError(tr("state 必须提供 is_completed()"))
     pipeline_item = item_converter(item)
     for candidate in (item, pipeline_item):
         try:
@@ -186,7 +188,7 @@ def build_item_lookup(
             media_kind,
         )
         if key in by_identity:
-            raise ValueError(f"{item_label} MediaItem identity 重复：{item.path}")
+            raise ValueError(tr('{0} MediaItem identity 重复：{1}').format(item_label, item.path))
         by_identity[key] = item
         by_path.setdefault((normalized_path, media_kind), []).append(item)
     return {"by_identity": by_identity, "by_path": by_path}
@@ -206,7 +208,7 @@ def split_skipped_outcomes(records, resolve, *, builder, strip_category=True):
     deferred, failed, size_limited, errors = [], [], [], []
     for record in records or ():
         if not isinstance(record, Mapping):
-            raise TypeError(f"{builder} 返回了无效 skipped record")
+            raise TypeError(tr('{0} 返回了无效 skipped record').format(builder))
         item = resolve(record)
         status = skipped_media_status(record, strip_category=strip_category)
         (deferred if status == "DEFERRED" else failed).append(item)
@@ -221,16 +223,16 @@ def split_skipped_outcomes(records, resolve, *, builder, strip_category=True):
 def validate_outcome_partition(pending, groups, *, builder, identity=model_identity):
     expected = {identity(item) for item in pending}
     if len(expected) != len(pending):
-        raise ValueError("Album 待上传项 identity 重复")
+        raise ValueError(tr("Album 待上传项 identity 重复"))
     seen = set()
     for items in groups:
         for item in items:
             key = identity(item)
             if key not in expected:
-                raise ValueError(f"{builder} 返回了不属于当前 Album 的项")
+                raise ValueError(tr('{0} 返回了不属于当前 Album 的项').format(builder))
             if key in seen:
-                raise ValueError(f"{builder} 重复返回了 item outcome")
+                raise ValueError(tr('{0} 重复返回了 item outcome').format(builder))
             seen.add(key)
     if seen != expected:
         missing = ", ".join(str(item.path) for item in pending if identity(item) not in seen)
-        raise ValueError(f"{builder} 未覆盖全部待上传项：{missing}")
+        raise ValueError(tr('{0} 未覆盖全部待上传项：{1}').format(builder, missing))

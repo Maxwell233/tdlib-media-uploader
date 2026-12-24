@@ -7,6 +7,8 @@ truth for scanning, Album creation, TDLib requests and resumable state.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from dataclasses import replace
 from functools import partial
 import sys
@@ -14,7 +16,7 @@ import sys
 
 if __name__ == "__main__" and not getattr(sys, "frozen", False):
     print(
-        "此应用仅支持从发布包运行，请从 GitHub Releases 下载对应平台的程序包。",
+        tr("此应用仅支持从发布包运行，请从 GitHub Releases 下载对应平台的程序包。"),
         file=sys.stderr,
     )
     raise SystemExit(2)
@@ -105,6 +107,7 @@ from .pages import (
 from .components import AppStatusBar, NavigationSidebar
 from .theme import initialize_theme
 from .preferences import UiPreferences
+from .tray import BackgroundTray
 
 
 class _WorkspaceLayout(QHBoxLayout):
@@ -147,6 +150,12 @@ class MainWindow(QMainWindow):
         self.telegram_session = TDLibSessionManager(self.telegram_connection_changed.emit)
         store = queue_store if queue_store is not None else UploadQueue(DATA_DIR / "upload_queue.json")
         self.queue = QueueController(store, self._make_upload_worker, self._can_start_queue, self)
+        self.task_page.queue_menu.addAction(tr("定时上传与优先级…"), self._reschedule)
+        self.history_page.message_requested.connect(self._history_link)
+        self._exiting = False
+        self.tray = BackgroundTray(self)
+        self._add_language_menu()
+        self.queue.confirm_binding = self._confirm_binding
         self.queue.changed.connect(self._refresh_queue)
         self.queue.error.connect(self._queue_error)
         self.queue.launched.connect(self._upload_launched)
@@ -176,7 +185,7 @@ class MainWindow(QMainWindow):
             write_app_log("ERROR", store.error, source="upload/queue")
             self.statusBar().showMessage(store.error)
         elif store.paused and any(task.status in ACTION_REQUIRED | {TaskStatus.PENDING} for task in store.tasks):
-            self.statusBar().showMessage("发现未完成的上传队列。请在任务中心查看并继续队列。")
+            self.statusBar().showMessage(tr("发现未完成的上传队列。请在任务中心查看并继续队列。"))
 
     @property
     def worker(self):
@@ -277,7 +286,7 @@ class MainWindow(QMainWindow):
         )
         self.settings_page.config_saved.connect(self._on_settings_saved)
 
-        self.statusBar().showMessage("就绪")
+        self.statusBar().showMessage(tr("就绪"))
 
     def _update_inflight_badge(self, count: int | None):
         self.nav_sidebar.set_badge("inflight", count, tone="danger")
@@ -351,7 +360,7 @@ class MainWindow(QMainWindow):
         self.inflight_page.reload_records()
         self.history_page.reload_records()
         if _CONFIG_CREATED:
-            self.statusBar().showMessage("已创建 config.toml，请先在设置中填写 Telegram 信息")
+            self.statusBar().showMessage(tr("已创建 config.toml，请先在设置中填写 Telegram 信息"))
 
     def _on_settings_saved(self):
         affected = set()
@@ -371,7 +380,7 @@ class MainWindow(QMainWindow):
         if affected:
             self.home.clear_scan()
         self._refresh_pages()
-        self.statusBar().showMessage("设置已保存并生效")
+        self.statusBar().showMessage(tr("设置已保存并生效"))
 
     def _open_upload(self, kind: str):
         self.sidebar.setCurrentRow(self._sidebar_row(kind))
@@ -381,23 +390,23 @@ class MainWindow(QMainWindow):
             self._scan(kind)
         else:
             self._upload_page(kind).status_label.setText(
-                "请先选择有效的媒体来源目录，然后点击“扫描目录”"
+                tr("请先选择有效的媒体来源目录，然后点击“扫描目录”")
             )
 
     def _scan(self, kind: str):
         if self._cache_clear_worker is not None:
-            self.statusBar().showMessage("请等待缓存清理结束，或先取消清理")
+            self.statusBar().showMessage(tr("请等待缓存清理结束，或先取消清理"))
             return False
         kind = _require_kind(kind)
         if getattr(self._upload_page(kind), "source_request", None):
-            self.statusBar().showMessage("正在检查来源目录，请稍后扫描")
+            self.statusBar().showMessage(tr("正在检查来源目录，请稍后扫描"))
             return False
         if self.scanners:
-            self.statusBar().showMessage("已有目录扫描在运行，请等待完成或取消")
+            self.statusBar().showMessage(tr("已有目录扫描在运行，请等待完成或取消"))
             return False
         config = config_service.get_config()
         if config is None:
-            self.statusBar().showMessage("配置不可用，请检查设置")
+            self.statusBar().showMessage(tr("配置不可用，请检查设置"))
             return False
         target = _target_for(kind)
         root = _source_root_for(kind)
@@ -406,15 +415,21 @@ class MainWindow(QMainWindow):
         worker = ScanWorker(kind, scan_runner=runner)
         self.scanners[kind] = worker
         self._upload_page(kind).set_scanning(True)
-        worker.progress_changed.connect(
-            lambda k, event, w=worker: self._scan_progress(k, event)
-            if self.scanners.get(k) is w else None, Qt.ConnectionType.QueuedConnection,
-        )
-        worker.finished.connect(
-            lambda w=worker: self._scan_finished(w), Qt.ConnectionType.QueuedConnection
-        )
+        worker.progress_changed.connect(self._receive_scan_progress, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(self._receive_scan_finished, Qt.ConnectionType.QueuedConnection)
         worker.start()
         return True
+
+    @Slot(str, object)
+    def _receive_scan_progress(self, kind, event):
+        if self.scanners.get(kind) is self.sender():
+            self._scan_progress(kind, event)
+
+    @Slot()
+    def _receive_scan_finished(self):
+        worker = self.sender()
+        if worker is not None:
+            self._scan_finished(worker)
 
     def _scan_finished(self, worker):
         kind = worker.kind
@@ -423,19 +438,19 @@ class MainWindow(QMainWindow):
         if worker.result is not None:
             self._scan_done(kind, {**worker.result, "scan_id": worker.scan_id})
         else:
-            self._scan_failed(kind, worker.error or "扫描线程没有返回结果")
+            self._scan_failed(kind, worker.error or tr("扫描线程没有返回结果"))
         worker.deleteLater()
 
 
     def _checkpoint_reset_allowed(self, kind, source_root, target) -> bool:
         if self.queue.recovery_busy:
-            self.statusBar().showMessage("请等待当前队列检查结束后再重置断点")
+            self.statusBar().showMessage(tr("请等待当前队列检查结束后再重置断点"))
             return False
         if self._cache_clear_worker is not None:
-            self.statusBar().showMessage("请等待缓存清理结束后再重置断点")
+            self.statusBar().showMessage(tr("请等待缓存清理结束后再重置断点"))
             return False
         if self.worker is not None or self.scanners:
-            QMessageBox.warning(self, "任务运行中", "请等待扫描完成或安全停止上传后再重置断点。")
+            QMessageBox.warning(self, tr("任务运行中"), tr("请等待扫描完成或安全停止上传后再重置断点。"))
             return False
         if self.queue.store.error:
             self.statusBar().showMessage(self.queue.store.error)
@@ -446,7 +461,7 @@ class MainWindow(QMainWindow):
             and task.kind == kind and task.target == target and stable_path(task.source_root) == source_key
             for task in self.queue.store.tasks
         ):
-            self.statusBar().showMessage("当前目录和目标仍有队列任务，请先处理任务再重置断点")
+            self.statusBar().showMessage(tr("当前目录和目标仍有队列任务，请先处理任务再重置断点"))
             return False
         return True
 
@@ -454,7 +469,7 @@ class MainWindow(QMainWindow):
     def _reset_upload_state(self, kind: str):
         kind = _require_kind(kind)
         if not _cfg(KIND_PATH_KEYS[kind], ""):
-            self.statusBar().showMessage("请先配置媒体来源目录和 Telegram 目标")
+            self.statusBar().showMessage(tr("请先配置媒体来源目录和 Telegram 目标"))
             return
         source_root = _source_root_for(kind).absolute()
         try:
@@ -473,10 +488,10 @@ class MainWindow(QMainWindow):
             )
             count = len(checkpoint.data["completed"])
         except (OSError, RuntimeError, ValueError) as exc:
-            QMessageBox.warning(self, "无法读取断点", str(exc))
+            QMessageBox.warning(self, tr("无法读取断点"), str(exc))
             return
         if not count:
-            self.statusBar().showMessage("当前目录和目标没有可重置的断点")
+            self.statusBar().showMessage(tr("当前目录和目标没有可重置的断点"))
             return
         label = _kind_label(kind)
         summary = self.nav_sidebar.preferences.format_target_summary(target)
@@ -485,11 +500,8 @@ class MainWindow(QMainWindow):
             target_ids += f" · Topic ID {target['forum_topic_id']}"
         answer = QMessageBox.warning(
             self,
-            f"确认重置{label}断点",
-            f"来源：{source_root}\n目标：{summary}（{target_ids}）\n"
-            f"将清除该目录和目标的 {count} 条{label}文件断点。"
-            "下次扫描时这些文件可能重新列为待上传，继续上传可能产生重复消息。\n\n"
-            "未确认上传仍需核对处理。是否重置？",
+            tr('确认重置{0}断点').format(label),
+            tr('来源：{0}\n目标：{1}（{2}）\n将清除该目录和目标的 {3} 条{4}文件断点。下次扫描时这些文件可能重新列为待上传，继续上传可能产生重复消息。\n\n未确认上传仍需核对处理。是否重置？').format(source_root, summary, target_ids, count, label),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -498,11 +510,11 @@ class MainWindow(QMainWindow):
         try:
             checkpoint.reset_completed()
         except (OSError, RuntimeError) as exc:
-            QMessageBox.warning(self, "断点重置失败", str(exc))
+            QMessageBox.warning(self, tr("断点重置失败"), str(exc))
             return
         self._upload_page(kind).clear_scan_result()
         self.home.clear_scan()
-        self.statusBar().showMessage(f"已重置当前目录和目标的 {count} 条{label}断点，请重新扫描")
+        self.statusBar().showMessage(tr('已重置当前目录和目标的 {0} 条{1}断点，请重新扫描').format(count, label))
 
     @Slot(str)
     def _stop_scan(self, kind: str):
@@ -512,8 +524,8 @@ class MainWindow(QMainWindow):
             return
         scanner.request_stop()
         page = self._upload_page(kind)
-        page.status_label.setText("正在取消扫描…")
-        self.statusBar().showMessage(f"正在取消{_kind_label(kind)}扫描…")
+        page.status_label.setText(tr("正在取消扫描…"))
+        self.statusBar().showMessage(tr('正在取消{0}扫描…').format(_kind_label(kind)))
 
     @Slot(str, object)
     def _scan_progress(self, kind: str, payload: object):
@@ -525,13 +537,13 @@ class MainWindow(QMainWindow):
         completed = max(0, int(payload.get("completed", 0) or 0))
         total = max(0, int(payload.get("total", 0) or 0))
         if phase == "exif":
-            message = f"正在读取 ExifTool 日期… {completed}/{total}"
+            message = tr('正在读取 ExifTool 日期… {0}/{1}').format(completed, total)
         elif phase == "media_date":
-            message = f"正在读取媒体创建日期… {completed}/{total}"
+            message = tr('正在读取媒体创建日期… {0}/{1}').format(completed, total)
         elif phase == "date_disabled":
-            message = "日期读取已关闭，按文件名处理…"
+            message = tr("日期读取已关闭，按文件名处理…")
         else:
-            message = "正在扫描…"
+            message = tr("正在扫描…")
         page.status_label.setText(message)
         self.statusBar().showMessage(message)
 
@@ -546,11 +558,11 @@ class MainWindow(QMainWindow):
         )
         if cancelled:
             page.set_cancelled(result)
-            self.statusBar().showMessage(f"{_kind_label(kind)}扫描已取消")
+            self.statusBar().showMessage(tr('{0}扫描已取消').format(_kind_label(kind)))
         else:
             page.set_result(result, caption_limit=self.telegram_session.caption_limit)
             self.home.update_scan(result)
-            self.statusBar().showMessage(f"{_kind_label(kind)}扫描完成")
+            self.statusBar().showMessage(tr('{0}扫描完成').format(_kind_label(kind)))
 
     def _scan_failed(self, kind: str, message: str):
         kind = _require_kind(kind)
@@ -583,7 +595,7 @@ class MainWindow(QMainWindow):
             try:
                 check_media_source(source, staging, resolve=True)
                 if not source.is_dir():
-                    errors.append(f"目录不可访问：{source}")
+                    errors.append(tr('目录不可访问：{0}').format(source))
             except (OSError, RuntimeError, ValueError) as exc:
                 errors.append(str(exc))
 
@@ -600,7 +612,7 @@ class MainWindow(QMainWindow):
             if errors or not self._can_change_configuration():
                 page.refresh_config()
                 if errors:
-                    QMessageBox.warning(self, "目录不可用", errors[0])
+                    QMessageBox.warning(self, tr("目录不可用"), errors[0])
                 return
             self._commit_source_path(kind, str(source))
 
@@ -613,14 +625,14 @@ class MainWindow(QMainWindow):
             return
         error = _write_config_values({section_key: path})
         if error:
-            QMessageBox.critical(self, "保存失败", error)
+            QMessageBox.critical(self, tr("保存失败"), error)
             self._upload_page(kind).refresh_config()
         else:
             self._upload_page(kind).clear_scan_result()
             self.home.clear_scan()
             self._upload_page(kind).refresh_config()
             self.settings_page.refresh()
-            self.statusBar().showMessage("目录配置已保存")
+            self.statusBar().showMessage(tr("目录配置已保存"))
 
     def _sync_home_queue_state(self):
         tasks = self.queue.store.tasks
@@ -662,22 +674,22 @@ class MainWindow(QMainWindow):
     def _telegram_connection(self, _state):
         state = self.telegram_session.connection_state
         label = {
-            "disconnected": "未连接",
-            "closing": "正在关闭 Telegram",
-            "authorization_required": "需要登录 Telegram",
-            "connectionStateReady": "已连接",
-            "connectionStateWaitingForNetwork": "等待网络恢复",
-            "connectionStateConnectingToProxy": "正在连接代理",
-            "connectionStateUpdating": "正在同步 Telegram",
-        }.get(state, "正在连接 Telegram")
+            "disconnected": tr("未连接"),
+            "closing": tr("正在关闭 Telegram"),
+            "authorization_required": tr("需要登录 Telegram"),
+            "connectionStateReady": tr("已连接"),
+            "connectionStateWaitingForNetwork": tr("等待网络恢复"),
+            "connectionStateConnectingToProxy": tr("正在连接代理"),
+            "connectionStateUpdating": tr("正在同步 Telegram"),
+        }.get(state, tr("正在连接 Telegram"))
         connected = state == "connectionStateReady"
         account = self.telegram_session.account_label
         self.home.set_connection(label, connected, account=account)
         self.nav_sidebar.set_connection_status(connected, f"{label} · {account}" if account else label)
         self.task_page.set_connection_status(label, connected)
         self._update_disconnect_button()
-        if state == "disconnected" and self.statusBar().currentMessage() == "正在关闭 Telegram 会话":
-            self.statusBar().showMessage("Telegram 会话已关闭")
+        if state == "disconnected" and self.statusBar().currentMessage() == tr("正在关闭 Telegram 会话"):
+            self.statusBar().showMessage(tr("Telegram 会话已关闭"))
 
     @Slot()
     def _disconnect_telegram(self):
@@ -686,14 +698,14 @@ class MainWindow(QMainWindow):
         try:
             self.telegram_session.disconnect()
         except TimeoutError:
-            self.statusBar().showMessage("正在关闭 Telegram 会话")
+            self.statusBar().showMessage(tr("正在关闭 Telegram 会话"))
 
     def _queue_recovery_allowed(self):
         if self.queue.recovery_busy:
-            self.statusBar().showMessage("请等待当前队列检查结束")
+            self.statusBar().showMessage(tr("请等待当前队列检查结束"))
             return False
         if self._cache_clear_worker is not None:
-            self._queue_error("请等待缓存清理结束后再处理队列任务。")
+            self._queue_error(tr("请等待缓存清理结束后再处理队列任务。"))
             return False
         return True
 
@@ -707,21 +719,21 @@ class MainWindow(QMainWindow):
 
     def _queue_recovery_finished(self, result):
         if result.cancelled:
-            self.task_page.queue_notice.setText("已取消队列检查。")
-            self.statusBar().showMessage("已取消队列检查。")
+            self.task_page.queue_notice.setText(tr("已取消队列检查。"))
+            self.statusBar().showMessage(tr("已取消队列检查。"))
         elif result.error is None:
-            retry_msg = "已验证所选 Album 的失败文件。继续队列后将重试这些文件。"
+            retry_msg = tr("已验证所选 Album 的失败文件。继续队列后将重试这些文件。")
             if result.action == "retry_album" and result.task is not None and result.task.retry_album_key:
                 scope, _ = result.task.album_retry_policy(result.task.retry_album_key)
                 if scope == "album":
-                    retry_msg = "已验证所选 Album。继续队列后将重试该 Album 中所有未确认文件。"
+                    retry_msg = tr("已验证所选 Album。继续队列后将重试该 Album 中所有未确认文件。")
             message = {
-                "restore": "任务已恢复到原位置。请选择继续队列。",
-                "recheck": "记录已核对。请选择恢复或跳过此任务。",
-                "skip": "已跳过未完成的上传任务。请选择继续队列。",
-                "skip_album": "已跳过所选 Album。请继续队列。",
+                "restore": tr("任务已恢复到原位置。请选择继续队列。"),
+                "recheck": tr("记录已核对。请选择恢复或跳过此任务。"),
+                "skip": tr("已跳过未完成的上传任务。请选择继续队列。"),
+                "skip_album": tr("已跳过所选 Album。请继续队列。"),
                 "retry_album": retry_msg,
-                "refresh_reviews": "未确认上传记录已更新。请在任务中心查看恢复状态。",
+                "refresh_reviews": tr("未确认上传记录已更新。请在任务中心查看恢复状态。"),
             }[result.action]
             self.task_page.queue_notice.setText(message)
             self.statusBar().showMessage(message)
@@ -729,7 +741,7 @@ class MainWindow(QMainWindow):
                 self._upload_page(result.task.kind).sync_task_outcomes(result.task)
         if self._close_after_recovery:
             self._close_after_recovery = False
-            QTimer.singleShot(0, self.close)
+            QTimer.singleShot(0, self.request_exit)
 
     def _skip_queued_task(self, task_id):
         if not self._queue_recovery_allowed():
@@ -738,7 +750,7 @@ class MainWindow(QMainWindow):
         if task is None:
             return
         answer = QMessageBox.question(
-            self, "跳过未完成任务", f"跳过 {task.source_root} 的任务？其余未上传文件将留在原目录。",
+            self, tr("跳过未完成任务"), tr('跳过 {0} 的任务？其余未上传文件将留在原目录。').format(task.source_root),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -749,7 +761,7 @@ class MainWindow(QMainWindow):
         if not self._queue_recovery_allowed():
             return
         answer = QMessageBox.question(
-            self, "跳过 Album", "是否跳过所选 Album 中仍未上传的文件？原始文件将保留。",
+            self, tr("跳过 Album"), tr("是否跳过所选 Album 中仍未上传的文件？原始文件将保留。"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -761,15 +773,23 @@ class MainWindow(QMainWindow):
             self.queue.retry_album(task_id, album_key)
 
     def _record_skipped_task(self, task):
-        message = "已跳过未完成的上传任务。"
+        message = tr("已跳过未完成的上传任务。")
         if task.status is TaskStatus.COMPLETED:
-            message = "已完成其余上传，剩余分组已跳过。"
+            message = tr("已完成其余上传，剩余分组已跳过。")
         self._record_task_history(task, message)
 
     def _record_task_history(self, task, message, confirmed=()) -> str:
         known = task.known_confirmed
         sent = [item for item in task.items if stable_path(item.path) in confirmed]
+        receipts = []
+        if sent:
+            for batch in getattr(getattr(self.queue, "last_result", None), "batches", ()):
+                if len(batch.confirmed_items) == len(batch.message_ids):
+                    receipts.extend([str(item.path.relative_to(task.source_root)), mid]
+                                    for item, mid in zip(batch.confirmed_items, batch.message_ids)
+                                    if stable_path(item.path) in confirmed and type(mid) is int and mid > 0)
         record = {
+            "receipts": receipts, "target": dict(task.target), "account_id": task.account_id,
             "confirmed_files": len(sent),
             "confirmed_bytes": sum(item.snapshot.size for item in sent),
             "previously_confirmed": len(known.difference(confirmed)),
@@ -786,7 +806,7 @@ class MainWindow(QMainWindow):
             records = _load_history()
         except (OSError, ValueError) as exc:
             self.history_page.reload_records()
-            error = f"本次结果未写入历史：读取失败。{exc}"
+            error = tr('本次结果未写入历史：读取失败。{0}').format(exc)
         else:
             if not any(r.get("task_id") == task.task_id and r.get("finished_at") == task.finished_at
                        and r.get("started_at") == task.started_at and r.get("status") == task.status.value
@@ -795,7 +815,7 @@ class MainWindow(QMainWindow):
             try:
                 _save_history(records)
             except (OSError, ValueError, TypeError) as exc:
-                error = f"本次结果未写入历史：写入失败。{exc}"
+                error = tr('本次结果未写入历史：写入失败。{0}').format(exc)
             else:
                 self.history_page.set_write_notice("")
                 self.history_page.reload_records()
@@ -805,33 +825,72 @@ class MainWindow(QMainWindow):
         return error
 
     def _queue_error(self, message):
+        self.tray.notify(tr("队列异常，请打开任务中心查看"))
         write_app_log("ERROR", message, source="upload/queue")
         self.task_page.queue_notice.setText(message)
         self.statusBar().showMessage(message)
 
+    def _reschedule(self):
+        from .dialogs.schedule import edit_schedule
+        key = self.task_page._selected_task()
+        task = next((t for t in self.queue.store.tasks if t.task_id == key), None)
+        if not task or task.status != TaskStatus.PENDING:
+            self.statusBar().showMessage(tr("请选择等待中的任务"))
+            return
+        schedule = edit_schedule(self, task.schedule)
+        if schedule and self.queue._change(self.queue.store.reschedule, key, schedule):
+            self.queue.schedule()
+
+    def _history_link(self, record, mid, copy):
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        from PySide6.QtWidgets import QApplication
+        target = record["target"]
+
+        def lookup(client, stop, report):
+            if record.get("account_id") and client.request({"@type": "getMe"})["id"] != record["account_id"]:
+                raise ValueError(tr("请切换到上传时的账号"))
+            return client.request({"@type": "getMessageLink", "chat_id": target["chat_id"],
+                                   "message_id": mid, "for_album": False, "media_timestamp": 0,
+                                   "in_message_thread": bool(target.get("forum_topic_id")),
+                                   "checklist_task_id": 0, "poll_option_id": ""})["link"]
+
+        def show(url):
+            if QUrl(url).scheme() != "https" or QUrl(url).host() != "t.me":
+                raise ValueError(tr("返回的 Telegram 链接无效"))
+            if copy:
+                QApplication.clipboard().setText(url)
+                self.statusBar().showMessage(tr("已复制消息链接"))
+            elif not QDesktopServices.openUrl(QUrl(url)):
+                self.statusBar().showMessage(tr("无法打开链接，请尝试复制链接"))
+
+        self.messages_page._run(lookup, show)
+        if not self.messages_page.worker:
+            self.statusBar().showMessage(self.messages_page.status.text())
+
     def _start_upload(self, kind: str):
         if self._cache_clear_worker is not None:
-            self.statusBar().showMessage("请等待清理完成后重新扫描")
+            self.statusBar().showMessage(tr("请等待清理完成后重新扫描"))
             return
         if self._target_check_worker is not None:
-            self.statusBar().showMessage("正在验证 Telegram 目标")
+            self.statusBar().showMessage(tr("正在验证 Telegram 目标"))
             return
         if self.queue.recovery_busy:
-            self.statusBar().showMessage("请等待当前队列检查结束后再入队")
+            self.statusBar().showMessage(tr("请等待当前队列检查结束后再入队"))
             return
         page = self._upload_page(kind)
         result = page.result
         if getattr(page, "source_request", None):
-            self.statusBar().showMessage("请等待来源目录校验完成")
+            self.statusBar().showMessage(tr("请等待来源目录校验完成"))
             return
         if not result or not result.get("pending_files"):
-            self.statusBar().showMessage("请先扫描包含待上传媒体的目录")
+            self.statusBar().showMessage(tr("请先扫描包含待上传媒体的目录"))
             return
         revision = page.draft_revision
         try:
             task = UploadTask.from_preview(kind, result, config_service.get_config(), caption_limit=page.caption_limit)
         except (ValueError, TypeError, KeyError) as exc:
-            QMessageBox.warning(self, "无法加入队列", str(exc))
+            QMessageBox.warning(self, tr("无法加入队列"), str(exc))
             return
 
         client = self.telegram_session.target_client(config_service.get_config())
@@ -845,7 +904,7 @@ class MainWindow(QMainWindow):
         self._target_check_worker = worker
         self._target_check_draft = (page, result, revision, task)
         worker.finished.connect(self._finish_target_check)
-        self.statusBar().showMessage("正在验证 Telegram 目标与媒体权限…")
+        self.statusBar().showMessage(tr("正在验证 Telegram 目标与媒体权限…"))
         worker.start()
 
     @Slot()
@@ -856,19 +915,19 @@ class MainWindow(QMainWindow):
         worker.deleteLater()
         if self._close_after_target_check:
             self._close_after_target_check = False
-            QTimer.singleShot(0, self.close)
+            QTimer.singleShot(0, self.request_exit)
             return
         if worker.cancelled.is_set():
             return
         if page.result is not result or page.draft_revision != revision or self._cache_clear_worker is not None:
-            self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
+            self.statusBar().showMessage(tr("待上传清单已更新，请核对预览后重新入队"))
             return
         if isinstance(worker.error, TargetRejected):
-            QMessageBox.warning(self, "目标验证失败", str(worker.error))
+            QMessageBox.warning(self, tr("目标验证失败"), str(worker.error))
             return
-        detail = "等待验证。连接 Telegram 后会在发送前复核。"
+        detail = tr("等待验证。连接 Telegram 后会在发送前复核。")
         if worker.error is not None:
-            detail = f"等待验证。当前无法完成查询（{worker.error}），发送前会再次复核。"
+            detail = tr('等待验证。当前无法完成查询（{0}），发送前会再次复核。').format(worker.error)
         elif worker.result is not None:
             check = worker.result
             preferences = self.nav_sidebar.preferences
@@ -877,12 +936,12 @@ class MainWindow(QMainWindow):
                 self.task_page.refresh_target_labels()
             if check.verified:
                 task = replace(task, target_verified=True)
-                detail = "已验证目标与本批媒体权限。发送前会再次复核。"
+                detail = tr("已验证目标与本批媒体权限。发送前会再次复核。")
         self._confirm_enqueue(page, result, revision, task, verification=detail)
 
-    def _confirm_enqueue(self, page, result, revision, task, *, verification="等待验证。发送前会复核目标与权限。"):
+    def _confirm_enqueue(self, page, result, revision, task, *, verification=tr("等待验证。发送前会复核目标与权限。")):
         if page.result is not result or page.draft_revision != revision or self._cache_clear_worker is not None:
-            self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
+            self.statusBar().showMessage(tr("待上传清单已更新，请核对预览后重新入队"))
             return
         target = task.target
         preferences = self.nav_sidebar.preferences
@@ -891,37 +950,48 @@ class MainWindow(QMainWindow):
         count = sum(len(plan.pending_items) for plan in groups)
         size = sum(item.snapshot.size for plan in groups for item in plan.pending_items)
         detail_lines = [
-            f"待上传 {count} 个文件，约 {_fmt_size(size)}，共 {len(groups)} 组。",
-            f"来源：{task.source_root}",
-            f"目标：{target_summary}（Chat ID: {target['chat_id']}"
-            + (f" · Topic: {target['forum_topic_id']}）" if target["forum_topic_id"] else " · 频道）"),
+            tr('待上传 {0} 个文件，约 {1}，共 {2} 组。').format(count, _fmt_size(size), len(groups)),
+            tr('来源：{0}').format(task.source_root),
+            tr('目标：{0}（Chat ID: {1}').format(target_summary, target['chat_id'])
+            + (f" · Topic: {target['forum_topic_id']}）" if target["forum_topic_id"] else tr(" · 频道）")),
             verification,
-            "入队后会按队列顺序自动执行。",
+            tr('发送账号 ID {0}').format(self.telegram_session.account_id) if getattr(self.telegram_session, "account_id",0)
+            else tr("当前未绑定账号，首次执行需要手动确认登录账号。"),
+            tr("按设定的时间和优先级调度，同优先级按队列顺序执行。"),
         ]
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("确认加入上传队列")
+        box.setWindowTitle(tr("确认加入上传队列"))
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText("\n".join(detail_lines))
-        go_btn = box.addButton("加入并前往任务中心", QMessageBox.ButtonRole.AcceptRole)
-        stay_btn = box.addButton("加入并继续扫描", QMessageBox.ButtonRole.ActionRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        timed = box.addButton(tr("定时加入…"), QMessageBox.ButtonRole.ActionRole)
+        go_btn = box.addButton(tr("加入并前往任务中心"), QMessageBox.ButtonRole.AcceptRole)
+        stay_btn = box.addButton(tr("加入并继续扫描"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(go_btn)
         box.exec()
         clicked = box.clickedButton()
+        if clicked is timed:
+            from .dialogs.schedule import edit_schedule
+            schedule = edit_schedule(self, task.schedule)
+            if schedule is None:
+                return
+            task = replace(task, schedule=schedule)
+            clicked = go_btn
+        task = replace(task, account_id=getattr(self.telegram_session, "account_id", 0))
         if clicked not in (go_btn, stay_btn) or self.queue.recovery_busy:
             return
         if page.result is not result or page.draft_revision != revision or self._cache_clear_worker is not None:
-            self.statusBar().showMessage("待上传清单已更新，请核对预览后重新入队")
+            self.statusBar().showMessage(tr("待上传清单已更新，请核对预览后重新入队"))
             return
         if self.queue.enqueue(task):
             preferences.remember_target(target)
             if clicked is go_btn:
                 self.sidebar.setCurrentRow(self.sidebar_rows["task"])
                 self.task_page.select_task(task.task_id)
-                self.statusBar().showMessage("上传任务已加入队列")
+                self.statusBar().showMessage(tr("上传任务已加入队列"))
             else:
-                self.statusBar().showMessage("上传任务已加入队列，可继续扫描")
+                self.statusBar().showMessage(tr("上传任务已加入队列，可继续扫描"))
 
     def _can_start_queue(self):
         if self._cache_clear_worker is not None or self._target_editor_open or self.messages_page.worker:
@@ -930,12 +1000,12 @@ class MainWindow(QMainWindow):
 
         if not has_telegram_credentials(config_service.get_config()):
             self.queue.set_paused(True)
-            self._queue_error("队列已暂停，请先配置 Telegram API ID 和 API Hash，再继续队列。")
+            self._queue_error(tr("队列已暂停，请先配置 Telegram API ID 和 API Hash，再继续队列。"))
             return False
         active_client = TDJsonClient.unclosed_instance()
         if active_client is not None and not self.telegram_session.owns(active_client):
             self.queue.set_paused(True)
-            self._queue_error("队列已暂停，请等待 Telegram 数据库关闭后再继续。")
+            self._queue_error(tr("队列已暂停，请等待 Telegram 数据库关闭后再继续。"))
             return False
         return True
 
@@ -956,6 +1026,10 @@ class MainWindow(QMainWindow):
         return worker
 
     def _upload_launched(self, task, worker):
+        self._holding_awake = self.task_page.prevent_sleep.isChecked()
+        if self._holding_awake:
+            import ctypes
+            self._holding_awake = bool(ctypes.windll.kernel32.SetThreadExecutionState(0x80000001))
         plans = task.execution_plans()
         pending = [item for plan in plans for item in plan.pending_items]
         self.task_page.select_task(task.task_id)
@@ -981,7 +1055,7 @@ class MainWindow(QMainWindow):
             )
         for page in self.upload_pages.values():
             page.set_running(True)
-        self.home.set_task_running(task.kind, f"{len(pending)} 个待上传文件 · {len(plans)} 个 Album")
+        self.home.set_task_running(task.kind, tr('{0} 个待上传文件 · {1} 个 Album').format(len(pending), len(plans)))
         self._update_disconnect_button()
 
     def _on_worker_progress(self, payload: dict):
@@ -1020,8 +1094,8 @@ class MainWindow(QMainWindow):
                     page.refresh_target_label()
             self.task_page.refresh_target_labels()
         self.statusBar().showMessage(
-            f"目标已确认：{chat_title}"
-            + ("（频道）" if is_channel else f" / {topic_name}")
+            tr('目标已确认：{0}').format(chat_title)
+            + (tr("（频道）") if is_channel else f" / {topic_name}")
         )
 
     def _safe_stop_upload(self):
@@ -1029,51 +1103,59 @@ class MainWindow(QMainWindow):
         if worker is not None and worker.isRunning():
             answer = QMessageBox.question(
                 self,
-                "安全停止上传",
-                "当前正在发送的 Album 会继续完成并保存断点；完成后不再开始新的 Album。"
-                "是否安全停止？",
+                tr("安全停止上传"),
+                tr("当前正在发送的 Album 会继续完成并保存断点；完成后不再开始新的 Album。"
+                "是否安全停止？"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer == QMessageBox.StandardButton.Yes and self.worker is worker:
                 worker.request_safe_stop()
-                self.task_page.task_status.setText("当前 Album 完成后安全停止…")
-                self.statusBar().showMessage("已请求安全停止，当前 Album 将继续完成…")
+                self.task_page.task_status.setText(tr("当前 Album 完成后安全停止…"))
+                self.statusBar().showMessage(tr("已请求安全停止，当前 Album 将继续完成…"))
 
     def _immediate_stop_upload(self):
         worker = self.worker
         if worker is not None and worker.isRunning():
             answer = QMessageBox.warning(
                 self,
-                "立即中断上传",
-                "将立即请求取消当前 TDLib 上传。当前 Album 可能已经部分或全部提交给 Telegram，"
-                "结果可能进入“未确认上传”，需要人工核对后才能继续。是否继续？",
+                tr("立即中断上传"),
+                tr("将立即请求取消当前 TDLib 上传。当前 Album 可能已经部分或全部提交给 Telegram，"
+                "结果可能进入“未确认上传”，需要人工核对后才能继续。是否继续？"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if answer == QMessageBox.StandardButton.Yes and self.worker is worker:
                 worker.request_immediate_stop()
-                self.task_page.task_status.setText("正在立即中断…")
-                self.statusBar().showMessage("正在立即中断上传任务；当前 Album 可能进入 UNKNOWN…")
+                self.task_page.task_status.setText(tr("正在立即中断…"))
+                self.statusBar().showMessage(tr("正在立即中断上传任务；当前 Album 可能进入 UNKNOWN…"))
 
     def _upload_finished(self, task):
+        if getattr(self, "_holding_awake", False):
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+            self._holding_awake = False
         success = task.status is TaskStatus.COMPLETED
         history_error = ""
         if self.queue.write_blocked:
-            message = "任务结果未写入队列，已停止调度。请检查数据目录后重启。"
+            message = tr("任务结果未写入队列，已停止调度。请检查数据目录后重启。")
         else:
             message = {
-                TaskStatus.COMPLETED: "上传任务完成。",
-                TaskStatus.NEEDS_REVIEW: "请在“未确认上传”核对发送记录。",
-                TaskStatus.INTERRUPTED: "任务已停止。可在任务中心重新验证并恢复。",
-                TaskStatus.FAILED: "任务部分完成。" if task.outcome == "PARTIAL" else "任务未完成。",
+                TaskStatus.COMPLETED: tr("上传任务完成。"),
+                TaskStatus.PENDING: tr("每日上传时段已结束，等待下次自动继续。"),
+                TaskStatus.NEEDS_REVIEW: tr("请在“未确认上传”核对发送记录。"),
+                TaskStatus.INTERRUPTED: tr("任务已停止。可在任务中心重新验证并恢复。"),
+                TaskStatus.FAILED: tr("任务部分完成。") if task.outcome == "PARTIAL" else tr("任务未完成。"),
             }[task.status]
             if success and task.scan_errors:
-                message += f" 扫描遗漏 {len(task.scan_errors)} 项，请重新扫描目录。"
+                message += tr(' 扫描遗漏 {0} 项，请重新扫描目录。').format(len(task.scan_errors))
             if task.error:
                 message += f" {task.error}"
             history_error = self._record_task_history(task, message, self.queue.newly_confirmed)
 
         write_app_log("INFO" if success else "ERROR", message, source=f"upload/{task.kind}")
+        if task.status is not TaskStatus.PENDING:
+            self.tray.notify(tr("上传任务完成") if success and not history_error and not self.queue.write_blocked
+                             else tr("上传任务需要处理，请打开任务中心查看"))
         self.task_page.finish_session(success, message)
         for upload_page in self.upload_pages.values():
             upload_page.set_running(False)
@@ -1085,9 +1167,21 @@ class MainWindow(QMainWindow):
         self.inflight_page.reload_records()
         if self._close_after_upload:
             self._close_after_upload = False
-            QTimer.singleShot(0, self.close)
-        elif success and not self.queue.write_blocked and self.queue.newly_confirmed and not self.queue.closing:
-            self.messages_page.after_upload(task.target)
+            QTimer.singleShot(0, self.request_exit)
+        elif success and not self.queue.write_blocked and not self.queue.closing:
+            if self.queue.newly_confirmed:
+                self.messages_page.after_upload(task.target)
+            if self.task_page.quit_when_done.isChecked() and not history_error:
+                if self.messages_page.worker:
+                    self.messages_page.worker.finished.connect(self._exit_if_finished, Qt.ConnectionType.QueuedConnection)
+                else:
+                    QTimer.singleShot(0, self._exit_if_finished)
+
+    def _exit_if_finished(self):
+        if (self.task_page.quit_when_done.isChecked() and not self.queue.write_blocked
+                and not self.scanners and not self.messages_page.worker and not self.queue.recovery_busy
+                and all(t.status in {TaskStatus.COMPLETED, TaskStatus.SKIPPED} for t in self.queue.store.tasks)):
+            self.request_exit()
 
     @Slot(object, bool)
     def _reconcile_inflight(self, record: object, sent: bool):
@@ -1100,14 +1194,14 @@ class MainWindow(QMainWindow):
         if self.worker is not None or any(scanner.isRunning() for scanner in self.scanners.values()):
             QMessageBox.warning(
                 self,
-                "任务运行中",
-                "扫描或上传任务运行时不能处理未确认记录，请等待任务完成或安全停止后再试。",
+                tr("任务运行中"),
+                tr("扫描或上传任务运行时不能处理未确认记录，请等待任务完成或安全停止后再试。"),
             )
             return
         kind = str(record.get("kind", "")).strip().lower()
         album_key = str(record.get("album_key", ""))
         if kind not in MEDIA_KINDS or not album_key:
-            QMessageBox.warning(self, "记录无效", "这条未确认记录缺少媒体类型或 Album 标识。")
+            QMessageBox.warning(self, tr("记录无效"), tr("这条未确认记录缺少媒体类型或 Album 标识。"))
             return
         source_root = None
         try:
@@ -1124,9 +1218,8 @@ class MainWindow(QMainWindow):
                 target = validate_send_target(dict(_target_for(kind)))
                 summary = self.nav_sidebar.preferences.format_target_summary(target)
                 if QMessageBox.warning(
-                    self, "核对旧记录的实际目标",
-                    f"确认将已送达的{_kind_label(kind)}写入下列目标的断点？\n"
-                    f"{summary} · Chat ID {target['chat_id']} · Topic ID {target['forum_topic_id']}",
+                    self, tr("核对旧记录的实际目标"),
+                    tr('确认将已送达的{0}写入下列目标的断点？\n{1} · Chat ID {2} · Topic ID {3}').format(_kind_label(kind), summary, target['chat_id'], target['forum_topic_id']),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 ) != QMessageBox.StandardButton.Yes or not self._queue_recovery_allowed():
@@ -1135,7 +1228,7 @@ class MainWindow(QMainWindow):
                 confirmation = client.reconcile_inflight(album_key, sent=bool(sent), kind=kind, target=target or None)
             except SourceRootRequired:
                 source_root = QFileDialog.getExistingDirectory(
-                    self, "旧记录缺少来源目录：请选择当时扫描的根目录")
+                    self, tr("旧记录缺少来源目录：请选择当时扫描的根目录"))
                 if not source_root or not self._queue_recovery_allowed():
                     return
                 confirmation = client.reconcile_inflight(
@@ -1144,8 +1237,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(
                 self,
-                "人工处理未完成",
-                f"{exc}\n\n记录仍会保留，以避免重复上传。",
+                tr("人工处理未完成"),
+                tr('{0}\n\n记录仍会保留，以避免重复上传。').format(exc),
             )
             return
         self.inflight_page.reload_records()
@@ -1163,28 +1256,28 @@ class MainWindow(QMainWindow):
 
     def _cache_operation_allowed(self) -> bool:
         if self.messages_page.worker:
-            self.statusBar().showMessage("请等待消息管理任务结束")
+            self.statusBar().showMessage(tr("请等待消息管理任务结束"))
             return False
         if self._target_check_worker is not None:
-            self.statusBar().showMessage("请等待目标验证结束再清理缓存")
+            self.statusBar().showMessage(tr("请等待目标验证结束再清理缓存"))
             return False
         if self.queue.recovery_busy:
-            self.statusBar().showMessage("请等待当前队列检查结束后再清理缓存")
+            self.statusBar().showMessage(tr("请等待当前队列检查结束后再清理缓存"))
             return False
         from ..telegram.tdlib_common import TDJsonClient
         active_client = TDJsonClient.unclosed_instance()
         if active_client is not None and not self.telegram_session.owns(active_client):
-            self.statusBar().showMessage("请等待 Telegram 任务和数据库关闭后再清理缓存")
+            self.statusBar().showMessage(tr("请等待 Telegram 任务和数据库关闭后再清理缓存"))
             return False
         if self._cache_clear_worker is not None:
-            self.statusBar().showMessage("请等待缓存清理结束，或先取消清理")
+            self.statusBar().showMessage(tr("请等待缓存清理结束，或先取消清理"))
             return False
         if self.worker is not None:
-            QMessageBox.warning(self, "任务运行中", "上传任务运行时不能清理缓存，请先安全停止任务。")
+            QMessageBox.warning(self, tr("任务运行中"), tr("上传任务运行时不能清理缓存，请先安全停止任务。"))
             return False
         active_scans = [worker for worker in self.scanners.values() if worker.isRunning()]
         if active_scans:
-            QMessageBox.warning(self, "扫描运行中", "目录扫描运行时不能清理缓存，请等待扫描完成。")
+            QMessageBox.warning(self, tr("扫描运行中"), tr("目录扫描运行时不能清理缓存，请等待扫描完成。"))
             return False
         return True
 
@@ -1221,7 +1314,7 @@ class MainWindow(QMainWindow):
         worker.deleteLater()
         panel = self.settings_page.storage_panel
         panel.set_cleaning(False)
-        panel.cache_status.setText("清理部分完成" if errors else "缓存清理完成" if removed else "没有可清理的缓存")
+        panel.cache_status.setText(tr("清理部分完成") if errors else tr("缓存清理完成") if removed else tr("没有可清理的缓存"))
         self.settings_page.refresh()
         self.queue.schedule()
         if reset_scan:
@@ -1230,26 +1323,26 @@ class MainWindow(QMainWindow):
             self.home.clear_scan()
             self.history_page.reload_records()
         if cancelled:
-            self.statusBar().showMessage("清理已取消；已删除的缓存不会恢复")
-            self.settings_page.storage_panel.cache_status.setText("清理已取消")
+            self.statusBar().showMessage(tr("清理已取消；已删除的缓存不会恢复"))
+            self.settings_page.storage_panel.cache_status.setText(tr("清理已取消"))
             return
         if errors:
             detail = "\n".join(errors)
-            QMessageBox.warning(self, "缓存清理未完成", f"部分项目无法删除：\n{detail}")
-            self.statusBar().showMessage("缓存清理部分完成")
+            QMessageBox.warning(self, tr("缓存清理未完成"), tr('部分项目无法删除：\n{0}').format(detail))
+            self.statusBar().showMessage(tr("缓存清理部分完成"))
             return
         if removed:
-            self.statusBar().showMessage("缓存清理完成")
-            QMessageBox.information(self, "缓存清理完成", "已清理：" + "、".join(removed))
+            self.statusBar().showMessage(tr("缓存清理完成"))
+            QMessageBox.information(self, tr("缓存清理完成"), tr("已清理：") + "、".join(removed))
         else:
-            self.statusBar().showMessage("没有发现可清理的缓存")
-            QMessageBox.information(self, "缓存清理", "没有发现可清理的缓存。")
+            self.statusBar().showMessage(tr("没有发现可清理的缓存"))
+            QMessageBox.information(self, tr("缓存清理"), tr("没有发现可清理的缓存。"))
 
     def _can_clear_all(self):
         if self.queue.store.error or any(
             task.status in ACTIVE | ACTION_REQUIRED | {TaskStatus.PENDING} for task in self.queue.store.tasks
         ):
-            self.statusBar().showMessage("请先处理未完成的上传任务，再清理断点和缓存")
+            self.statusBar().showMessage(tr("请先处理未完成的上传任务，再清理断点和缓存"))
             return False
         return True
 
@@ -1258,9 +1351,9 @@ class MainWindow(QMainWindow):
             return
         answer = QMessageBox.warning(
             self,
-            "确认清理所有缓存",
-            "将清空视频/图片/混合上传断点、标题、媒体缓存、历史记录、暂存副本和运行日志。\n\n"
-            "未确认上传记录、队列、配置和 Telegram 登录数据库将保留。是否继续？",
+            tr("确认清理所有缓存"),
+            tr("将清空视频/图片/混合上传断点、标题、媒体缓存、历史记录、暂存副本和运行日志。\n\n"
+            "未确认上传记录、队列、配置和 Telegram 登录数据库将保留。是否继续？"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1272,8 +1365,8 @@ class MainWindow(QMainWindow):
             return
         answer = QMessageBox.question(
             self,
-            "确认清理视频封面",
-            "只清空视频封面缓存，保留目录本身，不影响上传状态和历史记录。是否继续？",
+            tr("确认清理视频封面"),
+            tr("只清空视频封面缓存，保留目录本身，不影响上传状态和历史记录。是否继续？"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1285,8 +1378,8 @@ class MainWindow(QMainWindow):
             return
         answer = QMessageBox.question(
             self,
-            "确认清理已处理视频缓存",
-            "只清空临时重新封装的已处理视频缓存，不影响原文件、视频封面缓存、上传状态和历史记录。是否继续？",
+            tr("确认清理已处理视频缓存"),
+            tr("只清空临时重新封装的已处理视频缓存，不影响原文件、视频封面缓存、上传状态和历史记录。是否继续？"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1318,8 +1411,8 @@ class MainWindow(QMainWindow):
             page.refresh_target_label()
             self.settings_page.refresh()
             self.task_page.refresh_target_labels()
-            message = "已更改，请重新扫描目录" if changed else "未变，已保留扫描结果"
-            self.statusBar().showMessage(f"{_kind_label(saved_kind)}上传目标{message}")
+            message = tr("已更改，请重新扫描目录") if changed else tr("未变，已保留扫描结果")
+            self.statusBar().showMessage(tr('{0}上传目标{1}').format(_kind_label(saved_kind), message))
         dialog.deleteLater()
 
     def _open_upload_parameters(self, kind: str = "video"):
@@ -1331,13 +1424,13 @@ class MainWindow(QMainWindow):
 
     def _can_change_configuration(self):
         if self.messages_page.worker:
-            self.statusBar().showMessage("请等待消息管理任务结束")
+            self.statusBar().showMessage(tr("请等待消息管理任务结束"))
             return False
         if self._cache_clear_worker is not None:
-            self.statusBar().showMessage("请等待缓存清理结束，或先取消清理")
+            self.statusBar().showMessage(tr("请等待缓存清理结束，或先取消清理"))
             return False
         if self.scanners:
-            QMessageBox.information(self, "正在扫描", "请等待扫描完成或先取消扫描，再修改配置。")
+            QMessageBox.information(self, tr("正在扫描"), tr("请等待扫描完成或先取消扫描，再修改配置。"))
             return False
         return True
 
@@ -1346,11 +1439,56 @@ class MainWindow(QMainWindow):
             upload_page.clear_scan_result()
         self.home.clear_scan()
 
+    def _add_language_menu(self):
+        from PySide6.QtGui import QActionGroup
+        from PySide6.QtWidgets import QMenu, QToolButton
+        from ..i18n import language
+
+        prefs = self.nav_sidebar.preferences
+        button = QToolButton(self)
+        button.setText("English" if language() == "en" else "简体中文")
+        button.setAccessibleName("Language / 语言")
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        group = QActionGroup(menu)
+        for key, label in (("auto", tr("跟随系统")), ("en", "English"), ("zh_CN", "简体中文")):
+            action = menu.addAction(label)
+            action.setData(key)
+            action.setCheckable(True)
+            group.addAction(action)
+            action.setChecked(key == prefs.language)
+        group.triggered.connect(self._save_language)
+        button.setMenu(menu)
+        self.statusBar().addPermanentWidget(button)
+        self.language_menu = menu
+
+    def _save_language(self, action):
+        prefs = self.nav_sidebar.preferences
+        if action.data() == prefs.language:
+            return
+        try:
+            prefs.save_language(action.data())
+        except (OSError, ValueError, RuntimeError) as exc:
+            for option in self.language_menu.actions():
+                option.setChecked(option.data() == prefs.language)
+            self.statusBar().showMessage(tr("语言设置保存失败：{0}").format(exc))
+            return
+        QMessageBox.information(self, "Language / 语言", tr("完全退出并重新打开应用后，语言设置将生效。"))
+
+    def _confirm_binding(self, account):
+        self.tray.reveal_if_hidden()
+        return QMessageBox.question(
+            self, tr("首次绑定上传账号"), tr('任务未绑定账号。确认使用当前 Telegram 用户 ID {0} 上传并绑定此任务？').format(account),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+
     def _show_auth_dialog(self, worker, prompt: str, password: bool):
         if self.worker is not worker or worker.ui.safe_stop_requested:
             return
+        if getattr(self, "tray", None):
+            self.tray.reveal_if_hidden()
         echo = QLineEdit.EchoMode.Password if password else QLineEdit.EchoMode.Normal
-        value, accepted = QInputDialog.getText(self, "Telegram 登录", prompt, echo)
+        value, accepted = QInputDialog.getText(self, tr("Telegram 登录"), prompt, echo)
         if not password:
             value = value.strip()
         if accepted and value:
@@ -1360,12 +1498,25 @@ class MainWindow(QMainWindow):
             if self.worker is worker:
                 worker.request_stop()
 
+    def request_exit(self):
+        self.tray.reveal_if_hidden()
+        self._exiting = True
+        try:
+            self.close()
+        finally:
+            self._exiting = False
+
     def closeEvent(self, event):
+        if not self._exiting and not self.queue.closing and self.tray.on_close.isChecked():
+            if not self.tray.hide_window() and QApplication.activeModalWidget() is None:
+                self.showMinimized()
+            event.ignore()
+            return
         if self.messages_page.worker:
             self.messages_page.cancel()
             self.queue.closing = True
-            self.messages_page.worker.finished.connect(self.close, Qt.ConnectionType.QueuedConnection)
-            self.statusBar().showMessage("正在停止消息管理任务，等待当前请求确认后退出")
+            self.messages_page.worker.finished.connect(self.request_exit, Qt.ConnectionType.QueuedConnection)
+            self.statusBar().showMessage(tr("正在停止消息管理任务，等待当前请求确认后退出"))
             event.ignore()
             return
         if self._target_check_worker is not None:
@@ -1380,14 +1531,14 @@ class MainWindow(QMainWindow):
             self._close_after_recovery = True
             self.queue.closing = True
             self.queue.cancel_recovery()
-            self.statusBar().showMessage("正在等待队列检查安全结束后关闭窗口")
+            self.statusBar().showMessage(tr("正在等待队列检查安全结束后关闭窗口"))
             event.ignore()
             return
         cleanup = self._cache_clear_worker
         if cleanup is not None and cleanup.isRunning():
             cleanup.request_stop()
             if not cleanup.wait(1000):
-                self.statusBar().showMessage("正在停止缓存清理，请稍后再关闭窗口")
+                self.statusBar().showMessage(tr("正在停止缓存清理，请稍后再关闭窗口"))
                 event.ignore()
                 return
         worker = self.worker
@@ -1395,8 +1546,8 @@ class MainWindow(QMainWindow):
         if worker is not None and worker.isRunning():
             answer = QMessageBox.question(
                 self,
-                "任务运行中",
-                "上传任务仍在运行。是否等待当前 Album 完成后退出？",
+                tr("任务运行中"),
+                tr("上传任务仍在运行。是否等待当前 Album 完成后退出？"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
@@ -1408,7 +1559,7 @@ class MainWindow(QMainWindow):
                 self._close_after_upload = True
                 self.queue.set_paused(True)
                 worker.request_safe_stop()
-                self.statusBar().showMessage("正在等待当前 Album 安全停止后退出")
+                self.statusBar().showMessage(tr("正在等待当前 Album 安全停止后退出"))
                 event.ignore()
                 return
         self.queue.finish_after_wait()
@@ -1420,7 +1571,7 @@ class MainWindow(QMainWindow):
             else:
                 closing_client.close(timeout=0)
         except TimeoutError:
-            self.statusBar().showMessage("正在等待 Telegram 安全关闭数据库")
+            self.statusBar().showMessage(tr("正在等待 Telegram 安全关闭数据库"))
             if not self._close_after_session:
                 self._close_after_session = True
                 QTimer.singleShot(100, self._retry_close_session)
@@ -1430,7 +1581,7 @@ class MainWindow(QMainWindow):
             if scanner.isRunning():
                 scanner.request_stop()
                 if not scanner.wait(5000):
-                    QMessageBox.warning(self, "仍在扫描", "扫描任务尚未结束，请稍候再关闭窗口。")
+                    QMessageBox.warning(self, tr("仍在扫描"), tr("扫描任务尚未结束，请稍候再关闭窗口。"))
                     self.queue.closing = False
                     event.ignore()
                     return
@@ -1438,15 +1589,16 @@ class MainWindow(QMainWindow):
         if cache_worker is not None and cache_worker.isRunning():
             cache_worker.request_stop()
             if not cache_worker.wait(1000):
-                self.statusBar().showMessage("正在停止缓存统计，请稍后再关闭窗口")
+                self.statusBar().showMessage(tr("正在停止缓存统计，请稍后再关闭窗口"))
                 self.queue.closing = False
                 event.ignore()
                 return
+        self.tray.shutdown()
         event.accept()
 
     def _retry_close_session(self):
         self._close_after_session = False
-        self.close()
+        self.request_exit()
 
 
 def _maintain_startup_cache(config, store):
@@ -1465,14 +1617,14 @@ def _maintain_startup_cache(config, store):
         prune_media_artifacts(config, startup=True)
         prune_staging_cache(config, startup=True)
     except (OSError, RuntimeError, ValueError) as exc:
-        write_app_log("WARNING", f"跳过启动清理：{exc}", source="startup")
+        write_app_log("WARNING", tr('跳过启动清理：{0}').format(exc), source="startup")
 
 
 def main() -> int:
     global cfg, _CONFIG_CREATED
     if not getattr(sys, "frozen", False):
         print(
-            "此应用仅支持从发布包运行，请从 GitHub Releases 下载对应平台的程序包。",
+            tr("此应用仅支持从发布包运行，请从 GitHub Releases 下载对应平台的程序包。"),
             file=sys.stderr,
         )
         return 2
@@ -1485,26 +1637,26 @@ def main() -> int:
     try:
         ensure_data_dirs()
     except OSError as exc:
-        error = f"无法初始化数据目录：{DATA_DIR}\n{type(exc).__name__}: {exc}"
+        error = tr('无法初始化数据目录：{0}\n{1}: {2}').format(DATA_DIR, type(exc).__name__, exc)
         print(error, file=sys.stderr)
         write_app_log("ERROR", error, source="startup")
-        QMessageBox.critical(app.activeWindow(), "启动失败", error)
+        QMessageBox.critical(app.activeWindow(), tr("启动失败"), error)
         return 1
     error = config_service.initialize_config()
     if error:
         print(error, file=sys.stderr)
         write_app_log("ERROR", error, source="startup")
-        QMessageBox.critical(app.activeWindow(), "配置初始化失败", error)
+        QMessageBox.critical(app.activeWindow(), tr("配置初始化失败"), error)
         return 1
     cfg = config_service.get_config()
     _CONFIG_CREATED = config_service._CONFIG_CREATED
     instance_lock = InstanceLock(DATA_DIR / "app.lock")
     if not instance_lock.acquire():
-        QMessageBox.warning(app.activeWindow(), "程序已在运行", "TDLib Media Uploader 已在运行。")
+        QMessageBox.warning(app.activeWindow(), tr("程序已在运行"), tr("TDLib Media Uploader 已在运行。"))
         app.quit()
         return 1
     try:
-        write_app_log("INFO", f"启动 TDLib Media Uploader V{APP_VERSION}", source="startup")
+        write_app_log("INFO", tr('启动 TDLib Media Uploader V{0}').format(APP_VERSION), source="startup")
         app.setApplicationName("TDLib Media Uploader")
         if sys.platform.startswith("linux"):
             app.setDesktopFileName("tdlib-media-uploader")

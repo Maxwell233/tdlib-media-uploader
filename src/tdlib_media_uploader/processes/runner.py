@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import locale
 import os
 import signal
@@ -46,19 +48,19 @@ def run_cancellable_process(
     if cancel_event is None and cancel_token is None and max_output_bytes is None:
         return subprocess.run(command, timeout=timeout, **kwargs)
     if is_cancelled(cancel_token, cancel_event):
-        raise ProcessCancelled("外部进程已取消")
+        raise ProcessCancelled(tr("外部进程已取消"))
 
     input_data = kwargs.pop("input", None)
     check = bool(kwargs.pop("check", False))
     capture_output = bool(kwargs.pop("capture_output", False))
     if capture_output:
         if "stdout" in kwargs or "stderr" in kwargs:
-            raise ValueError("stdout/stderr 参数不能与 capture_output 同时使用")
+            raise ValueError(tr("stdout/stderr 参数不能与 capture_output 同时使用"))
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
     if input_data is not None:
         if "stdin" in kwargs and kwargs["stdin"] is not subprocess.PIPE:
-            raise ValueError("stdin 参数不能与 input 同时使用")
+            raise ValueError(tr("stdin 参数不能与 input 同时使用"))
         kwargs.setdefault("stdin", subprocess.PIPE)
 
     # Give POSIX children a private process group so helpers they spawn do not
@@ -175,7 +177,7 @@ def run_cancellable_process(
         stdout = _truncate_output(stdout, max_output_bytes)
         stderr = _truncate_output(stderr, max_output_bytes)
         if stop_reason == "cancelled":
-            raise ProcessCancelled("外部进程已取消")
+            raise ProcessCancelled(tr("外部进程已取消"))
         error = subprocess.TimeoutExpired(command, timeout)
         error.output = stdout
         error.stderr = stderr
@@ -189,9 +191,9 @@ def run_cancellable_process(
     stdout = _truncate_output(stdout, max_output_bytes)
     stderr = _truncate_output(stderr, max_output_bytes)
     if overflow and overflow[0] and require_complete_stdout:
-        raise subprocess.SubprocessError(f"媒体工具输出超过 {max_output_bytes} 字节，已拒绝不完整结果")
+        raise subprocess.SubprocessError(tr('媒体工具输出超过 {0} 字节，已拒绝不完整结果').format(max_output_bytes))
     if overflow and overflow[1] and isinstance(stderr, str) and require_complete_stdout:
-        stderr = stderr[:max(0, max_output_bytes - 24)] + "…[诊断已截断]"
+        stderr = stderr[:max(0, max_output_bytes - 24)] + tr("…[诊断已截断]")
     completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     if check and completed.returncode:
         raise subprocess.CalledProcessError(

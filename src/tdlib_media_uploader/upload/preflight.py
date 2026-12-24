@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 from dataclasses import dataclass
 from enum import Enum
 import inspect
@@ -78,7 +80,7 @@ def _raise_if_cancelled(token: CancelToken | None) -> None:
     if callable(raiser):
         raiser()
     elif _is_cancelled(token):
-        raise RuntimeError("预检已取消")
+        raise RuntimeError(tr("预检已取消"))
 
 
 def _call_checker(
@@ -88,7 +90,7 @@ def _call_checker(
 ) -> Any:
     target = getattr(checker, "check", checker)
     if not callable(target):
-        raise TypeError("预检器必须是可调用对象或提供 check() 方法")
+        raise TypeError(tr("预检器必须是可调用对象或提供 check() 方法"))
     try:
         signature = inspect.signature(target)
     except (TypeError, ValueError):
@@ -142,7 +144,7 @@ def _normalize_decision(value: Any) -> PreflightDecision:
     try:
         status = aliases[normalized]
     except KeyError as exc:
-        raise ValueError(f"未知预检状态：{raw_status}") from exc
+        raise ValueError(tr('未知预检状态：{0}').format(raw_status)) from exc
     return PreflightDecision(status, str(reason or ""))
 
 
@@ -195,7 +197,7 @@ def preflight_items(
             _raise_if_cancelled(cancel_token)
             batch = tuple(batch_checker(original, context=context))
             if len(batch) != total:
-                raise ValueError("批量预检结果数量与输入不一致")
+                raise ValueError(tr("批量预检结果数量与输入不一致"))
         except BaseException as error:
             if _looks_cancelled(error) or _is_cancelled(cancel_token):
                 return PreflightResult(original, cancelled=True)
