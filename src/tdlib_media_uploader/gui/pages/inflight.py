@@ -71,6 +71,9 @@ class InflightPage(QWidget):
         banner_text.setObjectName("mutedLabel")
         banner_layout.addWidget(banner_text)
         layout.addWidget(banner)
+        self.banner = banner
+        # The warning is only meaningful when there really are records to review.
+        banner.setVisible(False)
 
         panel = Panel("待核对记录")
         self.table = QTableWidget(0, 9)
@@ -123,7 +126,7 @@ class InflightPage(QWidget):
         buttons.setSpacing(SPACE["xs"])
         self.refresh_button = QPushButton("刷新列表")
         self.refresh_button.setObjectName("secondaryButton")
-        self.refresh_button.setIcon(get_svg_icon("refresh", size=14))
+        self.refresh_button.setIcon(get_svg_icon("refresh", size=12))
         self.refresh_button.clicked.connect(self.reload_records)
 
         self.detail_button = QPushButton("查看详情")
@@ -133,7 +136,7 @@ class InflightPage(QWidget):
 
         self.sent_button = QPushButton("标记为已发送")
         self.sent_button.setObjectName("primaryButton")
-        self.sent_button.setIcon(get_svg_icon("check", size=14, color=THEME.accent_text))
+        self.sent_button.setIcon(get_svg_icon("check", size=12, color=THEME.accent_text))
         self.sent_button.clicked.connect(lambda: self._emit_choice(True))
 
         self.not_sent_button = QPushButton("允许重新上传")
@@ -160,6 +163,9 @@ class InflightPage(QWidget):
         self.table.setColumnHidden(3, width < 1180)
         self.table.setColumnHidden(4, width < 1180)
         self.table.setColumnHidden(8, width < 1240)
+        # File count is secondary; hiding it on narrower pages avoids a
+        # horizontal scrollbar while every essential column stays readable.
+        self.table.setColumnHidden(7, width < 980)
 
     @staticmethod
     def _item_paths(record: Mapping) -> list[str]:
@@ -396,11 +402,13 @@ class InflightPage(QWidget):
             self.table.setRowCount(0)
             self.record_count = None
             self.header.set_subtitle("当前无法确认是否有待核对记录。")
+            self.banner.setVisible(False)
             self.read_error.set_text("读取未确认记录失败", str(exc) or type(exc).__name__)
             self.table_stack.setCurrentWidget(self.read_error)
             self._update_actions()
             self.records_changed.emit(None)
             return
+        self.banner.setVisible(bool(records))
         self.table.setRowCount(len(records))
         self.table_stack.setCurrentWidget(self.table if records else self.empty_state)
         for row, record in enumerate(records):
@@ -427,8 +435,8 @@ class InflightPage(QWidget):
                 self.table.setItem(row, column, cell)
         apply_capped_column_widths(
             self.table,
-            max_widths={1: 190, 3: 150, 4: 150, 5: 190, 6: 230, 8: 260},
-            min_widths={0: 76, 2: 145, 7: 64},
+            max_widths={1: 170, 3: 140, 4: 140, 5: 140, 6: 180, 8: 220},
+            min_widths={0: 70, 2: 128, 7: 48},
         )
         self._update_actions()
         self.record_count = len(records)
@@ -443,8 +451,8 @@ class InflightPage(QWidget):
         self.pending_read.refresh_theme()
         self.empty_state.refresh_theme()
         self.read_error.refresh_theme()
-        self.refresh_button.setIcon(get_svg_icon("refresh", size=14))
-        self.sent_button.setIcon(get_svg_icon("check", size=14, color=THEME.accent_text))
+        self.refresh_button.setIcon(get_svg_icon("refresh", size=12))
+        self.sent_button.setIcon(get_svg_icon("check", size=12, color=THEME.accent_text))
         for row in range(self.table.rowCount()):
             record = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
             self.table.item(row, 2).setForeground(QColor(status_color(record.get("status", ""))))

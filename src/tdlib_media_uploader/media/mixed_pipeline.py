@@ -13,6 +13,7 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
+from ..core.caption_style import formatted_caption_for_config
 from ..core.album import CaptionStore, album_key, compose_caption
 from ..core.album import with_filename_description as with_filename_description
 from ..core.compat import call_supported
@@ -467,6 +468,11 @@ def _mixed_input_video(
             "MIXED_THUMBNAIL_TIMESTAMP_SECONDS",
             getattr(config, "VIDEO_THUMBNAIL_TIMESTAMP_SECONDS", 1.0),
         ),
+        "thumbnail_style": getattr(
+            config,
+            "MIXED_THUMBNAIL_STYLE",
+            getattr(config, "VIDEO_THUMBNAIL_STYLE", "single"),
+        ),
     }
     if group_key is not None:
         kwargs["group_key"] = group_key
@@ -561,7 +567,7 @@ def build_mixed_contents(
             target.log(f"跳过混合媒体详情：{path}\n原因：{record['reason']}")
         else:
             if not contents:
-                content = {**content, "caption": formatted_text(caption)}
+                content = {**content, "caption": formatted_caption_for_config(caption, config, "mixed")}
             contents.append(content)
             valid.append(item)
     return contents, valid, skipped

@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -16,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -24,28 +28,43 @@ from PySide6.QtWidgets import (
 
 from ..components.telegram_target_editor import TelegramTargetEditor
 from ..config_service import get_cfg as _cfg
-from ..icons import set_themed_icon
 from ..preferences import UiPreferences
+from ..theme import SPACE
 from .base import SettingsPanel
 
 
 class UploadPanel(SettingsPanel):
     """Panel managing upload targets and media album packaging rules for video/image/mixed."""
 
+    shared_source_changed = Signal(bool, str)
+    profiles_changed = Signal(str)
+
     def __init__(self, parent=None, *, preferences=None):
         super().__init__(parent)
         self.preferences = preferences if preferences is not None else UiPreferences()
         self._initial_values = {}
 
-        main_layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setMinimumSize(0, 0)
+        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        content = QWidget()
+        content.setMinimumSize(0, 0)
+        main_layout = QVBoxLayout(content)
         main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(14)
+        main_layout.setSpacing(10)
 
-        # 1. Top Segmented Switcher: [ 视频 ] [ 图片 ] [ 混合 ]
-        segment_card = QWidget()
+        # 1. Compact segmented tab bar, left-aligned like the message manager tabs.
+        segment_card = QFrame()
+        segment_card.setObjectName("segmentedFrame")
+        segment_card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         segment_layout = QHBoxLayout(segment_card)
-        segment_layout.setContentsMargins(0, 0, 0, 0)
-        segment_layout.setSpacing(6)
+        segment_layout.setContentsMargins(3, 3, 3, 3)
+        segment_layout.setSpacing(2)
 
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
@@ -54,46 +73,110 @@ class UploadPanel(SettingsPanel):
         self.btn_image = QPushButton("图片上传参数")
         self.btn_mixed = QPushButton("混合上传参数")
 
-        for idx, (btn, icon_name) in enumerate(
-            [(self.btn_video, "video"), (self.btn_image, "image"), (self.btn_mixed, "mixed")]
-        ):
+        for idx, btn in enumerate((self.btn_video, self.btn_image, self.btn_mixed)):
             btn.setCheckable(True)
             btn.setObjectName("segmentedButton")
-            set_themed_icon(btn, icon_name)
+            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.btn_group.addButton(btn, idx)
             segment_layout.addWidget(btn)
 
-        segment_layout.addStretch(1)
-        main_layout.addWidget(segment_card)
+        self.segment_card = segment_card
+        main_layout.addWidget(segment_card, 0, Qt.AlignmentFlag.AlignLeft)
 
-        profiles = QHBoxLayout()
+        profiles_host = QWidget()
+        profiles_host.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        profiles = QHBoxLayout(profiles_host)
+        profiles.setContentsMargins(0, 0, 0, 0)
+        profiles.setSpacing(SPACE["xs"])
         profiles.addWidget(QLabel("参数方案"))
         self.profile = QComboBox()
         self.profile.setAccessibleName("参数方案")
         self.profile.setPlaceholderText("当前自定义参数")
         self.profile.setToolTip("选择方案后点击“保存更改”生效。方案仅包含当前媒体类型的处理、排序和分组参数。")
-        profiles.addWidget(self.profile, 1)
+        self.profile.setFixedWidth(240)
+        profiles.addWidget(self.profile)
         self.save_profile = QPushButton("另存方案…")
         self.delete_profile = QPushButton("删除方案")
         for button in (self.save_profile, self.delete_profile):
             button.setObjectName("secondaryButton")
             profiles.addWidget(button)
-        main_layout.addLayout(profiles)
+        self.profiles_row = profiles_host
+        main_layout.addWidget(profiles_host, 0, Qt.AlignmentFlag.AlignLeft)
 
         shared, shared_layout = self.create_card("三种媒体共享的准备队列")
-        queue_form = QFormLayout()
+        queue_row = QHBoxLayout()
+        queue_row.setContentsMargins(0, 0, 0, 0)
+        queue_row.setSpacing(8)
         self.prefetch_enabled = QCheckBox("后台准备后续 Album")
         self.prefetch_slots = QSpinBox()
         self.prefetch_slots.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.prefetch_slots.setRange(1, 16)
+        self.prefetch_slots.setFixedWidth(72)
         self.prefetch_budget = QSpinBox()
         self.prefetch_budget.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.prefetch_budget.setRange(1, 1_048_576)
         self.prefetch_budget.setSuffix(" MiB")
-        queue_form.addRow("并行准备", self.prefetch_enabled)
-        queue_form.addRow("准备槽位", self.prefetch_slots)
-        queue_form.addRow("准备字节预算", self.prefetch_budget)
-        shared_layout.addLayout(queue_form)
+        self.prefetch_budget.setMinimumWidth(140)
+        queue_row.addWidget(self.prefetch_enabled)
+        queue_row.addWidget(QLabel("准备槽位"))
+        queue_row.addWidget(self.prefetch_slots)
+        queue_row.addWidget(QLabel("准备字节预算"))
+        queue_row.addWidget(self.prefetch_budget, 1)
+        shared_layout.addLayout(queue_row)
+
+        shared_dir_row = QHBoxLayout()
+        shared_dir_row.setContentsMargins(0, 4, 0, 0)
+        shared_dir_row.setSpacing(6)
+        self.shared_dir_check = QCheckBox("图片 / 视频 / 混合共用一个本地目录")
+        self.shared_dir_check.setToolTip(
+            "开启后，三种上传模式共用同一个来源目录；在任一上传页选择目录会自动同步到另外两页。"
+        )
+        self.shared_dir_edit = QLineEdit()
+        self.shared_dir_edit.setPlaceholderText("共用目录路径（可在任一上传页选择后自动同步）")
+        self.shared_dir_edit.setAccessibleName("共用来源目录")
+        self.shared_dir_browse = QPushButton("浏览…")
+        self.shared_dir_browse.setObjectName("secondaryButton")
+        shared_dir_row.addWidget(self.shared_dir_check)
+        shared_dir_row.addWidget(self.shared_dir_edit, 1)
+        shared_dir_row.addWidget(self.shared_dir_browse)
+        shared_layout.addLayout(shared_dir_row)
+        self.shared_dir_check.toggled.connect(self._save_shared_source)
+        self.shared_dir_edit.textChanged.connect(self._save_shared_source)
+        self.shared_dir_browse.clicked.connect(self._browse_shared_source)
+
+        rate_row = QHBoxLayout()
+        rate_row.setContentsMargins(0, 4, 0, 0)
+        rate_row.setSpacing(6)
+        self.speed_limit_check = QCheckBox("限制平均上传速度")
+        self.speed_limit_check.setToolTip(
+            "通过控制相册提交节奏限制平均上传速率；启用后自动改为单路上传，"
+            "单个已开始的大文件瞬时速度仍由 TDLib 决定。关闭表示不限速（下次上传生效）。"
+        )
+        self.speed_limit_spin = QSpinBox()
+        self.speed_limit_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.speed_limit_spin.setRange(1, 100_000)
+        self.speed_limit_spin.setSuffix(" KiB/s")
+        self.speed_limit_spin.setFixedWidth(116)
+        self.speed_limit_spin.setAccessibleName("平均上传速度上限")
+        self.speed_limit_preset = QComboBox()
+        self.speed_limit_preset.addItem("预设…", 0)
+        for label, value in (
+            ("200 KiB/s", 200), ("500 KiB/s", 500), ("1 MiB/s", 1024),
+            ("2 MiB/s", 2048), ("5 MiB/s", 5120),
+        ):
+            self.speed_limit_preset.addItem(label, value)
+        rate_row.addWidget(self.speed_limit_check)
+        rate_row.addWidget(self.speed_limit_spin)
+        rate_row.addWidget(self.speed_limit_preset)
+        rate_row.addStretch(1)
+        shared_layout.addLayout(rate_row)
+        self.speed_limit_check.toggled.connect(self._speed_limit_toggled)
+        self.speed_limit_check.toggled.connect(self._check_dirty)
+        self.speed_limit_spin.valueChanged.connect(self._check_dirty)
+        self.speed_limit_preset.activated.connect(self._apply_speed_preset)
+        self.shared_card = shared
+        self._inline_mode = False
         main_layout.addWidget(shared)
 
         # 2. Stack of 3 media settings sub-panels
@@ -121,6 +204,8 @@ class UploadPanel(SettingsPanel):
         self.stack.currentChanged.connect(self._refresh_profiles)
         self.load()
         self._refresh_profiles()
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
 
     def input_snapshot(self):
         inputs = super().input_snapshot()
@@ -172,6 +257,7 @@ class UploadPanel(SettingsPanel):
         self._refresh_profiles()
         if fields is not None:
             self._match_profile(name)
+        self.profiles_changed.emit(self._profile_kind())
 
     def _apply_profile(self, index):
         name = self.profile.itemText(index)
@@ -216,16 +302,40 @@ class UploadPanel(SettingsPanel):
             btn.setChecked(True)
         self.stack.setCurrentIndex(idx)
 
+    def set_inline_mode(self, enabled: bool, kind: str = "video"):
+        """Hide the page-level header rows when embedded in an upload workbench."""
+        self._inline_mode = bool(enabled)
+        self.segment_card.setVisible(not self._inline_mode)
+        self.profiles_row.setVisible(not self._inline_mode)
+        self.shared_card.setVisible(not self._inline_mode)
+        if self._inline_mode:
+            self.set_current_kind(kind)
+
+    def profile_names(self, kind: str) -> list[str]:
+        return list(self.preferences.upload_profiles.get(kind, {}))
+
+    def active_profile(self, kind: str) -> str:
+        self.set_current_kind(kind)
+        self._refresh_profiles()
+        return self.profile.currentText()
+
+    def apply_profile(self, kind: str, name: str):
+        self.set_current_kind(kind)
+        self._refresh_profiles()
+        idx = self.profile.findText(name)
+        if idx >= 0:
+            self._apply_profile(idx)
+
+    def save_named_profile(self, kind: str, name: str):
+        self.set_current_kind(kind)
+        self._store_profile(name, self._profile_fields())
+
     # ------------------ VIDEO ------------------
     def _build_video_subpanel(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         # 1. Target
         card1, l1 = self.create_card("Telegram 上传目标")
@@ -315,14 +425,24 @@ class UploadPanel(SettingsPanel):
 
         self.video_thumbnail = QCheckBox("生成视频缩略图")
         f4.addRow("缩略图", self.video_thumbnail)
+        self.video_thumbnail_style = self._thumbnail_style_combo()
         self.video_thumbnail_timestamp = self._thumbnail_timestamp_spin()
-        f4.addRow("截图时间", self.video_thumbnail_timestamp)
+        thumb_row = QHBoxLayout()
+        thumb_row.setSpacing(8)
+        thumb_row.addWidget(QLabel("样式"))
+        thumb_row.addWidget(self.video_thumbnail_style)
+        thumb_row.addSpacing(8)
+        thumb_row.addWidget(QLabel("截图时间"))
+        thumb_row.addWidget(self.video_thumbnail_timestamp)
+        thumb_row.addStretch(1)
+        f4.addRow("", thumb_row)
         self.video_validate_media = QCheckBox("上传前验证全部媒体可读性")
         f4.addRow("预检验证", self.video_validate_media)
 
         self.video_compat_policy.currentIndexChanged.connect(self._check_dirty)
         self.video_thumbnail.toggled.connect(self._check_dirty)
         self.video_thumbnail.toggled.connect(self._update_video_thumbnail_fields)
+        self.video_thumbnail_style.currentIndexChanged.connect(self._check_dirty)
         self.video_thumbnail_timestamp.valueChanged.connect(self._check_dirty)
         self.video_validate_media.toggled.connect(self._check_dirty)
 
@@ -330,8 +450,7 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card4)
 
         layout.addStretch(1)
-        scroll.setWidget(container)
-        return scroll
+        return container
 
     def _update_video_date_fields(self):
         enabled = self.video_read_dates.isChecked()
@@ -349,14 +468,10 @@ class UploadPanel(SettingsPanel):
 
     # ------------------ IMAGE ------------------
     def _build_image_subpanel(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         # 1. Target
         card1, l1 = self.create_card("Telegram 上传目标")
@@ -431,19 +546,14 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card3)
 
         layout.addStretch(1)
-        scroll.setWidget(container)
-        return scroll
+        return container
 
     # ------------------ MIXED ------------------
     def _build_mixed_subpanel(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
         # 1. Target
         card1, l1 = self.create_card("Telegram 上传目标")
@@ -494,14 +604,24 @@ class UploadPanel(SettingsPanel):
 
         self.mixed_thumbnail = QCheckBox("视频生成缩略图")
         f3.addRow("缩略图", self.mixed_thumbnail)
+        self.mixed_thumbnail_style = self._thumbnail_style_combo()
         self.mixed_thumbnail_timestamp = self._thumbnail_timestamp_spin()
-        f3.addRow("截图时间", self.mixed_thumbnail_timestamp)
+        thumb_row = QHBoxLayout()
+        thumb_row.setSpacing(8)
+        thumb_row.addWidget(QLabel("样式"))
+        thumb_row.addWidget(self.mixed_thumbnail_style)
+        thumb_row.addSpacing(8)
+        thumb_row.addWidget(QLabel("截图时间"))
+        thumb_row.addWidget(self.mixed_thumbnail_timestamp)
+        thumb_row.addStretch(1)
+        f3.addRow("", thumb_row)
 
         self.mixed_validate_media = QCheckBox("上传前验证全部媒体可读性")
         f3.addRow("预检验证", self.mixed_validate_media)
 
         self.mixed_thumbnail.toggled.connect(self._check_dirty)
         self.mixed_thumbnail.toggled.connect(self._update_mixed_thumbnail_fields)
+        self.mixed_thumbnail_style.currentIndexChanged.connect(self._check_dirty)
         self.mixed_thumbnail_timestamp.valueChanged.connect(self._check_dirty)
         self.mixed_validate_media.toggled.connect(self._check_dirty)
 
@@ -509,14 +629,26 @@ class UploadPanel(SettingsPanel):
         layout.addWidget(card3)
 
         layout.addStretch(1)
-        scroll.setWidget(container)
-        return scroll
+        return container
 
     @staticmethod
     def _album_size_spin() -> QSpinBox:
         spin = QSpinBox()
         spin.setRange(1, 10)
         return spin
+
+    @staticmethod
+    def _thumbnail_style_combo() -> QComboBox:
+        combo = QComboBox()
+        combo.addItem("单帧截图", "single")
+        combo.addItem("4 宫格（2×2）", "grid4")
+        combo.addItem("9 宫格（3×3）", "grid9")
+        combo.setFixedWidth(168)
+        combo.setToolTip(
+            "单帧：按截图时间取一帧；4 宫格 / 9 宫格：从截图时间到视频结尾均匀抽帧，"
+            "拼成 2×2 或 3×3 封面，原视频不变。"
+        )
+        return combo
 
     @staticmethod
     def _thumbnail_timestamp_spin() -> QDoubleSpinBox:
@@ -527,16 +659,22 @@ class UploadPanel(SettingsPanel):
         spin.setSingleStep(0.01)
         spin.setSuffix(" 秒")
         spin.setValue(1.0)
+        spin.setFixedWidth(120)
         return spin
 
     def _update_video_thumbnail_fields(self):
-        self.video_thumbnail_timestamp.setEnabled(self.video_thumbnail.isChecked())
+        enabled = self.video_thumbnail.isChecked()
+        self.video_thumbnail_style.setEnabled(enabled)
+        self.video_thumbnail_timestamp.setEnabled(enabled)
 
     def _update_mixed_thumbnail_fields(self):
-        self.mixed_thumbnail_timestamp.setEnabled(self.mixed_thumbnail.isChecked())
+        enabled = self.mixed_thumbnail.isChecked()
+        self.mixed_thumbnail_style.setEnabled(enabled)
+        self.mixed_thumbnail_timestamp.setEnabled(enabled)
 
     # ------------------ LOAD & DIRTY ------------------
     def load(self):
+        self._loading_shared = True
         self.blockSignals(True)
         self.prefetch_enabled.setChecked(bool(_cfg("PREFETCH_NEXT_ALBUM", True)))
         self.prefetch_slots.setValue(int(_cfg("PREFETCH_SLOTS", 3)))
@@ -560,6 +698,8 @@ class UploadPanel(SettingsPanel):
         self.video_filename_numbers.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS", True)))
         self.video_separator.setText(str(_cfg("VIDEO_ALBUM_CAPTION_SEPARATOR", " · ")))
         self.video_thumbnail.setChecked(bool(_cfg("VIDEO_GENERATE_THUMBNAIL", True)))
+        idx = self.video_thumbnail_style.findData(_cfg("VIDEO_THUMBNAIL_STYLE", "single"))
+        self.video_thumbnail_style.setCurrentIndex(idx if idx >= 0 else 0)
         self.video_thumbnail_timestamp.setValue(
             float(_cfg("VIDEO_THUMBNAIL_TIMESTAMP_SECONDS", 1.0))
         )
@@ -602,6 +742,8 @@ class UploadPanel(SettingsPanel):
         self.mixed_filename_numbers.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS", True)))
         self.mixed_separator.setText(str(_cfg("MIXED_ALBUM_CAPTION_SEPARATOR", " · ")))
         self.mixed_thumbnail.setChecked(bool(_cfg("MIXED_GENERATE_THUMBNAIL", True)))
+        idx = self.mixed_thumbnail_style.findData(_cfg("MIXED_THUMBNAIL_STYLE", "single"))
+        self.mixed_thumbnail_style.setCurrentIndex(idx if idx >= 0 else 0)
         self.mixed_thumbnail_timestamp.setValue(
             float(_cfg("MIXED_THUMBNAIL_TIMESTAMP_SECONDS", 1.0))
         )
@@ -610,6 +752,15 @@ class UploadPanel(SettingsPanel):
         )
 
         self.blockSignals(False)
+        self.shared_dir_check.setChecked(bool(getattr(self.preferences, "shared_source_dir", False)))
+        self.shared_dir_edit.setText(str(getattr(self.preferences, "shared_source_path", "") or ""))
+        self.shared_dir_edit.setEnabled(self.shared_dir_check.isChecked())
+        self.shared_dir_browse.setEnabled(self.shared_dir_check.isChecked())
+        limit = int(_cfg("UPLOAD_SPEED_LIMIT_KBPS", 0))
+        self.speed_limit_check.setChecked(limit > 0)
+        self.speed_limit_spin.setValue(max(1, min(100_000, limit)))
+        self._speed_limit_toggled(limit > 0)
+        self._loading_shared = False
         self._update_video_thumbnail_fields()
         self._update_mixed_thumbnail_fields()
         self._initial_values = self._current_values_dict()
@@ -632,6 +783,7 @@ class UploadPanel(SettingsPanel):
             "video_filename_numbers": self.video_filename_numbers.isChecked(),
             "video_separator": self.video_separator.text(),
             "video_thumbnail": self.video_thumbnail.isChecked(),
+            "video_thumbnail_style": self.video_thumbnail_style.currentData(),
             "video_thumbnail_timestamp": self.video_thumbnail_timestamp.value(),
             "video_validate_media": self.video_validate_media.isChecked(),
             "video_compat_policy": self.video_compat_policy.currentData(),
@@ -649,6 +801,7 @@ class UploadPanel(SettingsPanel):
             "mixed_filename_numbers": self.mixed_filename_numbers.isChecked(),
             "mixed_separator": self.mixed_separator.text(),
             "mixed_thumbnail": self.mixed_thumbnail.isChecked(),
+            "mixed_thumbnail_style": self.mixed_thumbnail_style.currentData(),
             "mixed_thumbnail_timestamp": self.mixed_thumbnail_timestamp.value(),
             "mixed_validate_media": self.mixed_validate_media.isChecked(),
         }
@@ -686,6 +839,9 @@ class UploadPanel(SettingsPanel):
                 self._prefetch_budget_bytes if budget == self._initial_values.get("prefetch_budget")
                 else budget * 1024 ** 2
             ),
+            ("upload", "speed_limit_kbps"): (
+                int(self.speed_limit_spin.value()) if self.speed_limit_check.isChecked() else 0
+            ),
         }
         values.update(self.video_target_editor.collect_values("video"))
         values.update(self.image_target_editor.collect_values("image"))
@@ -707,6 +863,7 @@ class UploadPanel(SettingsPanel):
             ("video", "caption_include_filename_numbers"): self.video_filename_numbers.isChecked(),
             ("video", "album_caption_separator"): self.video_separator.text(),
             ("video", "generate_thumbnail"): self.video_thumbnail.isChecked(),
+            ("video", "thumbnail_style"): self.video_thumbnail_style.currentData() or "single",
             ("video", "thumbnail_timestamp_seconds"): round(
                 self.video_thumbnail_timestamp.value(),
                 2,
@@ -733,6 +890,7 @@ class UploadPanel(SettingsPanel):
             ("mixed", "caption_include_filename_numbers"): self.mixed_filename_numbers.isChecked(),
             ("mixed", "album_caption_separator"): self.mixed_separator.text(),
             ("mixed", "generate_thumbnail"): self.mixed_thumbnail.isChecked(),
+            ("mixed", "thumbnail_style"): self.mixed_thumbnail_style.currentData() or "single",
             ("mixed", "thumbnail_timestamp_seconds"): round(
                 self.mixed_thumbnail_timestamp.value(),
                 2,
@@ -740,6 +898,48 @@ class UploadPanel(SettingsPanel):
             ("mixed", "verify_media_before_upload"): self.mixed_validate_media.isChecked(),
         })
         return values
+
+    def _save_shared_source(self, *_args):
+        if getattr(self, "_loading_shared", False):
+            return
+        enabled = self.shared_dir_check.isChecked()
+        path = self.shared_dir_edit.text().strip()
+        self.shared_dir_edit.setEnabled(enabled)
+        self.shared_dir_browse.setEnabled(enabled)
+        if hasattr(self.preferences, "save_shared_source"):
+            self.preferences.save_shared_source(enabled, path)
+        self.shared_source_changed.emit(enabled, path)
+
+    def _speed_limit_toggled(self, checked: bool):
+        self.speed_limit_spin.setEnabled(bool(checked))
+        self.speed_limit_preset.setEnabled(bool(checked))
+
+    def _apply_speed_preset(self, index: int):
+        value = int(self.speed_limit_preset.itemData(index) or 0)
+        if value > 0:
+            self.speed_limit_check.setChecked(True)
+            self.speed_limit_spin.setValue(value)
+            self.speed_limit_preset.setCurrentIndex(0)
+
+    def _browse_shared_source(self):
+        chosen = QFileDialog.getExistingDirectory(
+            self, "选择共用媒体目录", self.shared_dir_edit.text().strip()
+        )
+        if chosen:
+            self.shared_dir_edit.setText(chosen)
+            self._save_shared_source()
+
+    def set_shared_source_path(self, path: str, *, enabled: bool | None = None):
+        """Reflect a directory chosen on an upload page without emitting a loop."""
+        self._loading_shared = True
+        try:
+            if enabled is not None:
+                self.shared_dir_check.setChecked(bool(enabled))
+            self.shared_dir_edit.setText(str(path or "").strip())
+            self.shared_dir_edit.setEnabled(self.shared_dir_check.isChecked())
+            self.shared_dir_browse.setEnabled(self.shared_dir_check.isChecked())
+        finally:
+            self._loading_shared = False
 
     def mark_clean(self):
         super().mark_clean()

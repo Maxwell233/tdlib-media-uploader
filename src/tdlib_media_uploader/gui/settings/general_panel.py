@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -27,6 +29,8 @@ from .base import SettingsPanel
 class GeneralPanel(SettingsPanel):
     """Panel managing default media directories and local staging behaviour."""
 
+    shell_options_changed = Signal(dict)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._initial_values = {}
@@ -37,6 +41,8 @@ class GeneralPanel(SettingsPanel):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setMinimumSize(0, 0)
+        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
 
         container = QWidget()
         layout = QVBoxLayout(container)
@@ -117,6 +123,19 @@ class GeneralPanel(SettingsPanel):
         stage_layout.addWidget(stage_hint)
         layout.addWidget(stage_card)
 
+        # 3. Tray / floating monitor card
+        shell_card, shell_layout = self.create_card("托盘与悬浮窗")
+        self.tray_enabled_check = QCheckBox("启用系统托盘（显示主窗 / 暂停上传 / 悬浮窗 / 退出）")
+        self.monitor_enabled_check = QCheckBox("显示上传悬浮窗（进度百分比与网速占用）")
+        self.minimize_to_tray_check = QCheckBox("关闭主窗口时最小化到托盘（而不是退出）")
+        for check in (self.tray_enabled_check, self.monitor_enabled_check, self.minimize_to_tray_check):
+            shell_layout.addWidget(check)
+        shell_hint = QLabel("悬浮窗仅展示进度与网速，可拖动、始终置顶；右键可显示主窗口、隐藏悬浮窗或退出程序。暂停/继续上传请使用托盘或主界面。")
+        shell_hint.setObjectName("mutedLabel")
+        shell_hint.setWordWrap(True)
+        shell_layout.addWidget(shell_hint)
+        layout.addWidget(shell_card)
+
         layout.addStretch(1)
         scroll.setWidget(container)
         main_layout.addWidget(scroll)
@@ -130,8 +149,27 @@ class GeneralPanel(SettingsPanel):
         self.staging_cleanup_on_start.toggled.connect(self._check_dirty)
         self.staging_cleanup_days.valueChanged.connect(self._check_dirty)
         self.staging_cleanup_after_success.toggled.connect(self._check_dirty)
+        for check in (self.tray_enabled_check, self.monitor_enabled_check, self.minimize_to_tray_check):
+            check.toggled.connect(self._emit_shell_options)
 
+        self.load_shell_options({})
         self.load()
+
+    def shell_payload(self) -> dict:
+        return {
+            "tray_enabled": self.tray_enabled_check.isChecked(),
+            "monitor_enabled": self.monitor_enabled_check.isChecked(),
+            "minimize_to_tray": self.minimize_to_tray_check.isChecked(),
+        }
+
+    def load_shell_options(self, values: dict):
+        options = dict(values or {})
+        self.tray_enabled_check.setChecked(bool(options.get("tray_enabled", True)))
+        self.monitor_enabled_check.setChecked(bool(options.get("monitor_enabled", True)))
+        self.minimize_to_tray_check.setChecked(bool(options.get("minimize_to_tray", False)))
+
+    def _emit_shell_options(self, *_args):
+        self.shell_options_changed.emit(self.shell_payload())
 
     def _browse_dir(self, line_edit: QLineEdit, caption: str):
         chosen = QFileDialog.getExistingDirectory(self, caption, line_edit.text().strip() or "")

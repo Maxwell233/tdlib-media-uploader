@@ -12,15 +12,18 @@ from ..components.primitives import ElidedLabel
 from ..events import AuthBridge, GuiConsoleUI
 from ..integration import GuiCancelToken
 from ..target_lookup import TargetLookupWorker, has_telegram_credentials
+from ...telegram.targets import TargetDirectory
 from ..theme import SPACE
 from .target_ui import target_buttons, target_layout, target_list, target_row
 
 
 class TargetPicker(QDialog):
-    def __init__(self, session, config, preferences, can_login, parent=None, *, target_mode="forum_topic"):
+    def __init__(self, session, config, preferences, can_login, parent=None, *,
+                 target_mode="forum_topic", allow_plain_group=False):
         super().__init__(parent)
         self._target_mode = target_mode
         self._channel = target_mode == "channel"
+        self._allow_plain_group = bool(allow_plain_group and not self._channel)
         self._chat_kind = "频道" if self._channel else "群组"
         self.setWindowTitle("查找 Telegram 频道" if self._channel else "查找 Telegram 群组和话题")
         self.session = session
@@ -80,8 +83,13 @@ class TargetPicker(QDialog):
         self.search = QPushButton("搜索")
         self.search.setObjectName("secondaryButton")
         self.search.setAutoDefault(False)
+        self.manual_id = QPushButton("手动填写 ID")
+        self.manual_id.setObjectName("secondaryButton")
+        self.manual_id.setAutoDefault(False)
+        self.manual_id.setToolTip("直接输入负数 Chat ID 或 @用户名，不依赖搜索结果")
         search_row.addWidget(self.query, 1)
         search_row.addWidget(self.search)
+        search_row.addWidget(self.manual_id)
         layout.addLayout(search_row)
 
         self.status = QLabel()
@@ -118,6 +126,7 @@ class TargetPicker(QDialog):
         self.pinned.clicked.connect(self._show_pinned)
         self.login.clicked.connect(self._login)
         self.search.clicked.connect(self._search)
+        self.manual_id.clicked.connect(self._manual_id)
         self.query.returnPressed.connect(self._submit_query)
         self.query.textChanged.connect(self._query_changed)
         self.more.clicked.connect(self._load_more)
@@ -150,7 +159,7 @@ class TargetPicker(QDialog):
             self.results.setCurrentRow(matches[0])
             self.results.setFocus()
         else:
-            self.status.setText("本地无匹配目标。连接后可点击“在线搜索”。")
+            self.status.setText("本地无匹配目标。连接后可点击“在线搜索”或“手动填写 ID”。")
 
     def _query_changed(self, text):
         if self._chat is None and self._local_list:
@@ -192,19 +201,35 @@ class TargetPicker(QDialog):
         self.login.setVisible(not connected)
         self.login.setEnabled(not busy)
         item = self.results.currentItem()
-        browse_groups = not self._channel and self._chat is None and (self._showing_pinned or not self._local_list)
-        self.choose.setText("打开话题列表" if browse_groups else ("使用此频道" if self._channel else "使用此话题"))
+        data = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        plain_group = (
+            isinstance(data, tuple) and len(data) == 2
+            and isinstance(data[0], dict)
+            and data[0].get("target_mode") == "forum_topic"
+            and not data[0].get("forum_topic_id")
+        )
+        browse_groups = (
+            not self._channel and self._chat is None and not plain_group
+            and (self._showing_pinned or not self._local_list)
+        )
+        choose_text = ("打开话题列表" if browse_groups else
+                       ("使用此频道" if self._channel else ("使用此群组" if plain_group else "使用此话题")))
+        self.choose.setText(choose_text)
         self.choose.setEnabled(not busy and current and item is not None and not item.isHidden())
         self.results.setEnabled(not busy and current)
-        for widget in (self.query, self.search, self.recent, self.pinned):
+        for widget in (self.query, self.search, self.recent, self.pinned, self.manual_id):
             widget.setEnabled(not busy)
         self.search.setEnabled(not busy and connected)
         local = self._local_list and self._chat is None
         self.search.setText("在线搜索" if local else "搜索")
         if local:
             self.query.setPlaceholderText("筛选常用群组" if self._showing_pinned else "按名称或 ID 筛选最近目标")
+        elif self._chat:
+            self.query.setPlaceholderText("按话题名称搜索")
+        elif self._channel:
+            self.query.setPlaceholderText("按频道名称或 Chat ID 搜索")
         else:
-            self.query.setPlaceholderText("按话题名称搜索" if self._chat else f"按{self._chat_kind}名称或 Chat ID 搜索")
+            self.query.setPlaceholderText("按群组名称、Chat ID 或 -100...:话题ID 搜索")
 
     def _add_result(self, text, data):
         item = QListWidgetItem(text)
@@ -223,6 +248,8 @@ class TargetPicker(QDialog):
         self.query.clear()
         for target in self.preferences.recent_targets:
             if target["target_mode"] != self._target_mode:
+                continue
+            if not self._allow_plain_group and target["target_mode"] == "forum_topic" and not target["forum_topic_id"]:
                 continue
             names = self.preferences.get_target_label(target)
             self._add_result(target_row(target, names), (target, names))
@@ -360,6 +387,117 @@ class TargetPicker(QDialog):
         else:
             worker.request_stop()
 
+    @staticmethod
+    def _parse_manual_id(raw):
+        text = str(raw or "").strip()
+        topic_id, has_topic = 0, False
+        link_chat_id = TargetDirectory._link_chat_id(text)
+        if link_chat_id:
+            return str(link_chat_id), 0, False
+        if "t.me/" not in text.lower():
+            for sep in (":", "/"):
+                if sep in text:
+                    head, _, tail = text.rpartition(sep)
+                    if not (tail and tail.isascii() and tail.isdigit()):
+                        return None, 0, False
+                    topic_id, has_topic = int(tail), True
+                    text = head.strip()
+                    break
+        by_id = text.startswith("-") and text.isascii() and text[1:].isdigit()
+        if by_id or text.startswith("@") or "t.me/" in text.lower():
+            return text, topic_id, has_topic
+        return None, 0, False
+
+    @Slot()
+    def _manual_id(self):
+        if self._worker is not None:
+            return
+        prompt = (
+            "频道 Chat ID（例如 -1001234567890）或 @用户名"
+            if self._channel else
+            "群组 Chat ID 与话题 ID（例如 -1001234567890:41），或群组 Chat ID / @用户名"
+        )
+        value, accepted = QInputDialog.getText(self, "手动填写目标 ID", prompt)
+        if not accepted:
+            return
+        raw = str(value or "").strip()
+        if not raw:
+            self.status.setText("未填写目标 ID。")
+            return
+        chat_text, topic_id, has_topic = self._parse_manual_id(raw)
+        if chat_text is None:
+            self.status.setText("ID 格式无效：请输入负数 Chat ID 或 @用户名（群组可附加 :话题 ID）。")
+            return
+        if has_topic and topic_id <= 0:
+            self.status.setText("话题 ID 必须是大于 0 的数字。")
+            return
+        client = self._client()
+        if client is None:
+            self._manual_offline(chat_text, topic_id, has_topic, raw)
+            return
+
+        def operation(cancelled):
+            return TargetLookupWorker.directory(client, cancelled).resolve_with_kind(
+                chat_text, target_mode=self._target_mode, allow_plain_group=self._allow_plain_group,
+            )
+
+        def done(choices):
+            self._apply_manual_choices(choices, topic_id, has_topic, raw)
+
+        self._start(operation, done, status=f"正在核对目标 {chat_text}…")
+
+    def _manual_offline(self, chat_text, topic_id, has_topic, raw):
+        if not (chat_text.startswith("-") and chat_text.isascii() and chat_text[1:].isdigit()):
+            self.status.setText("按用户名查找需要连接 Telegram；请直接输入负数 Chat ID。")
+            return
+        chat_id = int(chat_text)
+        title = str(chat_id)
+        if self._channel:
+            self.selection = (
+                canonical_target({"target_mode": "channel", "channel_chat_id": chat_id}),
+                {"chat_title": title, "topic_name": ""},
+            )
+            self.accept()
+            return
+        if has_topic and topic_id > 0:
+            self.selection = self._forum_selection(chat_id, title, topic_id, "")
+            self.accept()
+            return
+        if self._allow_plain_group:
+            self.selection = self._group_selection(chat_id, title)
+            self.accept()
+            return
+        self.status.setText("离线填写群组时请同时给出话题 ID，例如 -1001234567890:41；或登录后选择话题。")
+
+    def _apply_manual_choices(self, choices, topic_id, has_topic, raw):
+        if not choices:
+            kind = "频道" if self._channel else "群组"
+            self.status.setText(f"未找到匹配的{kind}：{raw}。请核对 ID / 用户名，以及当前账号是否已加入。")
+            return
+        chat_id, title = choices[0][0], choices[0][1]
+        is_forum = choices[0][2] if len(choices[0]) > 2 else True
+        if self._channel:
+            self.selection = (
+                canonical_target({"target_mode": "channel", "channel_chat_id": chat_id}),
+                {"chat_title": title, "topic_name": ""},
+            )
+            self.accept()
+            return
+        if has_topic and topic_id > 0:
+            self.selection = self._forum_selection(chat_id, title, topic_id, "")
+            self.accept()
+            return
+        if self._allow_plain_group and not is_forum:
+            self.selection = self._group_selection(chat_id, title)
+            self.accept()
+            return
+        self._chat = chat_id, title
+        self._local_list = False
+        self._showing_pinned = False
+        self._chat_query = ""
+        self.query.clear()
+        self._search()
+
     def _search(self):
         if self._worker is not None:
             return
@@ -375,23 +513,49 @@ class TargetPicker(QDialog):
             self._showing_pinned = False
             self._local_list = False
             self._chat_query = query
-            self._start(
-                lambda cancelled: TargetLookupWorker.directory(client, cancelled).chats(
-                    query, target_mode=self._target_mode,
-                ),
-                self._show_chats,
+            chat_text, topic_id, has_topic = self._parse_manual_id(query)
+            by_id_with_topic = bool(
+                chat_text and chat_text.startswith("-") and chat_text.isascii() and chat_text[1:].isdigit()
             )
+            if has_topic and topic_id > 0 and by_id_with_topic and not self._channel:
+                self._start(
+                    lambda cancelled: TargetLookupWorker.directory(client, cancelled).resolve_topic(
+                        int(chat_text), topic_id,
+                    ),
+                    self._show_exact_topic,
+                    status=f"正在核对群组和话题 {chat_text}:{topic_id}…",
+                )
+                return
+            def _lookup(cancelled):
+                directory = TargetLookupWorker.directory(client, cancelled)
+                if self._allow_plain_group:
+                    return directory.chats_with_kind(
+                        query, target_mode=self._target_mode, allow_plain_group=True,
+                    )
+                return directory.chats(query, target_mode=self._target_mode)
+
+            self._start(_lookup, self._show_chats)
         else:
             self._topic_ids.clear()
             self._request_topics(client, query, (0, 0, 0))
 
+    def _show_exact_topic(self, choice):
+        chat_id, title, topic_id, name = choice
+        self.selection = self._forum_selection(chat_id, title, topic_id, name)
+        self.accept()
+
     def _show_chats(self, chats, *, selected_chat=None):
         self._chat_results = chats
-        for row, (chat_id, title) in enumerate(chats):
+        for row, entry in enumerate(chats):
+            chat_id, title = entry[0], entry[1]
+            is_forum = entry[2] if len(entry) > 2 else True
             if self._channel:
                 target = canonical_target({"target_mode": "channel", "channel_chat_id": chat_id})
                 data = target, {"chat_title": title, "topic_name": ""}
                 label = target_row(*data)
+            elif self._allow_plain_group and not is_forum:
+                data = self._group_selection(chat_id, title)
+                label = f"{title}  ·  群组  ·  Chat ID {chat_id}"
             else:
                 data = chat_id, title
                 label = f"{title}  ·  群组  ·  Chat ID {chat_id}"
@@ -399,11 +563,16 @@ class TargetPicker(QDialog):
             if chat_id == selected_chat:
                 self.results.setCurrentRow(row)
         if chats:
-            message = "选择频道后，返回上传目标窗口核对名称和 ID。" if self._channel else "打开群组，再选择话题。"
+            message = (
+                "选择频道后，返回上传目标窗口核对名称和 ID。" if self._channel else
+                "选择普通群组，或打开带话题的群组再选择话题。"
+                if self._allow_plain_group else "打开群组，再选择话题。"
+            )
         else:
             message = f"未找到匹配的{self._chat_kind}。"
         if not self._local_list:
-            message += " 仅显示部分结果，可输入完整负数 Chat ID 精确查找。"
+            topic_hint = "，群组话题可直接输入 -100...:话题ID" if not self._channel else ""
+            message += f" 可输入完整负数 Chat ID 精确查找{topic_hint}，或点击“手动填写 ID”。"
         self.status.setText(message)
         self._update_controls()
 
@@ -461,6 +630,13 @@ class TargetPicker(QDialog):
             "target_mode": "forum_topic", "chat_id": chat_id, "forum_topic_id": topic_id,
         })
         return target, {"chat_title": title, "topic_name": name}
+
+    @staticmethod
+    def _group_selection(chat_id, title):
+        target = canonical_target({
+            "target_mode": "forum_topic", "chat_id": chat_id, "forum_topic_id": 0,
+        })
+        return target, {"chat_title": title, "topic_name": ""}
 
     def _create_topic(self):
         group = self._creation_group()

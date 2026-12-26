@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QTimer, Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QTreeView,
     QVBoxLayout,
@@ -41,7 +44,10 @@ from ...config.paths import RESOURCE_DIR
 from ...upload.queue import AlbumStatus, TaskStatus
 from ...upload.reconciliation import ReconciledAlbum
 from ..components.primitives import ElidedLabel, EmptyState, Hairline, MetricTile, PageHeader, Panel
+from ..components.steps import StepRail
 from ..icons import get_svg_icon
+from ..preferences import UiPreferences
+from ..settings.upload_panel import UploadPanel
 from ..theme import SPACE, THEME
 from ..config_service import get_cfg as _config_getter, target_for as _target_getter
 from ..models import item_size as _item_size
@@ -96,11 +102,15 @@ class UploadPage(QWidget):
     reset_state_requested = Signal(str)
     edit_target_requested = Signal(str)
     edit_parameters_requested = Signal(str)
+    options_saved = Signal(str, object)
+    profile_applied = Signal(str)
 
-    def __init__(self, kind: str, *, services: UploadPageServices | None = None, parent=None):
+    def __init__(self, kind: str, *, services: UploadPageServices | None = None,
+                 preferences=None, parent=None):
         super().__init__(parent)
         self.services = services or UploadPageServices()
         self.kind = self.services.require_kind(kind)
+        self.preferences = preferences if preferences is not None else UiPreferences()
         self.result = None
         self.draft_revision = 0
         self.caption_limit = self.services.caption_limit
@@ -130,6 +140,21 @@ class UploadPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+
+        # Three-step state kept for logic/tests; the rail itself is removed to
+        # reclaim vertical space (the pinned action card shows the current step).
+        rail_host = QWidget(self)
+        rail_layout = QVBoxLayout(rail_host)
+        rail_layout.setContentsMargins(SPACE["xl"], SPACE["md"], SPACE["xl"], SPACE["xs"])
+        rail_layout.setSpacing(0)
+        self.step_rail = StepRail([
+            ("选择目录", "填写或浏览媒体目录"),
+            ("扫描预览", "检查分组、标题与待上传项"),
+            ("确认入队", "加入队列后前往任务中心上传"),
+        ])
+        rail_layout.addWidget(self.step_rail)
+        rail_host.hide()
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -137,11 +162,12 @@ class UploadPage(QWidget):
         content = QWidget()
         self.scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["xl"], 0, SPACE["xl"], SPACE["md"])
-        layout.setSpacing(SPACE["md"])
+        layout.setContentsMargins(SPACE["lg"], SPACE["xs"], SPACE["lg"], SPACE["xs"])
+        layout.setSpacing(SPACE["sm"])
 
         # 1. Source & target
-        st_card = Panel("来源与目标")
+        st_card = Panel("第 1 步 · 选择目录与目标", padding=(SPACE["sm"], SPACE["sm"], SPACE["sm"], SPACE["sm"]))
+        st_card.body.setSpacing(SPACE["xs"])
         source_row = QHBoxLayout()
         source_row.setContentsMargins(0, 0, 0, 0)
         source_row.setSpacing(SPACE["xs"])
@@ -151,10 +177,11 @@ class UploadPage(QWidget):
         self.source_edit = QLineEdit()
         self.source_edit.setPlaceholderText("输入或粘贴媒体目录路径，按 Enter 保存；也可点击右侧浏览选择…")
         self.source_edit.editingFinished.connect(self._commit_source)
+        self.source_edit.textChanged.connect(self._on_source_text_changed)
 
         self.browse_button = browse = QPushButton("选择目录")
         browse.setObjectName("secondaryButton")
-        browse.setIcon(get_svg_icon("folder", 14, 14))
+        browse.setIcon(get_svg_icon("folder", 12, 12))
         browse.clicked.connect(self._browse)
 
         source_row.addWidget(source_lbl)
@@ -183,28 +210,50 @@ class UploadPage(QWidget):
         edit_target.setObjectName("secondaryButton")
         edit_target.clicked.connect(lambda: self.edit_target_requested.emit(self.kind))
 
-        self.edit_params_button = QPushButton("上传参数")
-        self.edit_params_button.setObjectName("secondaryButton")
-        self.edit_params_button.setIcon(get_svg_icon("sliders", 14, 14))
-        self.edit_params_button.setToolTip(f"跳转至设置页面调整{accent}分卷规则与高级参数")
-        self.edit_params_button.clicked.connect(lambda: self.edit_parameters_requested.emit(self.kind))
-
         target_row.addWidget(target_lbl)
         target_row.addWidget(self.chat_label, 2)
         target_row.addSpacing(SPACE["xs"])
         target_row.addWidget(self.topic_tag)
         target_row.addWidget(self.topic_label, 2)
         target_row.addWidget(edit_target)
-        target_row.addWidget(self.edit_params_button)
         st_card.body.addLayout(target_row)
 
+        # Keep the profile controls in the card header to save a full row of
+        # vertical space for the scan preview below.
         self.target_ids_label = ElidedLabel()
         self.target_ids_label.setObjectName("monoLabel")
-        self.target_ids_label.setContentsMargins(target_lbl.width() + SPACE["xs"], 0, 0, 0)
-        st_card.body.addWidget(self.target_ids_label)
+        self.target_ids_label.setMaximumWidth(220)
+        st_card.header.addWidget(self.target_ids_label)
+        profile_lbl = QLabel("参数方案")
+        profile_lbl.setObjectName("mutedLabel")
+        profile_lbl.setFixedWidth(64)
+        self.profile_combo = QComboBox()
+        self.profile_combo.setAccessibleName("参数方案")
+        self.profile_combo.setToolTip(
+            "直接选择当前媒体类型已保存的参数方案并立即生效；可在「设置 → 上传参数」中另存方案"
+        )
+        self.profile_combo.setMaximumWidth(200)
+        self.profile_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.profile_combo.currentIndexChanged.connect(self._profile_selected)
+        st_card.header.addWidget(profile_lbl)
+        st_card.header.addWidget(self.profile_combo)
+        self.edit_params_button = QPushButton("上传参数")
+        self.edit_params_button.setObjectName("secondaryButton")
+        self.edit_params_button.setIcon(get_svg_icon("sliders", 12, 12))
+        self.edit_params_button.setToolTip(f"跳转至设置页面调整{accent}上传参数")
+        self.edit_params_button.clicked.connect(lambda: self.edit_parameters_requested.emit(self.kind))
+        st_card.header.addWidget(self.edit_params_button)
+        st_card.header.setSpacing(SPACE["xs"])
         layout.addWidget(st_card)
 
-        # 2. Scan metrics -- a plain row of readouts, no wrapper card.
+        # Hidden helper panel used only by the quick profile selector above;
+        # editing upload parameters itself happens on the settings page.
+        self.options_panel = UploadPanel(self, preferences=self.preferences)
+        self.options_panel.set_inline_mode(True, self.kind)
+        self.options_panel.setVisible(False)
+        self._options_baseline = self.options_panel.collect_values()
+
+        # 2. Scan metrics live inside the preview step so scan output reads as one block.
         chips_row = QHBoxLayout()
         chips_row.setContentsMargins(0, 0, 0, 0)
         chips_row.setSpacing(SPACE["xs"])
@@ -213,35 +262,38 @@ class UploadPage(QWidget):
         self.chip_done = self._make_metric(chips_row, "已完成")
         self.chip_pending = self._make_metric(chips_row, "待上传")
         self.chip_albums = self._make_metric(chips_row, "Album 媒体组")
-        layout.addLayout(chips_row)
+        chips_row.addStretch(1)
 
-        # 3. Preview
-        preview_container = Panel("预览")
-        expand_btn = QPushButton("展开全部")
-        expand_btn.setObjectName("ghostButton")
+        preview_container = Panel("第 2 步 · 扫描预览", padding=(SPACE["sm"], SPACE["sm"], SPACE["sm"], SPACE["sm"]))
+        preview_container.body.setSpacing(SPACE["xs"])
+        preview_container.body.addLayout(chips_row)
+        self.expand_button = expand_btn = QPushButton("展开全部")
         expand_btn.setObjectName("compactButton")
-        collapse_btn = QPushButton("收起全部")
+        expand_btn.setToolTip("展开所有媒体组和文件")
+        self.collapse_button = collapse_btn = QPushButton("收起全部")
         collapse_btn.setObjectName("compactButton")
-        preview_container.add_header_widget(expand_btn)
-        preview_container.add_header_widget(collapse_btn)
+        collapse_btn.setToolTip("收起所有媒体组，只保留分组行")
+        expand_btn.setEnabled(False)
+        collapse_btn.setEnabled(False)
 
         filters = QHBoxLayout()
         filters.setContentsMargins(0, 0, 0, 0)
         filters.setSpacing(SPACE["xs"])
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("搜索文件名、路径或标题…")
+        self.search_edit.setPlaceholderText("搜索文件名、路径或标题")
+        self.search_edit.setToolTip("按文件名、路径或 Album 标题筛选预览列表")
         self.search_edit.setClearButtonEnabled(True)
         self._search_action = self.search_edit.addAction(
-            get_svg_icon("search", 15, 15), QLineEdit.ActionPosition.LeadingPosition
+            get_svg_icon("search", 13, 13), QLineEdit.ActionPosition.LeadingPosition
         )
 
         self.pending_only = QCheckBox("只看待上传")
 
         self.edit_caption_button = QPushButton("编辑标题", self)
         self.edit_caption_button.setObjectName("secondaryButton")
-        self.edit_caption_button.setIcon(get_svg_icon("edit", 14, 14))
-        self.edit_caption_button.setToolTip("编辑所选媒体组标题，也可双击媒体组")
+        self.edit_caption_button.setIcon(get_svg_icon("edit", 12, 12))
+        self.edit_caption_button.setToolTip("双击媒体组或点击此处预览并编辑标题")
         self.edit_caption_button.setEnabled(False)
         self.edit_caption_button.setVisible(True)
         self.edit_caption_button.clicked.connect(lambda: self._edit_album(self.tree.currentIndex()))
@@ -254,6 +306,8 @@ class UploadPage(QWidget):
 
         filters.addWidget(self.search_edit, 1)
         filters.addWidget(self.pending_only)
+        filters.addWidget(expand_btn)
+        filters.addWidget(collapse_btn)
         filters.addWidget(self.edit_caption_button)
         filters.addWidget(self.toggle_skip_button)
         preview_container.body.addLayout(filters)
@@ -266,12 +320,13 @@ class UploadPage(QWidget):
         self.tree.header().setStretchLastSection(True)
         self.tree.setRootIsDecorated(True)
         self.tree.setAlternatingRowColors(True)
-        self.tree.setMinimumHeight(150)
+        self.tree.setMinimumHeight(130)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._show_tree_context_menu)
         self.tree.doubleClicked.connect(self._edit_album)
         self.tree.expanded.connect(self._expand_album)
         self.tree.selectionModel().currentChanged.connect(self._update_edit_button)
+        self.tree.setToolTip("双击媒体组即可预览并编辑标题")
 
         self.preview_empty = EmptyState(
             "search",
@@ -282,6 +337,9 @@ class UploadPage(QWidget):
         self.preview_stack = QStackedWidget()
         self.preview_stack.addWidget(self.preview_empty)
         self.preview_stack.addWidget(self.tree)
+        self.preview_stack.setMinimumHeight(150)
+        self.preview_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        preview_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         preview_container.body.addWidget(self.preview_stack, 1)
 
         expand_btn.clicked.connect(self._expand_preview)
@@ -299,9 +357,32 @@ class UploadPage(QWidget):
         preview_container.body.addWidget(self.summary_label)
         layout.addWidget(preview_container, 1)
 
-        # 4. Action & status bar
+        # 3. Action & status footer -- pinned below the scrolling workbench.
+        footer_host = QWidget()
+        footer_host_layout = QVBoxLayout(footer_host)
+        footer_host_layout.setContentsMargins(SPACE["xl"], SPACE["xs"], SPACE["xl"], SPACE["md"])
+        footer_host_layout.setSpacing(0)
+
+        footer_card = QFrame()
+        footer_card.setObjectName("surfaceCard")
+        footer_layout = QVBoxLayout(footer_card)
+        footer_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        footer_layout.setSpacing(SPACE["xs"])
+
+        footer_head = QHBoxLayout()
+        footer_head.setContentsMargins(0, 0, 0, 0)
+        footer_head.setSpacing(SPACE["xs"])
+        footer_title = QLabel("第 3 步 · 确认入队")
+        footer_title.setObjectName("sectionTitle")
+        footer_hint = QLabel("检查预览与状态无误后，将待上传媒体加入队列")
+        footer_hint.setObjectName("mutedLabel")
+        footer_head.addWidget(footer_title)
+        footer_head.addWidget(footer_hint)
+        footer_head.addStretch(1)
+        footer_layout.addLayout(footer_head)
+
         bottom = QHBoxLayout()
-        bottom.setContentsMargins(SPACE["xl"], SPACE["sm"], SPACE["xl"], SPACE["md"])
+        bottom.setContentsMargins(0, 0, 0, 0)
         bottom.setSpacing(SPACE["xs"])
 
         self.reset_state_button = QPushButton("重置断点")
@@ -326,20 +407,28 @@ class UploadPage(QWidget):
         bottom.addWidget(self.status_label, 1)
         bottom.addWidget(self.scan_button)
         bottom.addWidget(self.start_button)
-        outer.addWidget(Hairline())
-        outer.addLayout(bottom)
+        footer_layout.addLayout(bottom)
+        footer_host_layout.addWidget(footer_card)
+        outer.addWidget(footer_host)
 
         self.refresh_config()
         self._sync_preview_empty_state()
+        self._update_steps()
 
     @staticmethod
     def _make_metric(row: QHBoxLayout, label: str) -> QLabel:
-        tile = MetricTile(label)
-        row.addWidget(tile, 1)
+        tile = MetricTile(label, compact=True)
+        row.addWidget(tile)
         return tile.value
 
     def _sync_preview_empty_state(self):
-        if self._preview_filter.rowCount():
+        has_rows = bool(self._preview_filter.rowCount())
+        if hasattr(self, "expand_button"):
+            self.expand_button.setEnabled(has_rows)
+            self.collapse_button.setEnabled(has_rows)
+        if has_rows:
+            self.preview_stack.setMinimumHeight(170)
+            self.preview_stack.setMaximumHeight(16777215)
             if self.preview_stack.currentWidget() is not self.tree:
                 self.preview_stack.setCurrentWidget(self.tree)
             return
@@ -360,8 +449,55 @@ class UploadPage(QWidget):
         else:
             title, hint = "没有符合筛选条件的媒体", "清除搜索内容或取消“只看待上传”。"
         self.preview_empty.set_text(title, hint)
+        self.preview_stack.setMinimumHeight(150)
+        self.preview_stack.setMaximumHeight(16777215)
         self.preview_stack.setCurrentWidget(self.preview_empty)
 
+
+    def _on_source_text_changed(self, _text: str):
+        self._update_steps()
+
+    def _step_source_hint(self) -> str:
+        path = self.source_edit.text().strip()
+        if not path:
+            return "填写或浏览媒体目录"
+        # Let the rail elide the folder name to its real column width; the
+        # full path stays available as the rail tooltip.
+        return Path(path).name or path
+
+    def _update_steps(self):
+        """Sync the three-step rail with the current scan / queue-readiness state."""
+        rail = getattr(self, "step_rail", None)
+        if rail is None or not hasattr(self, "source_edit"):
+            return
+        has_source = bool(self.source_edit.text().strip())
+        has_result = self.result is not None and not self.result.get("cancelled")
+        ready = hasattr(self, "start_button") and self.start_button.isEnabled()
+        if self._scanning:
+            active = 1
+        elif has_result:
+            active = 2
+        elif has_source:
+            active = 1
+        else:
+            active = 0
+        if self._scanning:
+            step2 = "正在扫描目录…"
+        elif has_result:
+            step2 = "扫描完成，检查分组与标题"
+        else:
+            step2 = "扫描目录后在此预览"
+        if ready:
+            step3 = "点击「加入上传队列」开始上传"
+        elif has_result:
+            step3 = "没有可入队的待上传项"
+        elif self._scanning:
+            step3 = "等待扫描完成"
+        else:
+            step3 = "加入队列后前往任务中心上传"
+        rail.set_current(active, [self._step_source_hint(), step2, step3])
+        path = self.source_edit.text().strip()
+        rail.setToolTip(f"媒体来源：{path}" if path else "")
 
     def set_target_label_provider(
         self,
@@ -415,6 +551,66 @@ class UploadPage(QWidget):
         path_name = self.services.path_keys[self.kind]
         self.source_edit.setText(self.services.path_text(self._cfg(path_name, "")))
         self.refresh_target_label()
+        self._refresh_profile_combo()
+        self._apply_group_title_font()
+        self._update_steps()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._refresh_profile_combo()
+
+    def _refresh_profile_combo(self):
+        self.options_panel.load()
+        self.options_panel.mark_clean()
+        self._options_baseline = self.options_panel.collect_values()
+        current = self.options_panel.active_profile(self.kind)
+        names = list(self.preferences.upload_profiles.get(self.kind, {}))
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        self.profile_combo.addItem("当前自定义参数", "")
+        for name in names:
+            self.profile_combo.addItem(name, name)
+        idx = self.profile_combo.findData(current)
+        self.profile_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.profile_combo.blockSignals(False)
+
+    def _profile_selected(self, index: int):
+        name = self.profile_combo.itemData(index)
+        if not name or self._scanning:
+            return
+        self.options_panel.apply_profile(self.kind, name)
+        valid, _message = self.options_panel.validate()
+        if not valid:
+            self._refresh_profile_combo()
+            return
+        values = self.options_panel.collect_values()
+        dirty = {key: value for key, value in values.items()
+                 if self._options_baseline.get(key) != value}
+        if dirty:
+            self.options_saved.emit(self.kind, dirty)
+            self._options_baseline = values
+        self._refresh_profile_combo()
+        idx = self.profile_combo.findData(name)
+        if (idx >= 0 and self.preferences.upload_profiles.get(self.kind, {}).get(name)
+                == self.options_panel._profile_fields()):
+            self.profile_combo.blockSignals(True)
+            self.profile_combo.setCurrentIndex(idx)
+            self.profile_combo.blockSignals(False)
+        self.profile_applied.emit(name)
+
+    def _apply_group_title_font(self):
+        """Reflect Telegram heading styles in the local group row font."""
+        styles = set(self._cfg("CAPTION_GROUP_TITLE_STYLES", ()) or ())
+        font = QFont() if styles else None
+        if font is not None:
+            font.setBold("bold" in styles)
+            font.setItalic("italic" in styles)
+            font.setUnderline("underline" in styles)
+            font.setStrikeOut("strikethrough" in styles)
+            if "code" in styles:
+                font.setFamily("Consolas")
+        self._preview_model.group_title_font = font
+        self.tree.viewport().update()
 
     def _browse(self):
         path = self.services.file_dialog_class.getExistingDirectory(
@@ -442,6 +638,7 @@ class UploadPage(QWidget):
             self.status_label.setText("正在扫描目录…")
         self._update_edit_button()
         self._sync_preview_empty_state()
+        self._update_steps()
 
     def set_scan_failed(self, message: str):
         self.set_scanning(False)
@@ -552,13 +749,10 @@ class UploadPage(QWidget):
             )
         else:
             self.status_label.setText("扫描完成，可加入上传队列")
-        self.start_button.setEnabled(
-            bool(
-                pending_files
-                and not result.get("cancelled")
-            )
-        )
+        can_start = bool(pending_files and not result.get("cancelled"))
+        self.start_button.setEnabled(can_start)
         self._refresh_scan_action()
+        self._update_steps()
 
     def _refresh_scan_action(self):
         """Draw attention to scanning until an upload can be started."""
@@ -568,9 +762,9 @@ class UploadPage(QWidget):
             self.scan_button.style().unpolish(self.scan_button)
             self.scan_button.style().polish(self.scan_button)
         color = THEME.accent_text if highlight else THEME.text_primary
-        self.scan_button.setIcon(get_svg_icon("search", size=14, color=color))
+        self.scan_button.setIcon(get_svg_icon("search", size=12, color=color))
         upload_color = THEME.accent_text if self.start_button.isEnabled() else THEME.text_muted
-        self.start_button.setIcon(get_svg_icon("upload", size=14, color=upload_color))
+        self.start_button.setIcon(get_svg_icon("upload", size=12, color=upload_color))
 
     @staticmethod
     def _display_path(path: Path, source_root: Path | None) -> str:
@@ -808,6 +1002,7 @@ class UploadPage(QWidget):
         self._update_scan_summary_chips_and_labels(result)
         self._update_edit_button()
         self._sync_preview_empty_state()
+        self._update_steps()
 
     def _matches_preview(self, source_root, target):
         result = self.result
@@ -1201,6 +1396,7 @@ class UploadPage(QWidget):
         self._refresh_scan_action()
         self._update_edit_button()
         self._sync_preview_empty_state()
+        self._update_steps()
 
     def _selected_leaf_path(self, index) -> str:
         if not index.isValid():
@@ -1278,35 +1474,46 @@ class UploadPage(QWidget):
             parent=self,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            new_base = dialog.base_text
-            new_custom = dialog.custom_text
-            caption = self.services.compose_caption(new_base if include_base else "", new_custom, separator)
-            try:
-                rendered = self.services.render_caption(
-                    caption, plan.get("pending_items", ()), *caption_filenames, account_limit=self.caption_limit,
-                )
-            except CaptionLimitError as exc:
-                self.status_label.setText(f"标题未保存：{exc}")
-                QMessageBox.warning(self, "标题过长", str(exc))
-                return
-            try:
-                store = self.services.caption_store_factory(self.kind)
-                store.set(plan["key"], base_label=new_base, custom_text=new_custom)
-            except (OSError, RuntimeError, ValueError) as exc:
-                QMessageBox.warning(self, "标题保存失败", str(exc))
-                return
-            if self.result is not None:
-                self.draft_revision += 1
-                self.result.setdefault("caption_overrides", {})[plan["key"]] = caption
-            plan["caption"] = {
-                "text": caption,
-                "base_label": new_base,
-                "custom_text": new_custom,
-            }
-            self._preview_model.update_row(item, text={1: self._album_title(plan)},
-                                           tooltips={1: rendered or "无标题"})
-            self._filter_preview(updated_album_rows=[item])
+            self._commit_caption(item, dialog.base_text, dialog.custom_text)
 
+    def _caption_context(self):
+        prefix = self.kind.upper()
+        separator = str(self._cfg(f"{prefix}_ALBUM_CAPTION_SEPARATOR", " · "))
+        base_key = "IMAGE_ALBUM_NUMBERING" if self.kind == "image" else f"{prefix}_CAPTION_INCLUDE_GROUP_TITLE"
+        include_base = bool(self._cfg(base_key, True))
+        return separator, include_base, self._caption_filenames()
+
+    def _commit_caption(self, item, new_base: str, new_custom: str) -> bool:
+        """Persist a base/custom caption edit and refresh the preview row."""
+        plan = item.plan
+        separator, include_base, caption_filenames = self._caption_context()
+        caption = self.services.compose_caption(new_base if include_base else "", new_custom, separator)
+        try:
+            rendered = self.services.render_caption(
+                caption, plan.get("pending_items", ()), *caption_filenames, account_limit=self.caption_limit,
+            )
+        except CaptionLimitError as exc:
+            self.status_label.setText(f"标题未保存：{exc}")
+            QMessageBox.warning(self, "标题过长", str(exc))
+            return False
+        try:
+            store = self.services.caption_store_factory(self.kind)
+            store.set(plan["key"], base_label=new_base, custom_text=new_custom)
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(self, "标题保存失败", str(exc))
+            return False
+        if self.result is not None:
+            self.draft_revision += 1
+            self.result.setdefault("caption_overrides", {})[plan["key"]] = caption
+        plan["caption"] = {
+            "text": caption,
+            "base_label": new_base,
+            "custom_text": new_custom,
+        }
+        self._preview_model.update_row(item, text={1: self._album_title(plan)},
+                                       tooltips={1: rendered or "无标题"})
+        self._filter_preview(updated_album_rows=[item])
+        return True
 
     def _update_edit_button(self):
         album_item = self._album_row(self.tree.currentIndex())
@@ -1373,38 +1580,44 @@ class UploadPage(QWidget):
         self._refresh_scan_action()
         self._update_edit_button()
         self._sync_preview_empty_state()
+        self._update_steps()
 
     def set_running(self, active: bool):
         self._running = active
         self.reset_state_button.setEnabled(not active and not self._scanning)
+        self._update_steps()
 
     def set_queue_immediate(self, immediate: bool):
-        self.start_button.setText("立即上传" if immediate else "加入上传队列")
+        self.start_button.setText("加入上传队列")
+        self.start_button.setToolTip(
+            "加入队列，按队列顺序自动上传" if immediate else "加入队列，等待当前任务结束后按序上传"
+        )
 
     def refresh_theme(self):
         """Re-apply dynamic status styles when theme is toggled."""
-        self.browse_button.setIcon(get_svg_icon("folder", size=14))
-        self.edit_caption_button.setIcon(get_svg_icon("edit", 14, 14))
-        self.edit_params_button.setIcon(get_svg_icon("sliders", 14, 14))
+        self.browse_button.setIcon(get_svg_icon("folder", size=12))
+        self.edit_caption_button.setIcon(get_svg_icon("edit", 12, 12))
+        self.edit_params_button.setIcon(get_svg_icon("sliders", 12, 12))
         self._refresh_scan_action()
-        self._search_action.setIcon(get_svg_icon("search", 15, 15))
+        self._search_action.setIcon(get_svg_icon("search", 13, 13))
         self.preview_empty.refresh_theme()
         self.tree.viewport().update()
+        self._apply_group_title_font()
 
 
 class VideoPage(UploadPage):
-    def __init__(self, *, services: UploadPageServices | None = None, parent=None):
-        super().__init__("video", services=services, parent=parent)
+    def __init__(self, *, services: UploadPageServices | None = None, preferences=None, parent=None):
+        super().__init__("video", services=services, preferences=preferences, parent=parent)
 
 
 class ImagePage(UploadPage):
-    def __init__(self, *, services: UploadPageServices | None = None, parent=None):
-        super().__init__("image", services=services, parent=parent)
+    def __init__(self, *, services: UploadPageServices | None = None, preferences=None, parent=None):
+        super().__init__("image", services=services, preferences=preferences, parent=parent)
 
 
 class MixedPage(UploadPage):
-    def __init__(self, *, services: UploadPageServices | None = None, parent=None):
-        super().__init__("mixed", services=services, parent=parent)
+    def __init__(self, *, services: UploadPageServices | None = None, preferences=None, parent=None):
+        super().__init__("mixed", services=services, preferences=preferences, parent=parent)
 
 
 class UploadHubPage(QWidget):
@@ -1432,23 +1645,21 @@ class UploadHubPage(QWidget):
         layout.setSpacing(0)
 
         self.header = PageHeader("工作区", "媒体上传")
-        self.header.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["md"])
+        self.header.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["xs"])
         seg_frame = QFrame()
         seg_frame.setObjectName("segmentedFrame")
         seg_layout = QHBoxLayout(seg_frame)
         seg_layout.setContentsMargins(3, 3, 3, 3)
         seg_layout.setSpacing(2)
 
-
         self.buttons: dict[str, QPushButton] = {}
-        for kind, label, icon_name in (
-            ("video", "视频上传", "video"),
-            ("image", "图片上传", "image"),
-            ("mixed", "混合上传", "mixed"),
+        for kind, label in (
+            ("video", "视频上传"),
+            ("image", "图片上传"),
+            ("mixed", "混合上传"),
         ):
             btn = QPushButton(label)
             btn.setObjectName("segmentedButton")
-            btn.setIcon(get_svg_icon(icon_name, size=16))
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _, k=kind: self.set_current_kind(k))
@@ -1479,8 +1690,6 @@ class UploadHubPage(QWidget):
             active = (k == kind)
             btn.setChecked(active)
             btn.setProperty("active", "true" if active else "false")
-            color = THEME.text_primary if active else THEME.text_muted
-            btn.setIcon(get_svg_icon(k, color=color, size=16))
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
@@ -1489,11 +1698,6 @@ class UploadHubPage(QWidget):
         return ("video", "image", "mixed")[idx]
 
     def refresh_theme(self):
-        curr_k = self.current_kind()
-        for kind, btn in self.buttons.items():
-            active = (kind == curr_k)
-            color = THEME.text_primary if active else THEME.text_muted
-            btn.setIcon(get_svg_icon(kind, color=color, size=16))
         for p in self.pages.values():
             p.refresh_theme()
 

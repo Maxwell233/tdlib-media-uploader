@@ -48,6 +48,7 @@ class PreviewTreeModel(QAbstractItemModel):
         super().__init__(parent)
         self.root = PreviewRow()
         self._load_files = load_files
+        self.group_title_font: QFont | None = None
 
     def set_root(self, root=None):
         self.beginResetModel()
@@ -106,9 +107,13 @@ class PreviewTreeModel(QAbstractItemModel):
             label = str(row.values[0] or "")
             if label and label != "分组":
                 return QColor(status_color(label))
-        if role == Qt.ItemDataRole.FontRole and row.values[0] == "分组" and index.column() in (0, 1):
-            font = QFont()
-            font.setBold(True)
+        if role == Qt.ItemDataRole.FontRole and (
+            (row.values[0] == "分组" and index.column() in (0, 1))
+            or (row.plan is not None and index.column() in (0, 1))
+        ):
+            font = QFont(self.group_title_font) if self.group_title_font is not None else QFont()
+            if row.values[0] == "分组":
+                font.setBold(True)
             return font
         if role == Qt.ItemDataRole.UserRole and index.column() == 0:
             return row.plan

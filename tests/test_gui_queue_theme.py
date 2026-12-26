@@ -632,3 +632,42 @@ def test_optional_exiftool_absent_allows_other_advanced_edits(window, tmp_path, 
     assert not panel.validate()[0]
     panel.exiftool_path.clear()
     assert not panel.validate()[0]
+
+
+def test_close_event_stops_download_worker_before_exit(window, pump):
+    from tdlib_media_uploader.gui.download_worker import DownloadWorker
+    from tdlib_media_uploader.telegram.media_download import DownloadCancelled
+
+    win, _, _ = window
+    started = threading.Event()
+    release = threading.Event()
+
+    def job(report, cancelled, token, ui):
+        started.set()
+        release.wait(5)
+        raise DownloadCancelled("已取消")
+
+    worker = DownloadWorker(job, parent=win)
+    worker.cancelled.connect(win._download_cancelled, Qt.ConnectionType.QueuedConnection)
+    worker.finished.connect(worker.deleteLater)
+    win._download_worker = worker
+    worker.start()
+    assert started.wait(2)
+    win.close()
+    assert win._close_after_download is True
+    assert worker.cancel_event.is_set()
+    release.set()
+    pump(lambda: win._download_worker is None)
+    assert win._close_after_download is False
+
+
+def test_cache_clear_blocked_while_download_or_forward_running(window, monkeypatch):
+    win, _, _ = window
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]) or 0)
+    assert win._cache_operation_allowed() is True
+    for attr in ("_download_worker", "_forward_worker"):
+        setattr(win, attr, SimpleNamespace(isRunning=lambda: True))
+        assert win._cache_operation_allowed() is False
+        assert warnings
+        setattr(win, attr, None)

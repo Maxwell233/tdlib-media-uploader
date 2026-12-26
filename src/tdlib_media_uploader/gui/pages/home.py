@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Overview page: media shortcuts, live transfer status and upload history."""
+"""Overview page: launch shortcuts, live status cards, quick actions and recent history."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from ..components.primitives import (
     ElidedLabel,
     EmptyState,
     PageHeader,
-    Hairline,
     Panel,
     ProgressRail,
     StatusPill,
@@ -43,9 +42,15 @@ class HomePage(QWidget):
     """Dashboard rendering application state with immediate upload entrypoints."""
 
     start_upload = Signal(str)
+    open_upload = Signal()
     open_settings = Signal()
     open_task_center = Signal()
     open_history = Signal()
+    open_inflight = Signal()
+    open_toc = Signal()
+    open_title = Signal()
+    open_messages = Signal()
+    open_metadata = Signal()
 
     def __init__(
         self,
@@ -74,16 +79,22 @@ class HomePage(QWidget):
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["md"])
         layout.setSpacing(SPACE["md"])
 
-        header = PageHeader("工作区", "工作概览", "选择媒体类型，开始新的上传。")
-        self.task_open_button = QPushButton("查看任务中心")
+        header = PageHeader("概览", "工作概览", "选择媒体类型开始上传，或查看实时状态与最近记录。")
+        self.upload_button = QPushButton("媒体上传")
+        self.upload_button.setObjectName("primaryButton")
+        self.upload_button.setIcon(get_svg_icon("upload", size=13))
+        self.upload_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.upload_button.clicked.connect(self.open_upload)
+        self.task_open_button = QPushButton("任务中心")
         self.task_open_button.setObjectName("secondaryButton")
-        self.task_open_button.setIcon(get_svg_icon("task", size=16))
+        self.task_open_button.setIcon(get_svg_icon("task", size=13))
         self.task_open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.task_open_button.clicked.connect(self.open_task_center)
+        header.actions.addWidget(self.upload_button)
         header.actions.addWidget(self.task_open_button)
         layout.addWidget(header)
         layout.addWidget(self._build_launch_section())
-        layout.addWidget(self._build_status_row())
+        layout.addWidget(self._build_status_section())
         layout.addWidget(self._build_recent_panel(), 1)
 
         self.set_connection("未连接", False)
@@ -93,9 +104,25 @@ class HomePage(QWidget):
     # -- construction --------------------------------------------------
     def _build_launch_section(self) -> QWidget:
         container = QWidget()
-        grid = QGridLayout(container)
+        column = QVBoxLayout(container)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(SPACE["sm"])
+
+        heading = QHBoxLayout()
+        heading.setContentsMargins(2, 0, 0, 0)
+        heading.setSpacing(SPACE["xs"])
+        title = QLabel("开始上传")
+        title.setObjectName("sectionTitle")
+        hint = QLabel("选择媒体类型，自动扫描分组并生成标题")
+        hint.setObjectName("mutedLabel")
+        heading.addWidget(title)
+        heading.addWidget(hint)
+        heading.addStretch(1)
+        column.addLayout(heading)
+
+        grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(SPACE["md"])
+        grid.setSpacing(SPACE["sm"])
         self.video_card = ActionCard("视频上传", "按月份或数量分组", icon_name="video")
         self.image_card = ActionCard("图片上传", "按名称或时间排序", icon_name="image")
         self.mixed_card = ActionCard("混合上传", "按文件夹混合编组", icon_name="mixed")
@@ -103,20 +130,21 @@ class HomePage(QWidget):
         self.image_card.clicked.connect(lambda: self.start_upload.emit("image"))
         self.mixed_card.clicked.connect(lambda: self.start_upload.emit("mixed"))
 
-        for column, card in enumerate((self.video_card, self.image_card, self.mixed_card)):
-            grid.addWidget(card, 0, column)
-            grid.setColumnStretch(column, 1)
+        for column_index, card in enumerate((self.video_card, self.image_card, self.mixed_card)):
+            grid.addWidget(card, 0, column_index)
+            grid.setColumnStretch(column_index, 1)
+        column.addLayout(grid)
         return container
 
-    def _build_status_row(self) -> QWidget:
-        panel = QFrame()
-        panel.setObjectName("surfaceCard")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(1, 1, 1, 1)
-        layout.setSpacing(0)
-        row = QHBoxLayout()
-        row.setSpacing(0)
-        layout.addLayout(row)
+    def _build_status_section(self) -> QWidget:
+        container = QWidget()
+        column = QVBoxLayout(container)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(SPACE["sm"])
+
+        cards_row = QHBoxLayout()
+        cards_row.setContentsMargins(0, 0, 0, 0)
+        cards_row.setSpacing(SPACE["sm"])
         self.task_card = StatCard("当前任务", icon_name="task", value_object_name="statusValue")
         self.task_value = self.task_card.value_label
         self.connection_card = StatCard(
@@ -131,18 +159,16 @@ class HomePage(QWidget):
             value_object_name="statusValue",
         )
         self.today_value = self.today_card.value_label
-        for index, card in enumerate((self.task_card, self.connection_card, self.today_card)):
-            if index:
-                row.addWidget(Hairline(vertical=True))
-            card.setObjectName("summaryColumn")
-            row.addWidget(card, 1)
+        for card in (self.task_card, self.connection_card, self.today_card):
+            cards_row.addWidget(card, 1)
+        column.addLayout(cards_row)
 
-        self.progress_row = QWidget()
-        self.progress_row.setObjectName("cardContent")
+        self.progress_row = QFrame()
+        self.progress_row.setObjectName("progressBox")
         progress = QHBoxLayout(self.progress_row)
-        progress.setContentsMargins(16, 0, 16, 14)
-        progress.setSpacing(16)
-        self.task_progress = ProgressRail()
+        progress.setContentsMargins(SPACE["sm"], SPACE["sm"], SPACE["sm"], SPACE["sm"])
+        progress.setSpacing(SPACE["sm"])
+        self.task_progress = ProgressRail(thickness=8)
         self.task_progress.setAccessibleName("当前上传进度")
         self.task_progress.setRange(0, 1000)
         self.task_progress.setValue(0)
@@ -151,8 +177,49 @@ class HomePage(QWidget):
         self.task_metrics.setObjectName("monoLabel")
         progress.addWidget(self.task_progress, 1)
         progress.addWidget(self.task_metrics)
-        layout.addWidget(self.progress_row)
-        return panel
+        column.addWidget(self.progress_row)
+
+        quick = QHBoxLayout()
+        quick.setContentsMargins(2, 0, 2, 0)
+        quick.setSpacing(SPACE["xs"])
+        quick_label = QLabel("快捷操作")
+        quick_label.setObjectName("mutedLabel")
+        quick.addWidget(quick_label)
+        quick.addStretch(1)
+        self.inflight_button = QPushButton("未确认上传")
+        self.inflight_button.setObjectName("ghostButton")
+        self.inflight_button.setIcon(get_svg_icon("inflight", size=12))
+        self.inflight_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.inflight_button.clicked.connect(self.open_inflight)
+        self.history_button = QPushButton("历史记录")
+        self.history_button.setObjectName("ghostButton")
+        self.history_button.setIcon(get_svg_icon("history", size=12))
+        self.history_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.history_button.clicked.connect(self.open_history)
+        self.messages_button = QPushButton("消息管理")
+        self.messages_button.setObjectName("ghostButton")
+        self.messages_button.setIcon(get_svg_icon("telegram", size=12))
+        self.messages_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.messages_button.setToolTip("视频标题编辑与目录生成：编辑 Album 标题、生成并更新目录消息")
+        self.messages_button.clicked.connect(self.open_messages)
+        self.metadata_button = QPushButton("媒体元数据")
+        self.metadata_button.setObjectName("ghostButton")
+        self.metadata_button.setIcon(get_svg_icon("info", size=12))
+        self.metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.metadata_button.setToolTip("使用内置 ExifTool 查看并导出视频/图片的完整 EXIF 元数据")
+        self.metadata_button.clicked.connect(self.open_metadata)
+        self.settings_button = QPushButton("设置与诊断")
+        self.settings_button.setObjectName("ghostButton")
+        self.settings_button.setIcon(get_svg_icon("settings", size=12))
+        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.settings_button.clicked.connect(self.open_settings)
+        for button in (
+            self.inflight_button, self.history_button, self.messages_button,
+            self.metadata_button, self.settings_button,
+        ):
+            quick.addWidget(button)
+        column.addLayout(quick)
+        return container
 
     def _build_recent_panel(self) -> Panel:
         panel = Panel("最近上传")
@@ -211,8 +278,9 @@ class HomePage(QWidget):
         layout.setSpacing(SPACE["sm"])
 
         kind = QLabel(kind_label(record.get("kind", "")))
-        kind.setObjectName("valueLabel")
-        kind.setFixedWidth(40)
+        kind.setObjectName("recordKindChip")
+        kind.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        kind.setMinimumWidth(46)
         layout.addWidget(kind)
 
         source = ElidedLabel(str(record.get("source_dir", "") or "—"))
@@ -324,7 +392,12 @@ class HomePage(QWidget):
             card.refresh_theme()
         self.recent_empty.refresh_theme()
         self.task_card.refresh_theme()
-        self.task_open_button.setIcon(get_svg_icon("task", size=16))
+        self.upload_button.setIcon(get_svg_icon("upload", size=13))
+        self.task_open_button.setIcon(get_svg_icon("task", size=13))
+        self.inflight_button.setIcon(get_svg_icon("inflight", size=12))
+        self.history_button.setIcon(get_svg_icon("history", size=12))
+        self.messages_button.setIcon(get_svg_icon("telegram", size=12))
+        self.settings_button.setIcon(get_svg_icon("settings", size=12))
         self.task_progress.update()
 
 

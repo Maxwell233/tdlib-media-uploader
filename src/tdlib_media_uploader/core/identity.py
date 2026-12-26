@@ -146,10 +146,22 @@ def validate_send_target(target) -> dict:
     return normalized
 
 
+def validate_source_target(target) -> dict:
+    """Validate read-only history sources, allowing plain supergroups without topics."""
+    normalized = canonical_target(dict(target)) if isinstance(target, dict) else {}
+    if not normalized or normalized["chat_id"] == 0:
+        raise ValueError("请填写有效且非零的 Telegram Chat ID")
+    if normalized["target_mode"] == "forum_topic" and normalized["forum_topic_id"] < 0:
+        raise ValueError("Forum Topic ID 不能为负数")
+    return normalized
+
+
 __all__ = [
     "relative_media_path",
     "media_file_identity",
     "media_file_signature",
     "canonical_target",
     "target_identity",
+    "validate_send_target",
+    "validate_source_target",
 ]

@@ -21,6 +21,7 @@ from typing import Any, Callable
 from ..core.album import DEFAULT_CAPTION_LIMIT
 from ..core.compat import call_supported as _call_supported
 from ..core.filesystem import stable_path
+from ..core.rate_limiter import UploadRateLimiter
 
 from ..contracts import UploadContext
 from ..config.snapshot import snapshot_config
@@ -355,6 +356,7 @@ class GuiUploadProgress:
         self.completed_files = len(self.completed_keys)
         self.completed_bytes = sum(self.sizes[key] for key in self.completed_keys)
         self.current_keys: dict[str, str] = {}
+        self.current_order: list[str] = []
         self.current_uploaded: dict[str, int] = {}
         self.file_id_to_key: dict[int, str] = {}
         self.album_sequence: dict[str, int] = {}
@@ -416,6 +418,7 @@ class GuiUploadProgress:
                 key: 0 for key in keys if key is not None
             }
             self.file_id_to_key = {}
+            self.current_order = [key for key in keys if key is not None]
             self.album_number = self.album_sequence.setdefault(plan.key, len(self.album_sequence) + 1)
             self.album_total = int(total_albums)
             self.album_label = str(plan.group_label or "")
@@ -539,6 +542,32 @@ class GuiUploadProgress:
             eta = (self.total_bytes - done_bytes) / speed if speed > 0 else None
             done_files = self.completed_files
             total_files = self.total_files
+            files = []
+            for key in self.current_order:
+                if key not in self.current_uploaded:
+                    continue
+                size = int(self.sizes.get(key, 0) or 0)
+                uploaded = int(self.current_uploaded.get(key, 0) or 0)
+                if size > 0:
+                    file_ratio = min(uploaded / size, 1.0)
+                else:
+                    file_ratio = 1.0 if uploaded > 0 else 0.0
+                if size > 0 and uploaded >= size:
+                    state = "done"
+                elif uploaded > 0:
+                    state = "uploading"
+                else:
+                    state = "pending"
+                path = self.paths.get(key)
+                files.append({
+                    "key": key,
+                    "name": path.name if path is not None else key,
+                    "path": str(path) if path is not None else "",
+                    "uploaded": uploaded,
+                    "size": size,
+                    "ratio": file_ratio,
+                    "state": state,
+                })
             payload = {
                 "kind": self.kind.upper(),
                 "ratio": ratio,
@@ -553,6 +582,7 @@ class GuiUploadProgress:
                 "total_files": total_files,
                 "done_bytes": done_bytes,
                 "total_bytes": self.total_bytes,
+                "files": files,
             }
         progress = getattr(self.ui, "progress", None)
         if callable(progress):
@@ -569,6 +599,7 @@ class GuiUploadProgress:
                 self.completed_bytes += self.sizes.get(key, 0)
             self.current_keys = {}
             self.current_uploaded = {}
+            self.current_order = []
             self.file_id_to_key = {}
         self.draw(force=True)
         finish = getattr(self.ui, "finish", None)
@@ -595,6 +626,9 @@ class TDLibSender:
         self.before_send = before_send
         self._preliminary = None
         config = getattr(client, "config", None)
+        self.rate_limiter = UploadRateLimiter(
+            getattr(config, "UPLOAD_SPEED_LIMIT_KBPS", 0)
+        )
         if getattr(config, "TDLIB_ENABLE_PRELIMINARY_UPLOAD", False) is True:
             from ..telegram.preliminary import PreliminaryUploader
 
@@ -657,6 +691,15 @@ class TDLibSender:
         scheduled = context is not None and context.metadata.get("queue_send_policy") is not None
         request_options = {"retry_rate_limit": False} if scheduled or (policy and policy.enabled) else {}
         try:
+            if self.rate_limiter.bytes_per_second > 0:
+                payload_size = sum(
+                    int(getattr(getattr(item, "snapshot", None), "size", 0) or 0)
+                    for item in items
+                )
+                self.rate_limiter.wait_for(
+                    payload_size,
+                    cancel_token=getattr(context, "cancel_token", None),
+                )
             value = _call_supported(
                 self.client.send_contents,
                 (tuple(contents),),

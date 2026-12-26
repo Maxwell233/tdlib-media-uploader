@@ -112,6 +112,43 @@ def formatted_text(text: str = "") -> dict:
     return {"@type": "formattedText", "text": text, "entities": []}
 
 
+def _utf16_units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def validate_message_text_content(content) -> None:
+    """Validate a generated ``inputMessageText`` before submitting it."""
+    if not isinstance(content, dict) or content.get("@type") != "inputMessageText":
+        raise InvalidTDLibInputPayload("消息内容必须是 inputMessageText")
+    formatted = content.get("text")
+    if not isinstance(formatted, dict) or formatted.get("@type") != "formattedText":
+        raise InvalidTDLibInputPayload("消息内容缺少 formattedText")
+    text = formatted.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise InvalidTDLibInputPayload("消息文本不能为空")
+    total = _utf16_units(text)
+    if total > 4096:
+        raise InvalidTDLibInputPayload(f"消息文本超过 Telegram 4096 字符上限（{total}）")
+    entities = formatted.get("entities", [])
+    if not isinstance(entities, list):
+        raise InvalidTDLibInputPayload("消息文本的 entities 必须是列表")
+    for entity in entities:
+        if not isinstance(entity, dict) or entity.get("@type") != "textEntity":
+            raise InvalidTDLibInputPayload("消息文本包含未知的文本实体")
+        offset, length = entity.get("offset"), entity.get("length")
+        if (type(offset) is not int or type(length) is not int
+                or offset < 0 or length <= 0 or offset + length > total):
+            raise InvalidTDLibInputPayload("消息文本的文本实体范围无效")
+        entity_type = entity.get("type")
+        kind = entity_type.get("@type") if isinstance(entity_type, dict) else ""
+        if kind == "textEntityTypeTextUrl":
+            url = entity_type.get("url")
+            if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                raise InvalidTDLibInputPayload("消息文本包含无效的超链接")
+        elif kind != "textEntityTypeBold":
+            raise InvalidTDLibInputPayload(f"消息文本包含不支持的样式：{kind}")
+
+
 _TDLIB_INPUT_FILE_TYPES = frozenset(
     {
         "inputFileLocal",
@@ -1431,6 +1468,85 @@ class TDJsonClient:
             if attempted and work_lock is not None:
                 with work_lock:
                     self._message_send_active = False
+
+    def send_text_message(self, content, *, target=None, timeout=None) -> int:
+        """Send one prepared ``inputMessageText`` and confirm its delivery.
+
+        Returns the confirmed message id.  A definite refusal raises
+        :class:`SendRequestRejected`; an ambiguous outcome raises
+        :class:`SendResultUnknown` so callers never retry blindly.
+        """
+        from .send_result import SendRequestRejected
+
+        validate_message_text_content(content)
+        send_target = validate_send_target(dict(target) if target is not None else self._target_identity())
+        send_topic = None if send_target["target_mode"] == "channel" else {
+            "@type": "messageTopicForum", "forum_topic_id": send_target["forum_topic_id"]}
+        self._raise_if_cancelled()
+        try:
+            message = self.request({
+                "@type": "sendMessage",
+                "chat_id": int(send_target["chat_id"]),
+                "topic_id": send_topic,
+                "reply_to": None,
+                "options": None,
+                "reply_markup": None,
+                "input_message_content": content,
+            })
+        except TDLibError as exc:
+            detail = str(exc.message).lower()
+            if any(marker in detail for marker in (
+                "chat_write_forbidden", "not enough rights", "rights_required",
+                "have no rights", "can't send", "can't write", "forbidden", "permission",
+            )):
+                raise SendRequestRejected(
+                    exc.code, "当前账号没有在该频道、超级群或话题发送消息的权限。", None
+                ) from exc
+            if exc.code == 400 and "topic" in detail:
+                raise SendRequestRejected(
+                    exc.code, "目标话题不存在或已关闭，请重新选择发送目标。", None
+                ) from exc
+            if exc.code in {400, 404}:
+                raise SendRequestRejected(
+                    exc.code, "找不到目标聊天，请确认当前账号仍在该频道或超级群中。", None
+                ) from exc
+            raise
+        message_id = message.get("id") if isinstance(message, dict) else None
+        if type(message_id) is not int or message_id <= 0:
+            raise SendResultUnknown("Telegram 未返回消息编号，发送结果未知。", {
+                "succeeded": [], "failed": [], "pending": [],
+            })
+        try:
+            result = call_supported(
+                self.wait_for_send_results, ([message],),
+                chat_id=int(send_target["chat_id"]), timeout=timeout,
+            )
+        except SendResultUnknown as exc:
+            error = SendResultUnknown(
+                f"消息 {message_id} 的发送结果未确认，请先到目标聊天核对，避免重复发送。", exc.result,
+            )
+            error.message_id = message_id
+            raise error from exc
+        if not isinstance(result, dict):
+            result = {"succeeded": list(result or ()), "failed": [], "pending": []}
+        succeeded = [
+            value for value in (result.get("succeeded") or ())
+            if type(value) is int and value > 0
+        ]
+        if result.get("status", CONFIRMED) == CONFIRMED and len(succeeded) == 1:
+            # TDLib confirms a single message with the server message id in
+            # updateMessageSendSucceeded; that id differs from the temporary
+            # id returned by sendMessage.  Return the confirmed id so callers
+            # build links from the real message.
+            return succeeded[0]
+        detail = _send_failure_summary(result)
+        error = SendResultUnknown(
+            f"消息 {message_id} 的发送结果未确认" + (f"：{detail}" if detail else "")
+            + "。请先到目标聊天核对，避免重复发送。",
+            result,
+        )
+        error.message_id = message_id
+        raise error
 
     @staticmethod
     def _infer_upload_kind(contents) -> str:

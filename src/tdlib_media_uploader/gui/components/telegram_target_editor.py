@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -22,6 +24,7 @@ class TelegramTargetEditor(QWidget):
     def __init__(self, kind: str = "video", parent=None):
         super().__init__(parent)
         self.kind = kind
+        self.allow_plain_group = False
         self._initial_state: dict[str, str | int] = {}
         self._dirty = False
 
@@ -40,7 +43,7 @@ class TelegramTargetEditor(QWidget):
         self.channel_chat_id = QLineEdit()
         self.channel_chat_id.setPlaceholderText("例如 -1001234567890")
         self.topic_id = QLineEdit()
-        self.topic_id.setPlaceholderText("例如 1 或 42")
+        self.topic_id.setPlaceholderText("例如 1 或 42；来源选普通群组时可留空")
 
         form.addRow("群组 Chat ID", self.chat_id)
         form.addRow("频道 Chat ID", self.channel_chat_id)
@@ -48,6 +51,7 @@ class TelegramTargetEditor(QWidget):
 
         self.target_mode.currentIndexChanged.connect(self._on_field_changed)
         self.chat_id.textChanged.connect(self._on_field_changed)
+        self.chat_id.editingFinished.connect(self._normalize_pasted_ids)
         self.channel_chat_id.textChanged.connect(self._on_field_changed)
         self.topic_id.textChanged.connect(self._on_field_changed)
 
@@ -119,7 +123,20 @@ class TelegramTargetEditor(QWidget):
     def reset(self):
         self.load(self.kind)
 
+    def _normalize_pasted_ids(self):
+        """Split a pasted ``-100...:topic`` into the group and topic fields."""
+        text = self.chat_id.text().strip()
+        match = re.fullmatch(r"(-?\d+)\s*[:：/]\s*(\d+)", text)
+        if match is None:
+            return
+        self.blockSignals(True)
+        self.chat_id.setText(match.group(1))
+        self.topic_id.setText(match.group(2))
+        self.blockSignals(False)
+        self._on_field_changed()
+
     def validate(self, *, active_only=False) -> tuple[bool, str]:
+        self._normalize_pasted_ids()
         mode = self.target_mode.currentData() or "forum_topic"
         try:
             if not active_only or mode == "forum_topic":
@@ -140,8 +157,8 @@ class TelegramTargetEditor(QWidget):
                 return False, "请输入完整的负数群组 Chat ID 和有效的话题 ID。"
             if group_id == 0:
                 return False, "群组 Chat ID 不能为 0。"
-            if topic_id <= 0:
-                return False, "Forum Topic ID 必须大于 0。"
+            if topic_id < 0 or (topic_id == 0 and not self.allow_plain_group):
+                return False, "Forum Topic ID 必须大于 0（普通群组来源可留空）。"
         return True, ""
 
     def collect_values(self, kind: str | None = None) -> dict:

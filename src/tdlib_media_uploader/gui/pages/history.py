@@ -33,8 +33,8 @@ from ..history_service import load_history, save_history
 from ..icons import get_svg_icon
 from ..theme import SPACE, status_color
 from ..tools import (
-    apply_capped_column_widths,
     existing_directory_for,
+    format_local_datetime,
     format_size,
     kind_label,
     open_in_file_manager,
@@ -61,11 +61,11 @@ class HistoryPage(QWidget):
         header = PageHeader("核对与记录", "历史记录", "每次上传任务的结果、文件数与数据量。")
         self.refresh_btn = refresh_btn = QPushButton("刷新")
         refresh_btn.setObjectName("secondaryButton")
-        refresh_btn.setIcon(get_svg_icon("refresh", 14, 14))
+        refresh_btn.setIcon(get_svg_icon("refresh", 12, 12))
         refresh_btn.clicked.connect(self.reload_records)
         self.clear_btn = clear_btn = QPushButton("清空历史")
         clear_btn.setObjectName("dangerGhostButton")
-        clear_btn.setIcon(get_svg_icon("delete", 14, 14))
+        clear_btn.setIcon(get_svg_icon("delete", 12, 12))
         clear_btn.clicked.connect(self._clear_history)
         header.actions.addWidget(refresh_btn)
         header.actions.addWidget(clear_btn)
@@ -97,7 +97,7 @@ class HistoryPage(QWidget):
         self.search_edit.setPlaceholderText("按来源目录或说明搜索…")
         self.search_edit.setClearButtonEnabled(True)
         self._search_action = self.search_edit.addAction(
-            get_svg_icon("search", 15, 15), QLineEdit.ActionPosition.LeadingPosition
+            get_svg_icon("search", 13, 13), QLineEdit.ActionPosition.LeadingPosition
         )
         self.search_edit.textChanged.connect(self._apply_filter)
         filter_bar.addWidget(self.search_edit, 1)
@@ -114,6 +114,7 @@ class HistoryPage(QWidget):
         self.status_filter.addItem("全部结果", "all")
         self.status_filter.addItem("仅成功", "success")
         self.status_filter.addItem("未完成", "failed")
+        self.status_filter.addItem("仅已跳过", "skipped")
         self.status_filter.currentIndexChanged.connect(self._apply_filter)
         filter_bar.addWidget(self.status_filter)
         panel.body.addLayout(filter_bar)
@@ -127,8 +128,13 @@ class HistoryPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # The explanation column absorbs the remaining width so the table fits
+        # the workspace at common window sizes without a horizontal scrollbar.
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
         self.table.cellDoubleClicked.connect(lambda _r, _c: self._show_selected_details())
@@ -145,6 +151,18 @@ class HistoryPage(QWidget):
         self._all_records: list[dict] = []
         self._read_error: str | None = None
         self.reload_records()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "table"):
+            self._apply_column_widths()
+
+    def _apply_column_widths(self):
+        """Keep compact fixed columns and let 说明 fill the remaining space."""
+        viewport_width = self.table.viewport().width()
+        source_width = 224 if viewport_width >= 860 else 176
+        for column, width in ((0, 136), (1, 60), (2, source_width), (3, 54), (4, 90), (5, 84)):
+            self.table.setColumnWidth(column, width)
 
     def reload_records(self):
         try:
@@ -189,9 +207,12 @@ class HistoryPage(QWidget):
             if kind != "all" and str(r.get("kind", "")).lower() != kind:
                 continue
             is_success = bool(r.get("success"))
+            is_skipped = str(r.get("status", "")).upper() == "SKIPPED"
             if status_mode == "success" and not is_success:
                 continue
             if status_mode == "failed" and is_success:
+                continue
+            if status_mode == "skipped" and not is_skipped:
                 continue
             if query:
                 source = str(r.get("source_dir", "")).lower()
@@ -207,8 +228,9 @@ class HistoryPage(QWidget):
             status = "成功" if is_success else "停止/失败"
             if raw_status == "SKIPPED":
                 status = "已跳过"
+            raw_time = record.get("finished_at", record.get("started_at", ""))
             values = [
-                record.get("finished_at", record.get("started_at", "")),
+                format_local_datetime(raw_time),
                 _kind_label(record.get("kind", "image")),
                 record.get("source_dir", ""),
                 str(record.get("total_files", 0)),
@@ -218,18 +240,14 @@ class HistoryPage(QWidget):
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                item.setToolTip(str(value))
+                item.setToolTip(str(raw_time) if column == 0 and raw_time else str(value))
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, record)
                 if column == 5:
                     item.setForeground(QColor(self._record_color(record)))
                 self.table.setItem(row, column, item)
 
-        apply_capped_column_widths(
-            self.table,
-            max_widths={0: 175, 2: 280, 6: 320},
-            min_widths={1: 68, 3: 64, 4: 86, 5: 84},
-        )
+        self._apply_column_widths()
         if self._read_error is not None:
             self.empty_state.set_text("读取历史记录失败", self._read_error)
         elif self._all_records:
@@ -288,11 +306,17 @@ class HistoryPage(QWidget):
         status_label = "已跳过" if record.get("status") == "SKIPPED" else (
             "成功" if record.get("success") else "停止/失败"
         )
+
+        def time_line(label, value):
+            shown = format_local_datetime(value)
+            raw = str(value or "").strip()
+            return f"{label}：{shown}" + (f"（{raw}）" if raw and raw != shown else "")
+
         summary = QLabel(
             f"媒体类型：{_kind_label(record.get('kind', ''))}\n"
             f"结果：{status_label}\n"
-            f"开始时间：{record.get('started_at', '—')}\n"
-            f"结束时间：{record.get('finished_at', '—')}\n"
+            f"{time_line('开始时间', record.get('started_at'))}\n"
+            f"{time_line('结束时间', record.get('finished_at'))}\n"
             f"文件数：{record.get('total_files', 0)} · 总大小：{_fmt_size(record.get('total_bytes', 0))}\n"
             f"来源目录：{source_dir or '—'}"
         )
@@ -315,9 +339,9 @@ class HistoryPage(QWidget):
 
     def refresh_theme(self):
         """Update table foreground colors on theme change."""
-        self._search_action.setIcon(get_svg_icon("search", size=15))
-        self.refresh_btn.setIcon(get_svg_icon("refresh", size=14))
-        self.clear_btn.setIcon(get_svg_icon("delete", size=14))
+        self._search_action.setIcon(get_svg_icon("search", size=13))
+        self.refresh_btn.setIcon(get_svg_icon("refresh", size=12))
+        self.clear_btn.setIcon(get_svg_icon("delete", size=12))
         self.empty_state.refresh_theme()
         for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
             card.refresh_theme()

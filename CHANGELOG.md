@@ -1,5 +1,530 @@
 # 更新记录
 
+## 2.5.24-enhanced
+
+- `telegram/media_download.py`：修复 TDLib 在代理下大文件下载中途卡死、重试无效的根因。检测到停滞时先 `cancelDownloadFile` 终止卡住的传输，再按真实 `downloadFile` 偏移重建连接，单次任务内最多自动重建 4 次并写入 `app.log`；异常重试前同样先取消旧请求。
+- `telegram/media_download.py`：发起下载前用 `getFile` 与 `cache/temp` 实际字节数锚定断点，即使没有 checkpoint JSON（异常退出/重启）也能从已有临时文件续传；保存断点以临时文件实际字节为准（避免 TDLib 上报进度滞后导致几百 MB 进度丢失），断点写不成功时不再删除临时文件；停滞窗口收紧至 90 秒 / 512 KB，硬超时改为「持续有进展即顺延」，慢速大文件不再被 15 分钟一刀切杀掉。
+- `tests/test_media_download.py`：新增停滞重建连接、无断点按 temp 续传、低速持续进展不误杀、断点按实际字节保存四项回归测试，更新既有请求顺序断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.24-enhanced`，界面显示「增强版 v2.5.24」。
+
+## 2.5.23-enhanced
+
+- `telegram/media_download.py`：逐文件下载失败现写入 `app.log`（含文件名、message_id/file_id、已下载字节与具体原因），不再静默失败；对 `connection lost`、超时、停滞等瞬时错误自动重试最多 3 次（3/8/20 秒退避），失败后保留 `.part` 断点；按 `downloadFile` 响应同步真实 `file_id` 并加入 `updateFile` 监听集合，解决 TDLib 重新分配 file_id 导致进度不更新与断点失效；断点主键改为 `message_id + expected_size`（兼容旧 `message_id + file_id`）；超时放宽至 15 分钟、停滞判定放宽至 3 分钟不足 1 MB。
+- `gui/pages/media_download.py`：失败行「状态」列悬停显示具体错误原因；目标文件已完整存在时优先标「已下载」，不再被失败标记覆盖。
+- `tests/test_media_download.py`：新增瞬时错误重试、重试耗尽保留断点、file_id 漂移、失败日志与状态 tooltip 测试，更新停滞用例断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.23-enhanced`，界面显示「增强版 v2.5.23」。
+
+## 2.5.22-enhanced
+
+- `gui/pages/media_download.py`、`gui/pages/message_forward.py`：移除第 2 步列表区多余的 `Panel` 包装，改为与标题/目录一致的「单层卡片 + 工具栏 + 主题树列表」结构，消除白卡套灰蓝卡的双层背景；为竖向 splitter 指定 `contentSplitter` 名称。
+- `gui/theme.py`：`QSplitter#contentSplitter::handle` 默认透明、悬停才显示细线，保留拖动调高列表/底栏能力但不再出现粗灰分隔条。
+- `tests/test_media_download.py`、`tests/test_message_forward.py`：更新无嵌套 Panel 与 splitter 对象名断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.22-enhanced`，界面显示「增强版 v2.5.22」。
+
+## 2.5.21-enhanced
+
+- `gui/pages/media_download.py`、`gui/pages/message_forward.py`：第 2 步工作区与底部操作栏统一改用与标题/目录一致的圆角 `Panel` 卡片与 `SPACE["xl"]` 左右留白，工具栏（状态文字 + 全选/全不选）位于卡片内顶部；底部卡片与工作区卡片左右对齐、统一为单行结构，转发页状态文字上移至工具行，保留 v2.5.18/19 已确认的保存目录/转发目标前置与绿/黄胶囊位置。
+- `gui/pages/message_manager.py`：顶部扫描行状态文字对四个标签统一显示，下载中文案保持固定不跳动。
+- `tests/test_media_download.py`、`tests/test_message_forward.py`：更新卡片结构、单行底部栏与状态文字位置断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.21-enhanced`，界面显示「增强版 v2.5.21」。
+
+## 2.5.20-enhanced
+
+- `gui/pages/media_download.py`：底部总进度条改为按本次任务全部所选文件字节数汇总的**单调整体进度**，不再随并发文件的上报交替回跳；速度改为总速度平滑 + 500ms 节流刷新；暂停/停止/完成与迟到队列信号不再残留旧速度或重新显示进度条。
+- `gui/pages/media_download.py`：`reset_source_info()` 真正重置来源状态，隐藏绿/黄提示胶囊、恢复初始状态文案「选择来源与扫描范围后，读取媒体列表」，并清空底部进度/速度；胶囊仅在扫描成功后按真实保护状态显示。
+- `tests/test_media_download.py`：更新重置断言，新增整体单调进度、速度节流与迟到信号过滤回归测试。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.20-enhanced`，界面显示「增强版 v2.5.20」。
+
+## 2.5.19-enhanced
+
+- `gui/pages/media_download.py`：状态提示移至列表上方选择行（`step1_status` 定宽省略显示），`protected_hint` 按来源保护状态显示绿色 `success` / 黄色 `warning` 胶囊及对应悬停说明；下载中 `set_worker_progress` 忽略常规进度文案以保持顶部提示固定，仅暂停/停止/失败/错误时切换；底部 `info_bar` 压缩为单行（44–56px），目录快捷控件、速度、总进度条与主按钮同排，`info_status` 保留为隐藏兼容控件。
+- `tests/test_media_download.py`：更新胶囊颜色/文案、顶部状态行与单行底部栏断言，新增下载中提示固定回归测试。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.19-enhanced`，界面显示「增强版 v2.5.19」。
+
+## 2.5.18-enhanced
+
+- `gui/pages/media_download.py`：底部操作行在「开始下载」前增加保存目录快捷控件（目录名/选择目录/打开目录），新增 `pick_directory_requested`、`open_directory_requested` 信号；精简扫描计数与受保护重复提示。
+- `gui/pages/message_forward.py`：底部操作行在「开始转发」前增加转发目标快捷控件（目标名/选择目标），新增 `pick_target_requested` 信号；精简常驻操作说明为计数。
+- `gui/main_window.py`：连接下载/转发页快捷控件与设置面板、`_pick_forward_target` 等现有逻辑，实现双向同步；精简下载结果状态文案。
+- `tests/test_media_download.py`、`tests/test_message_forward.py`、`tests/test_ui_refresh_regressions.py`：新增快捷控件位置与双向同步回归断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.18-enhanced`，界面显示「增强版 v2.5.18」。
+
+## 2.5.17-enhanced
+
+- `gui/pages/media_download.py`、`gui/pages/message_forward.py`：选择按钮（全选/全不选）移至列表右上独立工具行；下载页受保护提示胶囊同排左侧；底部信息栏改为两行结构，主按钮「开始下载/开始转发」独立一行右侧，与目录生成页「发送目录消息」按钮坐标对齐（y=736、右边缘 1243），状态/进度/速度移至最底一行；保留拆分器可调位置与高度。
+- `tests/test_media_download.py`、`tests/test_message_forward.py`：更新主按钮/选择按钮位置回归断言，验证选择行在列表上方右对齐、主按钮在状态行上方且靠右。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.17-enhanced`，界面显示「增强版 v2.5.17」。
+
+## 2.5.16-enhanced
+
+- `gui/pages/toc.py`：去掉「发布方式」标签与隐藏控件占位，「发送新目录」下拉移至「发送目录消息」按钮前并与发送目标合并成一行；更新模式另展开 ID 行。
+- `gui/pages/media_download.py`、`gui/pages/message_forward.py`：移除顶部操作面板，将受保护提示胶囊、全选/全不选与主操作按钮统一放置于底部整宽信息栏右下角，保留拆分器可调位置/高度。
+- `telegram/message_forward.py`：新增 `FORWARD_PACING_PRESETS` 与 `ForwardOptions.pacing`；按节奏预设执行分批与间隔，命中 `FLOOD_WAIT` 自动退避并渐进恢复，批次失败自动拆单条重试。
+- `gui/settings/forward_options_panel.py`、`gui/pages/message_forward.py`：设置 → 转发新增「转发节奏」下拉并持久化，`forward_options()` 读取该节奏预设。
+- `tests/test_message_forward.py`、`tests/test_media_download.py`、`tests/test_directory_message.py`：新增底部操作栏、发布方式同行、节奏预设、限流退避与失败拆单重试回归断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.16-enhanced`，界面显示「增强版 v2.5.16」。
+
+## 2.5.15-enhanced
+
+- `gui/settings/download_options_panel.py`、`gui/settings/forward_options_panel.py`（新增）：分别承载原下载页「媒体文件与保存设置」与转发页「转发目标与方式」，均用 `QScrollArea` 防止撑破最小窗口。
+- `gui/settings/directory_title_panel.py`、`gui/settings/__init__.py`、`gui/pages/settings.py`：设置左侧拆分为「目录 / 标题 / 下载 / 转发」独立栏目，`open_directory_title_settings(section)` 直达对应栏目。
+- `gui/pages/media_download.py`、`gui/pages/message_forward.py`：移除顶部参数面板；7/6 列 `Interactive` 可调宽、根缩进 0、分组默认展开；下载页「开始下载 ⇄ 暂停」主按钮、右上角仅「停止」、底部整宽 `QSplitter` 信息栏与 `_init_column_widths()` 延迟初始化；受保护提示改为自适应宽度小胶囊并移入操作行，完整说明放在 tooltip。
+- `gui/pages/message_manager.py`：参数设置按钮移至扫描按钮之后并按当前标签跳转对应设置栏目；移除右上角暂停键；Chat ID 布局保持原风格。
+- `gui/glyphs.py`、`gui/theme.py`、`gui/main_window.py`：新增暂停图标与信息栏样式；连接下载/转发设置面板信号，减少底部状态栏跳动，扫描前清理陈旧 temp/checkpoint。
+- `tests/test_media_download.py`、`tests/test_message_forward.py`、`tests/test_message_manager.py`、`tests/test_settings_directory_title.py`、`tests/test_scan_scope_and_compact_ui.py`、`tests/test_ui_refresh_regressions.py`：适配参数面板迁移并新增列宽、分组、受保护提示胶囊等回归断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.15-enhanced`，界面显示「增强版 v2.5.15」。
+
+## 2.5.14-enhanced
+
+- `gui/pages/media_download.py`：`set_busy` 不再禁用 `self.tree`，下载中列表保持启用；`set_item_progress` 为下载中状态设置主题强调色并在首次进度时滚动到活动行，暂停/完成后恢复；`_refresh_existing_status` 清除自定义前景色。
+- `gui/pages/message_forward.py`：`set_busy` 不再禁用 `self.tree`，转发中列表保持可读。
+- `tests/test_media_download.py`、`tests/test_message_forward.py`：新增下载/转发中列表保持启用与进度状态高亮回归断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`：版本号升级至 `2.5.14-enhanced`，界面显示「增强版 v2.5.14」。
+
+## 2.5.13-enhanced
+
+- `gui/pages/message_manager.py`：`options_toggle`（参数设置）从 `source_row` 移到 `scan_row`（扫描按钮之后），并在下载/转发标签下显示；`_request_settings` 非标题标签统一跳转「目录与标题」目录卡片；`header.actions` 收纳下载页的「暂停」按钮并转发射 `download_pause_requested`。
+- `telegram/media_download.py`：新增 `DownloadPaused`、`save_download_checkpoint` / `load_download_checkpoint` / `clear_download_checkpoint` / `prune_stale_checkpoints` / `_restore_resume_temp` / `_emit_item_progress`；`DownloadOptions` 增加 `resume_dir`；`_download_one` 支持暂停保存 `.part` 断点、以 `offset` 续传、逐文件下载百分比与 4 秒滑动窗口速度回调、续传失败自动回退全量；修正短停滞窗口下样本弹空导致不触发停滞的边界问题。
+- `gui/download_worker.py`：新增 `item_progress`、`paused` 信号与 `pause_event` / `request_pause()`。
+- `gui/pages/media_download.py`：新增「暂停」按钮与 `pause_requested` 信号；状态列按文件显示百分比、速度、暂停百分比、已下载、失败，组行同步汇总；`set_item_progress` / `set_paused`；`_file_status` 识别跨重启断点。
+- `gui/main_window.py`：连接暂停信号、`item_progress` 与 `_download_paused`；扫描前清理过期断点；版本映射升级至 `2.5.13-enhanced`。
+- `tests/test_media_download.py`、`tests/test_message_manager.py`、`tests/test_message_forward.py`、`tests/test_scan_scope_and_compact_ui.py`：新增暂停断点、offset 续传、续传失败回退、过期断点清理、逐文件进度/速度/暂停按钮与参数设置按钮位置回归测试。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.13-enhanced`，界面显示「增强版 v2.5.13」。
+
+## 2.5.12-enhanced
+
+- `telegram/media_download.py`：新增 `cleanup_download_temp`、`prune_stale_temp_files`、`_size_matches` 与停滞窗口常量；`_download_one` 改为滑动窗口有效进展检测（2 分钟 / 2 MB）、显示单文件百分比、异常时取消并清理对应 temp；`_protected_cached_path` 收紧为精确 `local_path` 优先、`cache_dir` 内精确文件名、排除 `temp`、字节数严格相等、多候选取最新；导出清理函数。
+- `gui/main_window.py`：下载扫描前清理陈旧 temp 并提示释放空间；`closeEvent` 补齐下载/转发 worker 的停止等待，`_download_release`/`_forward_release` 支持关闭续接，退出中抑制结果弹窗；`_cache_operation_allowed` 补齐下载/转发/标题/目录/来源核对互斥；版本映射升级至 `2.5.12-enhanced`。
+- `tests/test_media_download.py`、`tests/test_gui_queue_theme.py`：新增停滞取消与 temp 清理、陈旧 temp 清理、受保护缓存排除 temp/大小不匹配、退出等待下载任务、缓存清理互斥共 5 项回归测试。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.12-enhanced`，界面显示「增强版 v2.5.12」。
+
+## 2.5.11-enhanced
+
+- `telegram/media_download.py`：`_download_one` 在受保护来源下仅优先复用本地缓存，无缓存时回退正常 `downloadFile` 流程；新增 120 秒下载停滞检测与可操作错误提示；`_protected_cached_path` 增加 `telegram` 目录 sibling 缓存发现；进度文案统一。
+- `gui/pages/media_download.py`：日期列前置（`_COL_DATE=1`）、日期格式改为 `YYYY-MM-DD`；受保护提示与按钮文案改为「优先复用本地缓存，无缓存时自动尝试正常下载」；`set_busy` 文案统一。
+- `gui/dialogs/download_detail_dialog.py`：详情弹窗日期格式同步为 `YYYY-MM-DD`。
+- `gui/main_window.py`：下载扫描进度与完成摘要文案同步更新；版本映射升级至 `2.5.11-enhanced`。
+- `tests/test_media_download.py`：新增无缓存回退下载、回退失败提示测试；更新列顺序、日期格式与受保护提示断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.11-enhanced`，界面显示「增强版 v2.5.11」。
+
+## 2.5.10-enhanced
+
+- `gui/pages/media_download.py`：列表列扩展为「选择 / 文件名 / 日期 / 标题名 / 类型 / 大小 / 状态」，列索引改用常量 `_COL_*`；文件行显示消息日期与 caption（tooltip 保留完整文本），Album 组行显示日期范围与组内首个非空标题；状态列刷新逻辑同步适配新列位置。
+- `tests/test_media_download.py`：列索引改用常量，新增日期与标题名列回归测试。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.10-enhanced`，界面显示「增强版 v2.5.10」。
+
+## 2.5.9-enhanced
+
+- `gui/pages/media_download.py`：新增 `_file_status()` / `_sync_group_status()` / `_refresh_existing_status()`，在 `set_items`、`set_source_info`、`set_directory`、目录/跳过选项切换及 `set_result` 时按目标路径与文件大小核对磁盘状态，已下载文件显示「已下载」而非「待下载」，组行汇总状态。
+- `tests/test_media_download.py`：新增重扫后已下载状态、大小不符与选项切换回归测试。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.9-enhanced`，界面显示「增强版 v2.5.9」。
+
+## 2.5.8-enhanced
+
+- `telegram/media_download.py`：`source_folder_name` 群名与话题名分隔符改为 `-`；新增 `download_target_directory()`，`resolve_destination()` 复用该纯逻辑。
+- `gui/pages/media_download.py`：新增「打开目录」按钮与 `_open_directory()`（优先打开来源子目录，不存在则回退保存根目录）；复选框改名「按频道/群组名建子目录」并更新提示。
+- `tests/test_media_download.py`：更新分隔符断言，新增目标目录计算与「打开目录」按钮回归测试。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.8-enhanced`，界面显示「增强版 v2.5.8」。
+
+## 2.5.7-enhanced
+
+- `telegram/media_download.py`：新增 `is_protected_chat`、`source_folder_name`、`DownloadItem.local_path/local_done`、`DownloadOptions.source_label/protected_content/cache_dir`；受保护内容跳过 `downloadFile`/`getFile`，直接从本地缓存复制；子目录按来源命名。
+- `gui/pages/media_download.py`：受保护提示条、「复制本地文件」按钮、「按来源建子目录」选项与 `set_source_info` / `reset_source_info`。
+- `gui/main_window.py`：扫描前判定 `has_protected_content` 并生成来源目录名，传递到下载选项。
+- `tests/test_media_download.py`：新增受保护判定、本地直复制、来源目录名与提示条回归测试。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.7-enhanced`，界面显示「增强版 v2.5.7」。
+
+## 2.5.6-enhanced
+
+- `gui/pages/message_manager.py`：`_sync_shared_source()` 的 `previous` 优先取 `page.source_selected()`，避免选择新来源后共享下拉回退旧话题群，导致「媒体下载 / 消息转发」扫描仍用旧来源。
+- `tests/test_message_manager.py`：新增普通群选择后共享来源与标题/目录/偏好同步回归。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.6-enhanced`，界面显示「增强版 v2.5.6」。
+
+## 2.5.5-enhanced
+
+- `gui/pages/title_editor.py`：`_format_choice()` 对 `forum_topic_id == 0` 的普通群显示「群组」，仅话题来源显示「群组话题」。
+- `gui/pages/toc.py`：「发送到来源频道/群组话题」改为「发送到来源频道/群组」。
+- `tests/test_source_selection.py`：补普通群与话题群来源标签区分断言。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.5-enhanced`，界面显示「增强版 v2.5.5」。
+
+## 2.5.4-enhanced
+
+- `gui/preferences.py`：`recent_targets` 加载、`remember_target()`、`save_shared_message_source()` 改用 `validate_source_target()`，允许普通超级群来源（话题 ID 0）持久化；上传/发送链路仍用 `validate_send_target()`。
+- `gui/dialogs/target_dialog.py`、`gui/dialogs/target_picker.py`：上传目标模式的「最近目标」过滤普通群，核对期间禁用 `target_editor`。
+- `gui/pages/toc.py`：普通群来源显示「群组」而非「群组话题」。
+- `tests/test_source_selection.py`：补普通群来源记忆/重载与上传目标列表过滤回归。
+- `VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.4-enhanced`，界面显示「增强版 v2.5.4」。
+
+## 2.5.3-enhanced
+
+- `gui/dialogs/target_dialog.py`：`_save_source()` 改为通过 `TargetLookupWorker` 在后台线程执行 `verify_source()`；新增 `_source_verified()` / `_accept_source()` 与 `reject()` 取消支持；超时/网络/会话错误降级为缓存名称并直接确认，明确拒绝仍弹警告；最近目标列表与预览仅读缓存（`online=False`）。
+- `gui/main_window.py`：`_resolve_source_label()` 仅读缓存名称，避免消息管理来源卡片在 Qt 主线程联网阻塞；窗口标题映射新增 `2.5.3-enhanced`。
+- `tests/test_source_selection.py`：模拟耗时核对、超时降级与陈旧来源拒绝，验证点击「使用此来源」不阻塞 GUI 线程。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`：版本号升级至 `2.5.3-enhanced`，界面显示「增强版 v2.5.3」。
+
+## 2.5.2-enhanced
+
+- `core/identity.py`：新增 `validate_source_target()`，允许只读来源 `forum_topic` 模式 `forum_topic_id == 0`；上传目标仍用 `validate_send_target()` 保持话题 ID 必填。
+- `telegram/targets.py`：`_choice()` 返回 `(chat_id, title, is_forum)`；新增 `chats_with_kind()` / `resolve_with_kind()`，`allow_plain_group=True` 时纳入普通超级群；`verify_source()` 改用 `validate_source_target`，`topic_id=0` 时跳过 `getForumTopic` 并拒绝未指定话题的论坛群。
+- `gui/dialogs/target_picker.py`、`gui/dialogs/target_dialog.py`、`gui/components/telegram_target_editor.py`：来源模式开启 `allow_plain_group`，普通群列表项直接作为可选项，手动填写 ID 允许只填群 ID；发送目标选择器不变。
+- `gui/source_names.py`、`gui/pages/message_manager.py`、`gui/dialogs/target_ui.py`：普通群不再因缺少话题名而反复在线查名，显示文案区分「群组」与「群组话题」。
+- 测试：`tests/test_telegram_targets.py` 补普通群发现、核对、搜索框与手动填写 ID 回归。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.5.2-enhanced`，界面显示「增强版 v2.5.2」。
+
+## 2.5.1-enhanced
+
+- `telegram/targets.py`：新增 `TargetDirectory.resolve_topic()`，通过 `getChat` / `getSupergroup` / `getForumTopic` 精确核对 `chat_id:topic_id` 并返回 `(chat_id, chat_title, topic_id, topic_name)`。
+- `gui/dialogs/target_picker.py`：`_search()` 识别搜索框中的 `-100...:话题ID` 并直接核对话题后选中；占位与无结果提示补充格式说明。
+- `gui/components/telegram_target_editor.py`：`_normalize_pasted_ids()` 在校验或编辑结束时把粘贴到「群组 Chat ID」框的 `-100...:话题ID` 自动拆分到「话题 Topic ID」框。
+- 测试：`tests/test_telegram_targets.py` 补 `resolve_topic` 精确核对与搜索框/手动填写 ID 话题输入回归测试。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.5.1-enhanced`，界面显示「增强版 v2.5.1」。
+
+## 2.5.0-enhanced
+
+- `gui/pages/media_download.py`：媒体列表按连续相同 `media_album_id` 分组为「Album N（X 个文件）」父节点 + 可勾选子文件，父项三态级联，双击展开并打开详情选择窗口；`selected_items()` 递归收集勾选文件并按消息 ID 排序，`set_result()` 同步失败/已下载/已跳过状态。
+- 新增 `gui/dialogs/download_detail_dialog.py`：可滚动媒体组详情勾选弹窗（文件名、类型、大小、日期、消息 ID、Album ID、MIME、说明），固定底部全选/全不选/确定/取消按钮。
+- `telegram/targets.py`：`TargetDirectory.chats()` 增加 `_public_chats()` 调用 TDLib `searchPublicChats` 补全公开目录搜索，与 `searchChatsOnServer` / `searchChats` 合并去重，精确 `@用户名` 优先；`loadChats` / `getChats` 与搜索 `limit` 提升到 100；公开目录 429 上抛、其他错误降级不影响常规搜索。
+- 测试：`tests/test_media_download.py` 补 Album 分组、三态级联、双击详情与结果同步测试；`tests/test_telegram_targets.py` 补公开目录合并去重、精确用户名优先与公开搜索失败兜底测试。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.5.0-enhanced`，界面显示「增强版 v2.5」。
+
+## 2.4.0-enhanced
+
+- `telegram/media_download.py`：新增 `CONTENT_FILE_PATHS` 两层解析路径，`media_file_info()` 从 `messageVideo.video.video` 等嵌套结构读取真实 `file`，并从媒体描述符读取 `file_name` / `mime_type`；修复视频/动图/文件/音频/语音/圆形视频全部被漏掉的问题。
+- `gui/pages/media_download.py`：图片等无原始文件名时显示 `fallback_filename()` 可读名称。
+- `gui/pages/message_forward.py`：消息列表按连续相同 `media_album_id` 分组为「Album N（X 条）」父节点 + 可勾选子消息，父项三态级联，双击展开并打开详情选择窗口；`selected_items()` 递归收集已勾选项并按消息 ID 排序，`set_result()` 同步子行状态。
+- 新增 `gui/dialogs/forward_detail_dialog.py`：可滚动消息组详情勾选弹窗（消息 ID / Album ID / 内容摘要 / 全文），固定底部全选/全不选/确定/取消按钮。
+- 测试：修正 `tests/test_media_download.py` 视频夹具为真实 TDLib 嵌套结构并补 6 类媒体解析测试；`tests/test_message_forward.py` 补分组、三态级联、双击详情选择与结果同步测试。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.4.0-enhanced`，界面显示「增强版 v2.4」。
+
+## 2.3.0-enhanced
+
+- 新增 `telegram/message_forward.py`：`forward_items()` / `fetch_raw_messages()` / `forward_messages()`，Qt-free 后端，支持原样转发与作为副本发送（含去掉媒体说明）、分批 `forwardMessages`（TDLib 1.8.72 `topic_id` 话题对象）、逐条识别受保护消息、限流暂停续发与取消。
+- 新增 `gui/pages/message_forward.py`、`gui/forward_worker.py`：目标选择、模式切换、消息列表、全选/全不选、进度与结果状态回写。
+- `gui/pages/message_manager.py`：新增 `forward` 标签，共享来源与扫描范围，步骤 1 按钮改为「读取消息列表」，隐藏「参数设置」。
+- `gui/main_window.py`：新增转发目标选择（不改写上传配置）、转发扫描/发送/停止/结果弹窗与任务互斥，登录认证桥接同时兼容下载与转发 Worker。
+- `config/loader.py`、`resources/default_config.toml`、`data/config.toml`：新增 `[forward]` 段（`batch_size` / `interval_seconds`）。
+- `gui/preferences.py`：新增 `forward_options` 持久化（模式、去说明、目标 JSON 与显示名）。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.3.0-enhanced`，界面显示「增强版 v2.3」。
+- 测试：新增 `tests/test_message_forward.py`，更新 `tests/test_message_manager.py` 标签与紧凑标签栏断言。
+
+## 2.2.0-enhanced
+
+- 新增 `telegram/media_download.py`：`media_file_info()` / `download_items()` / `sanitize_filename()` / `fallback_filename()` / `resolve_destination()` / `fetch_raw_media_messages()` / `download_media()`，Qt-free 后端，支持 `updateFile` 回调与 `getFile` 轮询合并进度、受控并发、按条隔离失败、取消与限流重试。
+- 新增 `gui/pages/media_download.py`、`gui/download_worker.py`：媒体类型筛选、目录与 Album 子目录、跳过已存在、全选/全不选、列表展示、进度与结果弹窗。
+- `gui/pages/message_manager.py`：新增 `download` 标签与共享来源/扫描范围联动；该标签下提取按钮改为「读取媒体列表」，隐藏「参数设置」。
+- `gui/main_window.py`：新增媒体下载任务调度、队列暂停/恢复、来源核对、取消与结果处理，并与其他 TDLib 任务互斥。
+- `config/loader.py`、`resources/default_config.toml`、`data/config.toml`：新增 `[download]` 段（`max_concurrent` / `by_album` / `skip_existing`）。
+- `gui/preferences.py`：新增 `download_options` 持久化。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.2.0-enhanced`，界面显示「增强版 v2.2」。
+- 测试：新增 `tests/test_media_download.py`，更新 `tests/test_message_manager.py` 标签断言。
+
+## 2.1.2-enhanced
+
+- `gui/pages/message_manager.py`：`options_toggle` 文案由「选项…」改为「参数设置」，从扫描行移至来源行「选择来源…」右侧；tooltip 更新为「打开「设置 → 目录与标题」中的标题与目录默认参数」。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.1.2-enhanced`，界面显示「增强版 v2.1.2」。
+- 测试：`tests/test_message_manager.py`、`tests/test_scan_scope_and_compact_ui.py` 更新按钮文案与同行对齐断言。
+
+## 2.1.1-enhanced
+
+- `gui/dialogs/target_dialog.py`：`source_mode` 下未连接 TDLib 时允许直接选择「最近目标」或手动来源（填充缓存名称），不再弹「无法核对来源」阻断窗口；已连接时仍在线 `verify_source()` 拦截失效来源；预览提示随连接状态切换。
+- `VERSION`、`sidebar.py`、`main_window.py`：版本号升级至 `2.1.1-enhanced`，界面显示「增强版 v2.1.1」。
+- 测试：`tests/test_source_selection.py` 新增离线选择回归测试。
+
+## 2.1.0-enhanced
+
+- 新增 `gui/source_names.py`：`resolve_source_names()` 在线读取并缓存 `chat_title` / `topic_name`（失效或离线时静默回退缓存），以及上传页风格的 `source_display_name()` / `source_display_ids()`。
+- `gui/pages/message_manager.py`：第 1 步来源区移除可见下拉框与两个查找按钮，改为名称主行 + 小字 ID 行 + 单个「选择来源…」按钮；隐藏下拉仅作两页状态同步，新增 `pick_source_requested` 信号与名称解析回调。
+- `gui/dialogs/target_dialog.py`：最近目标列表与预览名称调用 `resolve_source_names()` 在线补齐；错误提示改指「选择来源…」。
+- `gui/main_window.py`：新增 `_resolve_source_label()` 与 `_pick_shared_source()`，连接就绪时自动刷新来源名称，来源选择统一复用上传式 `TargetDialog`。
+- 测试：新增 `tests/test_source_card.py`（6 项）覆盖名称展示、在线解析与缓存、失效回退及来源卡片联动。
+
+## 2.0.9-enhanced
+
+- `telegram/targets.py`：新增 `TargetDirectory.ensure_chat()`（在 400/404 时通过 `createSupergroupChat` 实体化频道/群组）与 `verify_source()`（只读核对聊天类型与话题，不校验发送权限）。
+- `gui/dialogs/target_dialog.py`：新增 `source_mode` / `initial_mode`，复用上传目标选择窗口作为来源选择器；确认时在线核对来源并写入名称与最近目标，不改写上传配置。
+- `gui/main_window.py`：`_toc_pick_target(source)` 与 `_title_pick_source()` 改用上传式 `TargetDialog`；新增 `_prepare_history_source()` 在历史扫描前核对/实体化聊天，新增 `_source_error_message()` 为 `Chat not found` 给出可操作提示。
+- `gui/pages/toc.py`、`gui/pages/title_editor.py`：按钮统一为「查找频道…」「查找群组和话题…」并补充与上传选择方式一致的提示。
+- 测试：新增 `tests/test_source_selection.py` 覆盖聊天实体化、来源核对、上传式选择弹窗与错误提示。
+
+## 2.0.8-enhanced
+
+- `gui/main_window.py`：`_rate_limit_options()` 兼容 `config_service.get_config()` 返回的 `config.loader` 模块与测试用字典配置，修复扫描/读取媒体标题时的 `module 'tdlib_media_uploader.config.loader' has no attribute 'get'`。
+- `tests/test_title_rate_limit_pacing.py`：新增 `RateLimitOptionsTests` 覆盖模块与映射两种配置形态及取值钳制。
+
+## 2.0.7-enhanced
+
+- 新增 `telegram/rate_limit.py`：`rate_limit_seconds` / `is_rate_limit_error` / `wait_for_rate_limit` / `RequestPacer` / `call_paced`，统一识别长 `FLOOD_WAIT` 与主动限速，支持取消与倒计时进度。
+- `telegram/titles.py`：`classify_edit_error` 单列 `rate_limited`；`apply_title_edits`、`fetch_media_messages`、`extract_title_history` 支持 `edit_interval` / `scan_interval` / `max_rate_wait`，命中限流后暂停整批并从同一组续写，保留已成功结果；`summarize_edit_result` 标出限流失败组数。
+- `telegram/toc.py`：`_request_with_retry`、`fetch_chat_history`、`extract_history_groups`、`fetch_existing_toc_messages` 统一走 `call_paced` 并支持扫描间隔与长限流等待。
+- `resources/default_config.toml`、`data/config.toml`、`config/loader.py`：新增 `[tdlib].title_edit_interval_seconds`（0.6）、`history_scan_interval_seconds`（0.2）、`rate_limit_max_wait_seconds`（600）。
+- 新增 `gui/dialogs/title_apply_result.py`：`TitleApplyResultDialog` 以摘要 + 可滚动明细 + 固定底部按钮取代超大 `QMessageBox`；`gui/pages/title_editor.py` 新增 `groups_for_results`；`gui/main_window.py` 接入配置 pacing 与「仅重试失败组」。
+- 测试：新增 `tests/test_title_rate_limit_pacing.py` 覆盖限流识别、长等待续写、主动限速、超上限报告与弹窗限高/重试；全量测试 594 passed / 1 skipped / 120 subtests passed。
+
+## 2.0.6-enhanced
+
+- 移除「省略无意义文件名」：`telegram/titles.py` 删除 `is_noise_file_name`、`omit_noise` 字段与过滤；设置页、标题管理页、结果树与实时预览同步精简，旧配置值安全忽略。
+- 新增 `core/caption_style.py`：样式规范化（`code` 互斥）、UTF-16 `textEntity` 生成、`formattedText` 组装与 Qt 富文本预览 HTML。
+- 新增 `[caption].group_title_styles` / `filename_styles` 配置；移除只影响本地预览的 `[video].group_title_font` / `group_title_font_size` 及对应控件。
+- 上传管线（video/image/mixed）与 `telegram/titles.py` 的 `edit_caption_query` / `apply_title_edits` 均写入样式实体；`gui/dialogs/caption_dialog.py`、`gui/pages/title_editor.py` 与 `gui/components/caption_styles.py` 按同样样式渲染预览。
+- 测试：`tests/test_caption_styles.py` 覆盖 UTF-16 偏移、code 互斥、HTML 转义、配置读取、写回实体与两处界面联动预览；全量测试 584 passed / 1 skipped / 119 subtests passed。
+
+## 2.0.5-enhanced
+
+- `gui/settings/directory_title_panel.py`：将「视频标题默认选项」的 5 个平铺勾拆为「组标题（第一行）」「文件名列表（下面几行）」两个 `insetFrame`；「包含 Album 标题」改名「显示组标题」；新增 `_sync_title_enabled()` 父子联动置灰与 `_refresh_title_preview()` 实时预览（复用 `format_title_caption`）。
+- `gui/pages/title_editor.py`：同步两块结构、总开关改名与父子联动置灰，新增 `options_preview_label` 实时预览；`_refresh_options_summary()` 统一刷新联动与预览。
+- 底层 `TitleOptions` 字段与 `page_options["title"]` 存储结构不变，已有配置方案零迁移。
+- 测试：`test_settings_directory_title.py` 新增 `test_title_options_grouped_into_heading_and_files_with_live_preview` 覆盖两处联动与预览。
+
+## 2.0.4-enhanced
+
+- `gui/settings/directory_title_panel.py`：移除 `toc_limit_combo`「提取条数」与 `title_limit_combo`「读取条数」，不再从设置页写回 `page_scan_scopes[page]["count"]`；扫描数量由消息管理页 `ScanScopeBar` 独占管理。
+- `gui/settings/advanced_panel.py`：移除全局 `scan_stability_checks` / `scan_stability_interval`（运行时仅作本地/网络参数的 fallback），保留实际生效的本地与网络稳定检查设置。
+- 测试：`test_settings_directory_title.py`、`test_message_manager.py`、`test_v1215_ui_and_toc_update.py` 同步移除已删除控件断言，并验证设置页保存不再改动扫描范围。
+
+## 2.0.3-enhanced
+
+- `gui/settings/upload_panel.py`：新增 `profiles_changed` 信号，在另存/删除参数方案后发出。
+- `gui/pages/upload.py`：新增 `profile_applied` 信号；上传页显示时（`showEvent`）自动刷新「参数方案」列表，列表直接读取当前媒体类型的偏好方案；应用方案后发出提示信号。
+- `gui/main_window.py`：将 `profiles_changed` 连接到三个上传页的方案列表刷新，`profile_applied` 连接到状态栏提示。
+- 测试：新增 `test_saved_profile_refreshes_upload_combo_and_applies` 覆盖设置页另存后实时刷新与切换生效。
+
+## 2.0.2-enhanced
+
+- `gui/pages/upload.py`：移除「立刻上传」按钮与 `immediate_start_requested`；「上传参数」按钮恢复为触发 `edit_parameters_requested` 跳转设置页，移除页内可展开的 `options_drawer`，仅保留隐藏的 `options_panel` 供顶部「参数方案」下拉框便捷切换方案。
+- `gui/queue_controller.py`：`enqueue()` 恢复原有无置顶入队行为。
+- `gui/main_window.py`：恢复 `edit_parameters_requested` → `_open_upload_parameters` 连接，移除 `_start_upload_immediate()`；保留 `options_saved` 以支持参数方案切换写回配置。
+- 测试：移除立刻上传相关用例，更新 `tests/test_upload_inline_options_and_preview.py` 覆盖参数跳转与便捷方案选择。
+
+## 2.0.0-enhanced
+
+- 界面风格恢复为 v1.2.26 原版：撤销迅雷 12 风格的石墨灰配色、双层图标轨侧栏与胶囊顶栏，恢复深蓝灰主题与单层分组侧栏；版本号与消息管理标签顺序保持不变。
+- `gui/theme.py`、`gui/components/sidebar.py`、`gui/components/primitives.py`、`gui/main_window.py`：逐项还原 v1.2.26 视觉实现，仅保留 `2.0.0-enhanced` 版本显示映射。
+- `gui/pages/message_manager.py`：消息管理「第 2 步」分段按钮顺序保持「视频标题管理 / 目录生成 / 操作记录」。
+- 测试：移除 `tests/test_v20_xunlei_shell.py`，在 `tests/test_enhanced_ui.py` 中补充原配色与无图标轨/胶囊顶栏回归断言。
+
+## 1.2.26-enhanced
+
+- `gui/pages/settings.py`：恢复「设置 → 目录与标题」分类，嵌入 `DirectoryTitlePanel` 并完整展示目录消息与视频标题两组默认选项；新增 `open_directory_title_settings()` 支持按分组跳转；保存偏好后向主窗口发出 `ui_preferences` 变更通知。
+- `gui/settings/directory_title_panel.py`：补回「提取条数」与「读取条数」两个选项（`PresetLimitCombo`，默认 300 条），保存时同步写入 `page_options` 与 `page_scan_scopes.count`，恢复默认规则时一并复位。
+- `gui/pages/message_manager.py`：移除内置选项抽屉，保留扫描行「选项…」按钮与子页选项按钮，点击后直接跳转到「设置 → 目录与标题」对应卡片。
+- `gui/main_window.py`：托盘/菜单与选项按钮统一跳转设置页；保存设置后刷新消息管理两页。
+- `tests/`：更新设置页与消息管理跳转回归测试。
+
+## 1.2.25-enhanced
+
+- `gui/pages/task.py`：移除「当前传输」中的逐文件「文件进度」明细框，仅保留总进度条与速度/剩余/文件数/已传汇总信息，释放队列与 Album 明细区域。
+- `gui/components/file_progress.py`、`gui/theme.py`：删除不再使用的文件明细进度组件与相关样式。
+- `tests/`：更新传输进度回归测试，确认不再显示逐文件明细进度且最小窗口无滚动裁切。
+
+## 1.2.24-enhanced
+
+- `gui/settings/upload_panel.py`：上传参数分段按钮（视频/图片/混合）改为左对齐紧凑样式，与消息管理一致；「参数方案」行收紧为固定宽度，不再横贯整行。
+- `gui/main_window.py`、`gui/tray.py`：悬浮窗改为独立顶层窗口，主窗口隐藏到托盘时不再连带隐藏；托盘「退出程序」延迟到菜单关闭后执行并显式退出应用，确保隐藏主窗口后也能真正退出。
+- `gui/pages/title_editor.py`：移除「历史记录与回退」按钮（历史记录已在操作记录页）；扫描范围、读取按钮、状态与标题选项合并为一行。
+- `gui/pages/message_manager.py`、`gui/pages/toc.py`：扫描范围、提取按钮、状态与选项合并为同一行，消除单独占行与大片留白。
+- `tests/`：更新紧凑上传参数、托盘退出异步、悬浮窗独立性回归测试。
+
+## 1.2.23-enhanced
+
+- `gui/pages/upload.py`：参数方案控件移入第 1 步卡片标题行；`preview_stack` 改为弹性扩展并取消 340px 上限，与 `preview_container` 一同撑满滚动区剩余高度，移除 `layout.addStretch(1)`；空态与扫描结果统一居中。
+- `gui/pages/message_manager.py`：分段选择条改为固定宽度按钮 + 左对齐；`action_card`、`content_stack` 与 `_CompactStack` 改为弹性扩展，移除 `root.addStretch(1)`；嵌入空态取消固定高度并垂直居中。
+- `gui/pages/title_editor.py`、`gui/pages/toc.py`：取消 `entries_stack` 高度上限并改为较低最小高度，使预览列表与空态随窗口高度自适应填充。
+- `gui/components/primitives.py`：`Panel.body` 在卡片内部布局中获得伸展因子，保证面板扩容时主体同步扩展。
+- `tests/`：新增紧凑选择条与弹性预览区回归测试，更新上传预览高度断言；界面截图 `_ui_review/v1223_*.png`。
+
+## 1.2.22-enhanced
+
+- `gui/pages/upload.py`：移除常驻内联标题编辑区与 `preview_splitter`，预览树直接占满预览区；保留 `tree.doubleClicked` → `CaptionEditDialog`，工具栏/树提示注明「双击媒体组预览并编辑标题」。
+- `gui/pages/title_editor.py`：隐藏常驻右侧编辑面板，新增 `titles_tree.itemDoubleClicked` → `TitlePreviewDialog`（单组当前/新标题预览、字数校验、恢复自动标题），保存后复用 `_caption_edited` 同步列表与勾选状态；列表启用隔行底色。
+- `gui/pages/toc.py`：隐藏常驻右侧消息预览面板，新增「预览目录消息」按钮与 `entries_tree.itemDoubleClicked` → `TocPreviewDialog`；列表启用隔行底色并统一展开高度。
+- `gui/dialogs/title_apply_dialog.py`、`gui/dialogs/toc_preview_dialog.py`、`gui/dialogs/caption_dialog.py`：新增 `TitlePreviewDialog` / `TocPreviewDialog`，统一弹窗主题间距、标签与按钮样式。
+- `gui/theme.py`、`gui/pages/message_manager.py`、`gui/pages/*.py`：统一 `uploadTabButton` 中性选中态、按钮图标 12/13 px、选项/刷新按钮样式。
+- `tests/`：新增双击预览回归测试，更新上传预览结构断言；界面截图 `_ui_review/v1222_*.png`。
+
+## 1.2.21-enhanced
+
+- `gui/pages/upload.py`：`preview_splitter` 由 `Horizontal` 改为 `Vertical` 单列（预览树在上、内联标题编辑在下），基础组标题与自定义追加同排，缩小按钮图标并收紧上传页头边距。
+- `gui/pages/message_manager.py`：新增第三标签「操作记录」与紧凑表格（勾选 / 日期 / 原始标题 / 新标题 / 状态），复用 `TitleHistoryEntry` 展示与回退，`history_requested` / `revert_requested` 信号接入主窗口 `TitleHistoryStore` 与 `_title_revert`；分段标签改为纯文字并缩小按钮图标。
+- `gui/components/history_table.py`、`gui/theme.py`：新增操作记录表格统一样式（浅灰表头、浅蓝选中/隔行、32px 行高、固定/拉伸列宽），收紧 `SPACE` 并缩小 `emptyIcon` 尺寸。
+- `gui/components/primitives.py`：空状态图标盒 44→30 / 23→16，导航项图标 17→14。
+- `gui/dialogs/title_history_dialog.py`：改用统一操作记录表格样式与「日期 / 原始标题 / 新标题」列序。
+- `tests/`：新增操作记录表格与回退测试、上传预览单列断言，更新分段标签无图标断言；界面截图 `_ui_review/v1221_*.png`。
+
+## 1.2.20-enhanced
+
+- `gui/theme.py`、`gui/main_window.py`：新增 `install_wheel_guard`，全局忽略组合框与微调框的滚轮事件（事件继续向父滚动区传播），修复设置滚动时误改选项。
+- `gui/pages/message_manager.py`：改为「第 1 步共享来源与扫描范围 + 第 2 步扫描后选择编辑标题/生成目录」结构；共享来源与扫描范围双向同步两子页；选项抽屉增加显式「收起」按钮并压缩高度；`_CompactStack` 控制最小窗口高度。
+- `gui/pages/title_editor.py`、`gui/pages/toc.py`、`gui/preferences.py`：新增 `shared_message_source` 持久化与优先恢复，来源选择跨重启记忆；导出 `source_panel` / `preview_panel` 与 `busy_changed`；目录页新增「获取已有目录」按钮与自动触发信号；压缩目录空态高度。
+- `telegram/toc.py`、`gui/dialogs/existing_toc_dialog.py`、`gui/main_window.py`：新增 `fetch_existing_toc_messages` 与「替换目录」勾选对话框，更新现有目录时自动获取候选消息 ID。
+- `gui/pages/upload.py`：压缩第 1 步参数方案行（限宽 200px、Chat ID 合并、按钮同排）、统计条改紧凑芯片、预览空态限高、预览分栏与右侧标题编辑区限高并扩大最终预览占比。
+- `tests/`：新增滚轮保护、来源记忆、已有目录获取、替换目录对话框与上传页紧凑布局测试，更新合并后默认标签断言。
+
+## 1.2.19-enhanced
+
+- `gui/pages/message_manager.py`：移除页头 `options_toggle`「默认选项」与 `open_options()` 无条件展开；由子页 `options_button` 触发 `toggle_options(tab)` 就地展开/收起共享抽屉，切页自动收起，修复无法折叠问题。
+- `gui/pages/title_editor.py`、`gui/pages/toc.py`：选项按钮改为 checkable、带 `sliders` 图标与展开/收起提示，去除已失效的「设置 → 目录与标题」指引。
+- `gui/components/sidebar.py`、`gui/pages/home.py`：「消息管理」图标由 `toc` 改为 `telegram` 纸飞机，与官方 Telegram 风格一致。
+- `gui/pages/upload.py`：第 1 步新增「参数方案」直接下拉与可折叠「上传参数」内联抽屉（嵌入 `UploadPanel` 精简模式，含还原/保存选项）；第 2 步预览改为 `QSplitter` 左列表 + 右侧内联标题编辑（基础组标题/自定义追加/最终发送预览/恢复自动标题），提炼 `_commit_caption()` 与弹窗编辑共用；`refresh_config()` 同步应用视频组标题字体。
+- `gui/settings/upload_panel.py`：新增 `set_inline_mode()` 与方案直接应用接口；视频 Album 分组卡片新增「组标题字体」下拉与「组标题字号」微调，读写 `video.group_title_font` / `video.group_title_font_size`。
+- `gui/preview_tree.py`：`PreviewTreeModel.group_title_font` 支持视频组标题预览字体与字号；`config/loader.py`、`resources/default_config.toml` 新增对应配置项。
+- `gui/main_window.py`：上传页传入 `preferences`；连接 `options_saved` → `_on_upload_options_saved()` 就地写配置并同步设置页；版本号更新为 1.2.19-enhanced。
+- 测试：新增 `tests/test_upload_inline_options_and_preview.py`，更新消息管理折叠与侧边栏图标断言；界面截图 `_ui_review/v1219/`。
+
+## 1.2.18-enhanced
+
+- `gui/pages/message_manager.py` 改用 `PageHeader("工作区", "消息管理")` + `segmentedFrame` / `segmentedButton`（带图标、按主题切换图标色）+ `secondaryButton`「默认选项」；选项抽屉改用 `surfaceCard` 卡片样式；隐藏内嵌子页重复页头与 `StepPill`，将运行中的停止按钮提升到统一页头操作区。
+- `gui/pages/title_editor.py`、`gui/pages/toc.py`：源面板与预览面板改为「第 1 步 · 选择来源与扫描范围」「第 2 步 · 核对并编辑标题 / 核对目录内容」；源面板新增缩进 `monoLabel` 显示 Chat ID / Topic ID；扫描栏与选项按钮之间加 stretch 避免扫描栏隐藏时按钮拉伸占满行；卡片间距与上传页一致；页头保存为 `self.header`。
+- `gui/main_window.py`：`refresh_theme()` 纳入 `message_manager`；版本号更新为 1.2.18-enhanced。
+- 界面截图核对：`_ui_review/message_manager_v1218/`。
+
+## 1.2.17-enhanced
+
+- 新增 `gui/pages/message_manager.py`：合并「视频标题编辑」与「目录生成」为统一工作台，顶部整行分段标签切换；内嵌「默认选项」抽屉，按当前标签通过 `DirectoryTitlePanel.set_section()` 只显示对应卡片，支持保存/还原并同步应用偏好；提示文字自动换行避免撑大最小窗口宽度。
+- `gui/components/sidebar.py`、`gui/pages/home.py`：NAV 与首页快捷入口由 `toc`/`title` 合并为 `messages`「消息管理」；首页保留 `open_toc` / `open_title` 兼容信号并新增 `open_messages`。
+- `gui/pages/settings.py`：移除「目录与标题」分类与 `directory_title_panel`，设置页仅保留 6 项；`gui/settings/directory_title_panel.py` 暴露卡片引用并新增 `set_section()`，隐藏重复说明行。
+- `gui/main_window.py`：以 `MessageManagerPage` 替换原直接入栈的 `toc_page`/`title_page`，`_open_directory_title_settings()` 改为展开消息管理选项抽屉；设置保存时刷新消息管理抽屉；版本号更新为 1.2.17-enhanced。
+- 测试：新增 `tests/test_message_manager.py`；同步更新目录消息、标题编辑、设置、v1.2.15 界面回归断言。
+
+## 1.2.16-enhanced
+
+- `gui/settings/directory_title_panel.py` 移除 `toc_limit_combo` / `title_limit_combo`（「提取条数」与「读取条数」），补充两条说明指向对应页面顶部扫描栏；`toc_payload` / `title_payload` 不再写入 `limit`，清理重复的 `_watch` 绑定。
+- `gui/pages/toc.py`、`gui/pages/title_editor.py` 的扫描范围不再被设置页 `limit` 覆盖，完全由 `page_scan_scopes` 持久化；仅在无扫描范围记录时把旧 `limit` 迁移一次；`reset_title_options` 不再重置扫描范围。
+- `gui/main_window.py` 从聊天历史提取目录时只传 `scope=page.scan_scope()`，去掉多余的 `limit` 参数；版本号更新为 1.2.16-enhanced。
+- `tests/test_page_options.py`、`tests/test_settings_directory_title.py`、`tests/test_v1215_ui_and_toc_update.py` 同步更新断言并补充设置页保存不影响扫描范围、旧 `limit` 迁移的回归测试。
+
+## 1.2.15-enhanced
+
+- `gui/components/primitives.py` 新增自绘 `RoundedSpinBox`（无箭头、圆角边框主题自适应），`gui/settings/directory_title_panel.py`、`gui/pages/title_editor.py` 的「起始编号」改用该类，统一与前缀/读取条数输入框风格。
+- `gui/floating_monitor.py` 移除 `pause_toggle_requested` 信号与右键「暂停/继续上传」动作，`gui/main_window.py`、`gui/settings/general_panel.py` 同步清理，`tests/test_enhanced_v129.py` 更新断言。
+- `gui/settings/directory_title_panel.py`：加宽 `toc_mode_combo` / `toc_grouping_combo` / `toc_layout_combo` / `toc_time_combo` 消除文字遮挡；新增「怎么设置」说明行与每项 tooltip，解释提取条数、分组方式、条目内容与排版。
+- 缩略图宫格：`config/loader.py` 与 `resources/default_config.toml` 新增 `VIDEO_THUMBNAIL_STYLE` / `MIXED_THUMBNAIL_STYLE`（`single` / `grid4` / `grid9`）；`media/video_pipeline.py` 新增 `THUMBNAIL_STYLES`、`_grid_sample_times`、`compose_thumbnail_grid` 并扩展 `build_thumbnail(style=...)`；`media/video_prepare.py`、`media/video_pipeline.input_video`、`media/mixed_pipeline.py` 传递样式参数；`gui/settings/upload_panel.py` 新增视频/混合「缩略图样式」下拉框。
+- 更新现有目录：`telegram/toc.py` 新增 `parse_toc_message_ids`、`edit_toc_message_query`、`update_toc_document`（`editMessageText` 原地更新）；`gui/pages/toc.py` 新增「发布方式」与「现有目录消息 ID」输入，`gui/main_window.py` 按模式调用发送/更新并显示对应结果；`gui/preferences.py` 新增 `toc_update_ids` 持久化每个目标上次更新的消息 ID。
+- 版本号更新为 1.2.15-enhanced；新增 `tests/test_v1215_ui_and_toc_update.py`（7 项测试）。
+
+## 1.2.14-enhanced
+
+- `gui/theme.py` 新增 `uploadTabBar` / `uploadTabButton` 整行分段标签样式（选中蓝色渐变）；`gui/settings/upload_panel.py` 改用整行等宽三栏，移除三个子面板内的嵌套 `QScrollArea`，共享准备队列/共用目录/限速改为紧凑横排，速度上限 spinbox 去掉箭头。
+- `gui/floating_monitor.py` 移除 `pause_button` 与 `close_button`，只展示进度与网速；新增 `_build_context_menu()` 右键菜单（暂停/继续上传、显示主窗口、隐藏悬浮窗、退出程序）及 `show_main_requested` / `quit_requested` 信号；`gui/main_window.py` 连接对应处理；`gui/settings/general_panel.py` 更新提示文案。
+- 版本号更新为 1.2.14-enhanced；`tests/test_enhanced_v129.py` 新增上传分栏与悬浮窗右键菜单测试（2 项）。
+
+## 1.2.13-enhanced
+
+- 新增 `gui/components/date_picker.py`：自绘日期选择器与主题日历弹窗（保留 `date()` / `setDate()` / `dateChanged` 接口），替换原生 `QDateEdit` 的 spinbox 箭头与系统日历风格。
+- `gui/theme.py` 新增 `_date_picker` 样式段，浅/深主题统一输入框、下拉箭头、日历导航、日期格与月份菜单；`gui/assets.py` 新增日历左右箭头 SVG 资源。
+- `gui/components/scan_scope.py` 加宽模式与单位下拉框至 136px，日期框按字体度量自适应；修正开始日期时间戳为当天 00:00:00（原先为 23:59:00）。
+- 版本号更新为 1.2.13-enhanced；`tests/test_scan_scope_and_compact_ui.py` 新增控件宽度、日期边界与主题日历弹窗测试（8 项）。
+
+## 1.2.12-enhanced
+
+- 新增 `telegram/scan_scope.py` 与 `gui/components/scan_scope.py`：统一扫描范围（全部 / 按时间范围 / 最近 N 条消息或 N 组），持久化到 `UiPreferences.page_scan_scopes`，不改动原有 `page_options` 数据结构。
+- `telegram/titles.fetch_media_messages` / `extract_title_history` 与 `telegram/toc.fetch_chat_history` / `extract_history_groups` 支持按时间窗口、按消息数、按组数及全部扫描；按组计数保持相册/日期分组完整。
+- 目录消息与编辑标题页移除「第 N 步」标题行与大号统计卡片，页头新增零占高 `StepPill`，统计改为紧凑内联 `MetricTile(compact=True)`，空状态改为 64px 提示条。
+- 目录与标题工作台取消纵向滚动，条目列表与预览/编辑改为左右 `QSplitter`，固定操作栏精简为单行；长说明放到工具提示。
+- 版本号更新为 1.2.12-enhanced；新增 `tests/test_scan_scope_and_compact_ui.py`（7 项测试）。
+
+## 1.2.11-enhanced
+
+- 新增 `media/metadata.py`：按需调用内置 ExifTool 读取单个媒体文件的全部标签，提供常用信息摘要与 JSON/CSV/TXT 导出格式；ExifTool 路径支持配置值与内置目录回退发现。
+- 新增 `gui/dialogs/metadata_dialog.py`：文件选择、标签读取、常用摘要、筛选表格、复制全部与 JSON/CSV 导出；首页快捷操作新增「媒体元数据」入口。
+- 不改动扫描期 `-time:all` 元数据缓存及上传分组逻辑。
+- 版本号更新为 1.2.11-enhanced；新增 `tests/test_media_metadata.py`（6 项测试）。
+
+## 1.2.10-enhanced
+
+- 新增平均上传限速：`config.toml` `[upload].speed_limit_kbps`（0 不限速）、`core/rate_limiter.UploadRateLimiter`、`gui/integration.TDLibSender` 提交前节奏控制；启用时限速自动将 `TDLIB_MAX_CONCURRENT_FILE_UPLOADS` 降为 1 并关闭预上传。
+- 设置 → 上传参数新增「限制平均上传速度」开关、KiB/s 数值与常用预设。
+- 修复托盘「退出程序」在「最小化到托盘」开启时只隐藏不退出的问题；悬浮窗首次显示定位到屏幕右下角，关闭按钮改为更清晰的「✕」。
+- 版本号更新为 1.2.10-enhanced；新增 `tests/test_upload_rate_limit.py`（6 项测试）与托盘/悬浮窗回归测试。
+
+## 1.2.9-enhanced
+
+- 上传参数新增「图片 / 视频 / 混合共用一个本地目录」设置（`UiPreferences.shared_source_dir` / `shared_source_path`），开启后在任一上传页选择目录会同步写入三种媒体路径。
+- 目录消息与编辑标题设置页新增「配置方案」（`UiPreferences.page_profiles`），支持另存、切换与删除命名方案。
+- 标题编辑：写回改为预览并修改对话框（`TitleApplyDialog`）；`TitleOptions` 新增 `numbering_enabled` 与 `omit_noise`，自动省略剪贴板截图等无意义文件名；预览区改为左右分栏自适应高度；新增 `TitleHistoryStore` 本地写回历史与 `TitleHistoryDialog` 回退入口。
+- 新增系统托盘（`TrayController`）与可拖动置顶悬浮窗（`FloatingMonitor`，显示进度百分比、网速与当前文件），设置 → 常规可开关并支持关闭时最小化到托盘。
+- 版本号更新为 1.2.9-enhanced，窗口标题与侧栏显示「增强版 v1.2.9」；新增 `tests/test_enhanced_v129.py` 8 项测试。
+
+## 1.2.8-enhanced
+
+- 新增「设置 → 目录与标题」分类（`DirectoryTitlePanel`），参照「上传参数」集中管理并持久化目录消息（来源方式、分组方式、条目内容、排版、提取条数）与编辑标题（标题规则、标题编号、读取条数）默认选项；SettingsPage 保存后同步刷新两个工作台。
+- 目录页与标题页第 1 步移除选项行，改为当前配置摘要 +「选项设置…」快捷入口；`PresetLimitCombo` 提供 50/100/200/300/500/1000/2000 下拉预设并支持自定义 20–2000 条，选择结果自动记住。
+- 移除目录消息、编辑标题、媒体上传三个工作台顶部的 StepRail 显示（状态逻辑保留），腾出垂直空间；第 3 步固定操作栏保留。
+- 新增 `tests/test_settings_directory_title.py`（3 项测试）；版本号更新为 1.2.8-enhanced，窗口标题与侧栏显示「增强版 v1.2.8」。
+
+## 1.2.7-enhanced
+
+- 「目录消息」第 3 步（发送目录消息、选频道 / 选超级群话题、目标勾选与状态）与「编辑标题」第 3 步（写回 Telegram 标题与说明）从滚动内容移入底部固定操作栏，与媒体上传页「加入上传队列」行为一致，无需再向下滚动。
+- 页面统一为「固定步骤条 + 可滚动第 1/2 步 + 固定第 3 步操作卡」布局；新增回归测试 `test_toc_and_title_action_cards_are_pinned_outside_scroll`，原生渲染在浅色 / 深色主题与最小窗口尺寸下复核无遮挡。
+- 版本号更新为 1.2.7-enhanced，窗口标题与侧栏显示「增强版 v1.2.7」。
+
+## 1.2.6-enhanced
+
+- 修复上传页步骤条文字遮挡：蓝色连接线原先与步骤标题处于同一水平位置，穿过「选择目录」文字；`StepRail` 改为双层布局（上排圆点 + 连接线，下排标题与说明），固定高度 86px。
+- 抽离 `StepRail._layout` 统一计算圆点 / 标题 / 说明几何，新增回归测试 `test_step_rail_connector_never_crosses_text` 断言连接线始终在文字上方；原生渲染在 880–1536 宽与浅色 / 深色主题下复核无遮挡。
+- 版本号更新为 1.2.6-enhanced，窗口标题与侧栏显示「增强版 v1.2.6」。
+
+## 1.2.5-enhanced
+
+- 修复查找频道有时找不到的问题：`TargetDirectory.chats` 合并 `searchChatsOnServer` 与本地 `searchChats` 结果；支持 `@用户名`、`t.me/用户名` 通过 `searchPublicChat` 查找，支持 `t.me/c/<id>/<message>` 链接换算 Chat ID；`_chat` 对 404 也尝试 `createSupergroupChat` 以便按完整负数 ID 定位未在本地列表的频道。
+- `TargetPicker` 新增「手动填写 ID」按钮（目录消息、编辑标题与上传目标通用）：可输入负数 Chat ID、`@用户名`、`t.me` 链接；群组话题支持 `ChatID:TopicID` 或先解析群组再选话题；在线时核对真实标题与类型，离线时可直接填写负数 Chat ID。
+- 新增 `TargetDirectory.resolve` 与 3 项回归测试；版本号更新为 1.2.5-enhanced，窗口标题与侧栏显示「增强版 v1.2.5」。
+
+## 1.2.4-enhanced
+
+- 修复目录消息发送成功却报“发送结果未确认”、拆分多页时每次只发出第一条的问题：TDLib `sendMessage` 返回的是临时消息编号，`updateMessageSendSucceeded` 确认的是服务器正式编号；`TDJsonClient.send_text_message` 现在直接返回确认结果中的正式消息编号（要求恰好一个有效编号），不再要求临时编号出现在确认列表中。
+- 多页目录按顺序逐页发送并全部确认后返回；每条消息链接基于正式编号生成；确认编号数量异常仍按结果未知处理，保留防重复发送、拒绝 / 限流 / 取消逻辑。
+- 新增回归测试模拟临时编号与正式编号不同的单条发送确认；版本号更新为 1.2.4-enhanced，窗口标题与侧栏显示「增强版 v1.2.4」。
+
+## 1.2.3-enhanced
+
+- 修复目录消息序号 101 之后的条目超链接丢失（只剩文字）：Telegram 每条消息只保留前 100 个文本实体，超出部分被静默丢弃；`_layout_pages` 现在同时按实体数分页（1 个加粗标题 + 每条标题 1 个超链接），达到 100 个实体前自动换页，每页最多 99 条带链接标题。
+- 新增 `MAX_MESSAGE_ENTITIES = 100`；`validate_toc_content` 增加实体数量校验，超过 100 个直接抛错，避免静默截断。
+- 无链接条目不计入实体预算；原有 4096 字符上限、跨页连续编号、四种目录排版与截断逻辑不变。
+- 版本号更新为 1.2.3-enhanced，窗口标题与侧栏显示「增强版 v1.2.3」。
+
+## 1.2.2-enhanced
+
+- 目录消息新增「排版」选项：连续排列（省空间，默认）、每行 2 条、每行 3 条、每行 1 条（列表）；目录页第 1 步新增「排版」下拉，修改后预览与字符数实时更新并自动持久化。
+- 默认排版由每行一条改为连续排列：条目间以「 ｜ 」分隔并在消息气泡内自动换行，目录标题行与正文间不再保留空行，显著减少占用行数与分页；切回「每行 1 条（列表）」时输出与旧版逐字节一致。
+- 新增 LAYOUT_MODES / TocFormatOptions.layout 与规范化（非法值回退 flow）；各排版共用超链接实体、UTF-16 偏移、4096 字符分页与超长条目截断逻辑。
+- 版本号更新为 1.2.2-enhanced，窗口标题与侧栏显示「增强版 v1.2.2」。
+
+## 1.2.1-enhanced
+
+- 目录消息新增「条目内容」格式选项：时间（日期 + 时间 / 仅日期 / 不显示时间）、数量、相册数、序号与「恢复默认」；预览与字符数实时更新，选项保存到 ui_preferences.json。
+- 编辑标题新增「标题编号」选项：自定义标题前缀（默认 Album）与起始编号（1–9999），即时重算未手动修改的标题；新增「恢复默认规则」；选项同样持久化。
+- 步骤条改为固定 64px 高并调整标题 / 说明行距与底部留白，避免短窗口或高缩放下说明文字被裁切；上传页步骤条显示更长目录名并提供完整路径悬停提示。
+- 目录分组新增结构化条目信息（数量单位、相册数、时间文本），compose_toc 支持 TocFormatOptions 且默认输出与原格式完全一致。
+
+## 1.2.0-enhanced
+
+- 新增「编辑标题」功能：读取频道、超级群或群组话题里的媒体消息，按本频道/话题内从旧到新的顺序把每个媒体组编号为 Album 1、2、3…，提取视频/动图/文档/音频的文件名，图片等无文件名项使用「图片」等占位并占序号；支持包含 Album 标题、包含文件名、文件名显示序号三个与上传一致的可选项。
+- 标题编辑页提供三步流程（选择来源 → 核对并编辑 → 写回 Telegram）：逐组预览当前/新标题与文件名、全选/全不选、单组手动改写与恢复自动标题、1024 字符计数与超限校验、受控停止。
+- 在线写回使用 editMessageCaption 写入每组首条媒体消息，先经 getMessageProperties 检查可编辑性；标题未变化、不可编辑或编辑时限已过、消息已删除、无权限均自动跳过并分类汇总，超时给出核对提示，取消时保留已更新结果。
+- 侧栏分组调整：「目录消息」与「编辑标题」移入「工作区」，「未确认上传」「历史记录」归入「核对与记录」；概览页快捷操作新增「编辑标题」。
+- 修复小窗文字遮挡：状态栏「状态详情」按钮按字体宽度自适应；任务中心逐文件进度框固定为整行高度（短窗 1 行、常规 2 行，其余滚动），不再露出半行；880×580 下任务页与设置页不再整页出现纵向滚动条；目录/标题页条数微调框加宽；上传页搜索框占位文字缩短并增加提示。
+
+## 1.1.0-enhanced
+
+- 新增「目录消息」功能：从本地上传记录或 Telegram 聊天历史按相册 / 日期（天）/ 按月 / 来源目录 / 媒体类型分组，提取每组标题与消息链接，汇总为带文字超链接的目录消息并发送到频道、超级群或话题。
+- 目录消息页支持逐条勾选、自定义标题、实时字符数与分页预览；超过 4096 字符时自动拆分为多条并跨页连续编号，单条超长标题自动截断并保留链接。
+- 新增 TDLib 文本消息发送与送达确认，对无权限、话题/聊天不存在、结果未知、部分发送与取消分别给出明确提示并回显已确认链接。
+- 目录消息的在线提取与发送期间自动暂停上传队列，结束后恢复；主窗口关闭或停止任务时安全收尾。
+
+## 1.0.0-enhanced
+
+- 整体视觉刷新：新石墨蓝配色、圆角加大（RADIUS xs 6 → 2xl 18）、按钮/卡片/输入统一到 34px 控件高度；统一页头新增栏目标签与两级标题层次。
+- 侧栏收窄并强化当前页选中态（强调色底片、左侧指示条、加粗标题）；概览页重做状态卡、实时进度条与快捷操作行。
+- 媒体上传页改为三步式流程（选择目录 → 扫描预览 → 确认入队），步骤条固定于顶部，底部确认栏常驻。
+- 任务中心新增逐文件进度明细（文件名、已传字节/总大小、百分比、进度条），进度事件携带当前 Album 每个文件的实时进度。
+
+## 2.1.3-ux.1
+
+- 媒体上传页将「展开全部」「收起全部」合并到筛选工具栏，无预览项时禁用，释放列表纵向空间。
+- 历史记录时间改为本地时区 `YYYY-MM-DD HH:MM` 显示并保留原始时间提示；说明列自适应窗口宽度；新增「仅已跳过」结果筛选。
+- 未确认上传页在无记录时隐藏警告横幅；缩小列宽上限并在较窄宽度隐藏文件数列，避免横向滚动条。
+- 设置页新增未保存更改提示、`Ctrl+S` 保存快捷键以及保存/恢复按钮说明提示。
+
 ## 2.1.3
 
 - 在概览、侧栏和查找目标窗口显示当前 Telegram 账号的姓名和用户名。没有用户名时显示用户 ID。

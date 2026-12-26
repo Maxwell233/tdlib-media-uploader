@@ -164,16 +164,12 @@ class AdvancedPanel(SettingsPanel):
             return c_card, inner_layout
 
         # 3. Collapsible: File Stability
-        stab_card, stab_form = build_collapsible("文件稳定性参数（防止写入中被误扫）")
-        self.scan_stability_checks = self._int_spin(1, 8, " 次")
-        self.scan_stability_interval = self._dec_spin(0.0, 5.0, 2, " 秒")
+        stab_card, stab_form = build_collapsible("文件稳定性参数（本地 / 网络分开设置）")
         self.scan_stability_checks_local = self._int_spin(1, 8, " 次")
         self.scan_stability_interval_local = self._dec_spin(0.0, 30.0, 2, " 秒")
         self.scan_stability_checks_network = self._int_spin(1, 8, " 次")
         self.scan_stability_interval_network = self._dec_spin(0.0, 60.0, 2, " 秒")
 
-        stab_form.addRow("稳定检查次数", self.scan_stability_checks)
-        stab_form.addRow("稳定检查间隔", self.scan_stability_interval)
         stab_form.addRow("本地稳定检查次数", self.scan_stability_checks_local)
         stab_form.addRow("本地稳定检查间隔", self.scan_stability_interval_local)
         stab_form.addRow("网络稳定检查次数", self.scan_stability_checks_network)
@@ -230,7 +226,7 @@ class AdvancedPanel(SettingsPanel):
         self.flood_max_retries.valueChanged.connect(self._check_dirty)
         for spin in (
             self.scan_workers_local, self.scan_workers_network,
-            self.scan_stability_checks, self.scan_stability_checks_local, self.scan_stability_checks_network,
+            self.scan_stability_checks_local, self.scan_stability_checks_network,
             self.exiftool_timeout, self.ffmpeg_metadata_timeout, self.ffmpeg_thumbnail_timeout,
             self.scan_discovery_attempts, self.scan_readiness_attempts, self.scan_probe_bytes,
             self.exiftool_batch_size, self.exiftool_retries,
@@ -238,7 +234,7 @@ class AdvancedPanel(SettingsPanel):
             spin.valueChanged.connect(self._check_dirty)
 
         for dspin in (
-            self.scan_stability_interval, self.scan_stability_interval_local, self.scan_stability_interval_network,
+            self.scan_stability_interval_local, self.scan_stability_interval_network,
             self.scan_discovery_initial_delay, self.scan_discovery_max_delay,
         ):
             dspin.valueChanged.connect(self._check_dirty)
@@ -277,8 +273,6 @@ class AdvancedPanel(SettingsPanel):
         self.scan_workers_local.setValue(int(_cfg("IO_WORKERS_LOCAL", 4)))
         self.scan_workers_network.setValue(int(_cfg("IO_WORKERS_NETWORK", 2)))
 
-        self.scan_stability_checks.setValue(int(_cfg("SCAN_STABILITY_CHECKS", 2)))
-        self.scan_stability_interval.setValue(float(_cfg("SCAN_STABILITY_INTERVAL_SECONDS", 0.05)))
         self.scan_stability_checks_local.setValue(int(_cfg("SCAN_STABILITY_CHECKS_LOCAL", 2)))
         self.scan_stability_interval_local.setValue(float(_cfg("SCAN_STABILITY_INTERVAL_LOCAL_SECONDS", 0.05)))
         self.scan_stability_checks_network.setValue(int(_cfg("SCAN_STABILITY_CHECKS_NETWORK", 3)))
@@ -327,8 +321,6 @@ class AdvancedPanel(SettingsPanel):
             "exiftool_path": self.exiftool_path.text().strip(),
             "scan_workers_local": self.scan_workers_local.value(),
             "scan_workers_network": self.scan_workers_network.value(),
-            "scan_stability_checks": self.scan_stability_checks.value(),
-            "scan_stability_interval": self.scan_stability_interval.value(),
             "scan_stability_checks_local": self.scan_stability_checks_local.value(),
             "scan_stability_interval_local": self.scan_stability_interval_local.value(),
             "scan_stability_checks_network": self.scan_stability_checks_network.value(),
@@ -377,8 +369,6 @@ class AdvancedPanel(SettingsPanel):
             ("paths", "exiftool_path"): c["exiftool_path"],
             ("scan", "io_workers_local"): c["scan_workers_local"],
             ("scan", "io_workers_network"): c["scan_workers_network"],
-            ("scan", "stability_checks"): c["scan_stability_checks"],
-            ("scan", "stability_interval_seconds"): c["scan_stability_interval"],
             ("scan", "stability_checks_local"): c["scan_stability_checks_local"],
             ("scan", "stability_interval_local_seconds"): c["scan_stability_interval_local"],
             ("scan", "stability_checks_network"): c["scan_stability_checks_network"],

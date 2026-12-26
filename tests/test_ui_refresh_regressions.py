@@ -13,7 +13,7 @@ from PySide6.QtGui import QAccessible, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication, QDialog, QInputDialog, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
-    QStyle, QStyleOptionSpinBox, QWidget,
+    QScrollArea, QStyle, QStyleOptionSpinBox, QWidget,
 )
 
 from conftest import TARGET, task_for
@@ -101,7 +101,9 @@ def test_album_sizes_can_be_typed_adjusted_and_saved(qt_app, tmp_path, monkeypat
     for kind, size in sizes.items():
         page.open_upload_parameters(kind)
         spin = getattr(page.upload_panel, f"{kind}_album")
-        page.upload_panel.stack.currentWidget().ensureWidgetVisible(spin)
+        scroll = page.upload_panel.findChild(QScrollArea)
+        if scroll is not None:
+            scroll.ensureWidgetVisible(spin)
         qt_app.processEvents()
         assert (spin.minimum(), spin.maximum()) == (1, 10)
         edit = spin.lineEdit()
@@ -643,9 +645,9 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
                 window.workspace_scroll.ensureWidgetVisible(button, 0, 0)
                 view = window.workspace_scroll.viewport()
                 assert view.rect().contains(button.mapTo(view, button.rect().center()))
-                active_icon = window.upload_hub.buttons["image"].icon().pixmap(16).toImage()
-                expected = icons.get_svg_icon("image", color=theme.THEME.text_primary, size=16).pixmap(16).toImage()
-                assert active_icon == expected
+                image_tab = window.upload_hub.buttons["image"]
+                assert image_tab.text() == "图片上传" and image_tab.isChecked()
+                assert image_tab.icon().isNull()
 
                 # At the smallest work area the preview starts below the fold.
                 # Scroll to the actual Album row before capturing this page.
@@ -765,3 +767,31 @@ def test_selecting_same_target_preserves_scan_but_switching_invalidates_it(windo
     window._edit_target("video")
     assert page.result is None
     assert "重新扫描" in window.statusBar().currentMessage()
+
+
+def test_inline_shortcuts_stay_synced_with_settings(window):
+    download_panel = window.settings_page.download_options_panel
+    forward_panel = window.settings_page.forward_options_panel
+    download_page = window.download_page
+    forward_page = window.forward_page
+
+    # Settings → inline shortcut
+    download_panel.set_directory(r"D:\Media\FromSettings")
+    assert download_page.dir_label.toolTip() == r"D:\Media\FromSettings"
+    assert download_page.dir_label.text() == "FromSettings"
+
+    # Inline shortcut → Settings
+    download_page.set_directory(r"D:\Media\FromInline")
+    assert download_panel.directory() == r"D:\Media\FromInline"
+    assert download_panel.dir_label.text() == r"D:\Media\FromInline"
+
+    # Settings → inline target shortcut
+    forward_panel.set_target({"chat_id": -100777}, "设置页目标", save=True)
+    assert forward_page.target_label.text() == "设置页目标"
+    assert forward_page.target() == {"chat_id": -100777}
+
+    # Inline target shortcut → Settings
+    forward_page.set_target({"chat_id": -100888}, "页面目标")
+    assert forward_panel.target_label.text() == "页面目标"
+    assert forward_panel.target() == {"chat_id": -100888}
+

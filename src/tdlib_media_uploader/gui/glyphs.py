@@ -34,6 +34,11 @@ _SVG_PATHS: Mapping[str, str] = {
         '<polyline points="17 8 12 3 7 8"/>'
         '<line x1="12" y1="3" x2="12" y2="15"/>'
     ),
+    "download": (
+        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
+        '<polyline points="7 10 12 15 17 10"/>'
+        '<line x1="12" y1="15" x2="12" y2="3"/>'
+    ),
     "dashboard": (
         '<rect x="3" y="3" width="7" height="7"/>'
         '<rect x="14" y="3" width="7" height="7"/>'
@@ -52,6 +57,19 @@ _SVG_PATHS: Mapping[str, str] = {
     "history": (
         '<circle cx="12" cy="12" r="10"/>'
         '<polyline points="12 6 12 12 16 14"/>'
+    ),
+    "toc": (
+        '<line x1="8" y1="6" x2="21" y2="6"/>'
+        '<line x1="8" y1="12" x2="21" y2="12"/>'
+        '<line x1="8" y1="18" x2="21" y2="18"/>'
+        '<circle cx="3.5" cy="6" r="1"/>'
+        '<circle cx="3.5" cy="12" r="1"/>'
+        '<circle cx="3.5" cy="18" r="1"/>'
+    ),
+    "title": (
+        '<polyline points="4 7 4 4 20 4 20 7"/>'
+        '<line x1="9" y1="20" x2="15" y2="20"/>'
+        '<line x1="12" y1="4" x2="12" y2="20"/>'
     ),
     "settings": (
         '<circle cx="12" cy="12" r="3"/>'
@@ -118,6 +136,10 @@ _SVG_PATHS: Mapping[str, str] = {
     ),
     "play": (
         '<polygon points="5 3 19 12 5 21 5 3"/>'
+    ),
+    "pause": (
+        '<rect x="6" y="4" width="4" height="16" rx="1" ry="1"/>'
+        '<rect x="14" y="4" width="4" height="16" rx="1" ry="1"/>'
     ),
     "stop": (
         '<rect x="4" y="4" width="16" height="16" rx="2" ry="2"/>'

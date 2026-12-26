@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from ..core.caption_style import formatted_caption_for_config
 from ..core.album import CaptionStore, album_key, compose_caption
 from ..core.album import with_filename_description as with_filename_description
 from ..core.identity import media_file_signature
@@ -403,7 +404,7 @@ def input_photo(
             "width": width,
             "height": height,
         },
-        "caption": formatted_text(caption),
+        "caption": formatted_caption_for_config(caption, pipeline_config(cfg), "image"),
         "show_caption_above_media": False,
         "self_destruct_type": None,
         "has_spoiler": False,
@@ -463,7 +464,7 @@ def build_image_contents(
             target.log(f"跳过图片详情：{path}\n原因：{record['reason']}")
         else:
             if not contents:
-                content = {**content, "caption": formatted_text(caption)}
+                content = {**content, "caption": formatted_caption_for_config(caption, pipeline_config(cfg), "image")}
             contents.append(content)
             valid_paths.append(path)
     return contents, valid_paths, skipped

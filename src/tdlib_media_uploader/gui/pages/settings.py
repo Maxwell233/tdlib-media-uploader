@@ -4,13 +4,15 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import QSize, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -27,7 +29,10 @@ from ..icons import get_svg_icon, set_themed_icon
 from ..theme import SPACE, THEME
 from ..settings import (
     AdvancedPanel,
+    DirectoryTitlePanel,
+    DownloadOptionsPanel,
     EnvironmentLicensePanel,
+    ForwardOptionsPanel,
     GeneralPanel,
     StoragePanel,
     TelegramPanel,
@@ -47,6 +52,10 @@ class SettingsPage(QWidget):
         ("常规", "settings"),
         ("Telegram", "telegram"),
         ("上传参数", "upload"),
+        ("目录", "toc"),
+        ("标题", "title"),
+        ("下载", "download"),
+        ("转发", "play"),
         ("高级选项", "sliders"),
         ("存储与缓存", "database"),
         ("环境与许可", "info"),
@@ -56,10 +65,10 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self.can_save = can_save or (lambda: True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
-        layout.setSpacing(SPACE["md"])
+        layout.setContentsMargins(SPACE["xl"], SPACE["sm"], SPACE["xl"], SPACE["xs"])
+        layout.setSpacing(SPACE["sm"])
 
-        header = PageHeader("系统", "设置与诊断", "点击「保存更改」后，设置将写入 config.toml。")
+        header = PageHeader("系统", "设置与诊断", "点击「保存更改」后写入 config.toml，并同步目录与标题默认选项。")
         layout.addWidget(header)
 
         self.config_status = ElidedLabel()
@@ -95,6 +104,10 @@ class SettingsPage(QWidget):
         self.general_panel = GeneralPanel(self)
         self.telegram_panel = TelegramPanel(self)
         self.upload_panel = UploadPanel(self, preferences=preferences)
+        self.directory_panel = DirectoryTitlePanel(self, preferences=preferences, section="toc")
+        self.title_panel = DirectoryTitlePanel(self, preferences=preferences, section="title")
+        self.download_options_panel = DownloadOptionsPanel(self, preferences=preferences)
+        self.forward_options_panel = ForwardOptionsPanel(self, preferences=preferences)
         self.advanced_panel = AdvancedPanel(self)
         self.storage_panel = StoragePanel(self)
         self.env_panel = EnvironmentLicensePanel(self)
@@ -103,6 +116,10 @@ class SettingsPage(QWidget):
             self.general_panel,
             self.telegram_panel,
             self.upload_panel,
+            self.directory_panel,
+            self.title_panel,
+            self.download_options_panel,
+            self.forward_options_panel,
             self.advanced_panel,
             self.storage_panel,
             self.env_panel,
@@ -123,7 +140,7 @@ class SettingsPage(QWidget):
 
         # Bottom right action bar
         actions_bar = QHBoxLayout()
-        actions_bar.setContentsMargins(0, SPACE["2xs"], 0, 0)
+        actions_bar.setContentsMargins(0, SPACE["2xs"], SPACE["xs"], 0)
         actions_bar.setSpacing(SPACE["xs"])
 
         self.save_status_label = ElidedLabel()
@@ -133,14 +150,21 @@ class SettingsPage(QWidget):
         self.btn_revert = QPushButton("恢复")
         self.btn_revert.setObjectName("secondaryButton")
         self.btn_revert.setEnabled(False)
+        self.btn_revert.setToolTip("放弃尚未保存的修改")
         self.btn_revert.clicked.connect(self.revert_changes)
         actions_bar.addWidget(self.btn_revert)
 
         self.btn_save = QPushButton("保存更改")
         self.btn_save.setObjectName("primaryButton")
         self.btn_save.setEnabled(False)
+        self.btn_save.setToolTip("保存更改（Ctrl+S）")
         self.btn_save.clicked.connect(self.save_changes)
         actions_bar.addWidget(self.btn_save)
+
+        # Ctrl+S works while focus is inside any settings panel.
+        self.save_shortcut = QShortcut(QKeySequence.StandardKey.Save, self)
+        self.save_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.save_shortcut.activated.connect(self.save_changes)
 
         right_layout.addLayout(actions_bar)
         body_layout.addWidget(right_container, 1)
@@ -167,8 +191,12 @@ class SettingsPage(QWidget):
         has_dirty = any(p.is_dirty() for p in self.panels)
         self.btn_save.setEnabled(has_dirty)
         self.btn_revert.setEnabled(has_dirty)
-        if not has_dirty and self.save_status_label.property("status") == "warning":
-            self.save_status_label.setText("")
+        status = self.save_status_label.property("status")
+        if has_dirty:
+            if not self.save_status_label.text() or status in ("", "muted", "success"):
+                self._set_status("有未保存的更改，点击「保存更改」后生效", "warning")
+        elif status == "warning":
+            self._set_status("", "")
 
     def revert_changes(self):
         """Discard uncommitted modifications in panels and reload loaded values."""
@@ -199,25 +227,38 @@ class SettingsPage(QWidget):
                 return
 
         dirty_values = {}
+        pref_panels = []
         for p in dirty_panels:
+            if hasattr(p, "save_preferences"):
+                pref_panels.append(p)
+                continue
             baseline = self._baselines.get(p, {})
             dirty_values.update({key: value for key, value in p.collect_values().items()
                                  if baseline.get(key) != value})
 
-        if not dirty_values:
+        if not dirty_values and not pref_panels:
             self._set_status("没有检测到更改", "muted")
             return
 
-        err = _write_config_values(dirty_values)
-        if err:
-            self._set_status(f"保存失败：{err}", "danger")
-            return
+        for p in pref_panels:
+            if not p.save_preferences():
+                self._set_status("保存失败：无法写入界面偏好设置", "danger")
+                return
+
+        if dirty_values:
+            err = _write_config_values(dirty_values)
+            if err:
+                self._set_status(f"保存失败：{err}", "danger")
+                return
 
         for p in self.panels:
             p.mark_clean()
         self._on_dirty_changed(False)
         self._set_status("✓ 设置已保存", "success")
-        self.saved_fields = tuple(dirty_values)
+        saved_fields = list(dirty_values)
+        if pref_panels:
+            saved_fields.append(("ui_preferences", "page_options"))
+        self.saved_fields = tuple(saved_fields)
         self.config_saved.emit()
         self.refresh()
 
@@ -288,6 +329,13 @@ class SettingsPage(QWidget):
         """Navigate directly to Upload Parameters category and select the specific kind subpanel."""
         self.nav_list.setCurrentRow(2)
         self.upload_panel.set_current_kind(kind)
+
+    def open_directory_title_settings(self, section: str = "title"):
+        """Navigate to the matching 目录 / 标题 / 下载 / 转发 settings category."""
+        rows = {"toc": 3, "history": 3, "title": 4, "download": 5, "forward": 6}
+        row = rows.get(section, 4)
+        self.nav_list.setCurrentRow(row)
+        return self.panels[row]
 
 
 __all__ = ["SettingsPage"]

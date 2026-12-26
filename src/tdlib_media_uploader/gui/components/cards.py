@@ -64,8 +64,8 @@ class StatCard(QFrame):
             content.setObjectName("cardContent")
 
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
-        layout.setSpacing(SPACE["2xs"])
+        layout.setContentsMargins(SPACE["md"], 14, SPACE["md"], 14)
+        layout.setSpacing(5)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
@@ -136,7 +136,7 @@ class ActionCard(QFrame):
         content = QWidget()
         content.setObjectName("cardContent")
         layout = QHBoxLayout(content)
-        layout.setContentsMargins(16, 20, 14, 20)
+        layout.setContentsMargins(16, 17, 14, 17)
         layout.setSpacing(12)
         tone = {"video": "accent", "image": "success", "mixed": "info"}.get(icon_name, "accent")
         if icon_name:

@@ -49,23 +49,23 @@ def mix(first: str, second: str, amount: float) -> str:
 # Palette
 # --------------------------------------------------------------------------
 class Palette(NamedTuple):
-    # Surfaces -- the original blue-tinted slate steps, plus two derived insets.
-    bg_base: str = "#10121a"
-    bg_sidebar: str = "#141722"
-    bg_surface: str = "#191d29"
-    bg_card: str = "#1b202e"
-    bg_card_hover: str = "#22293a"
-    bg_input: str = "#121621"
-    bg_selection: str = "#233454"
-    bg_alt_row: str = "#181d2b"
-    bg_raised: str = "#22293a"
-    bg_inset: str = "#141722"
+    # Surfaces -- deep graphite slate, cool accent.
+    bg_base: str = "#0e1017"
+    bg_sidebar: str = "#12151f"
+    bg_surface: str = "#171b27"
+    bg_card: str = "#1c2131"
+    bg_card_hover: str = "#242c40"
+    bg_input: str = "#10141d"
+    bg_selection: str = "#22355c"
+    bg_alt_row: str = "#151925"
+    bg_raised: str = "#232b3e"
+    bg_inset: str = "#11151e"
 
     # Borders -- hairline steps, never heavier than 1px.
-    border_subtle: str = "#2b3141"
-    border_card: str = "#343d52"
-    border_hover: str = "#465572"
-    border_strong: str = "#475569"
+    border_subtle: str = "#2a3145"
+    border_card: str = "#343d56"
+    border_hover: str = "#4a5a7d"
+    border_strong: str = "#4a5a7d"
     border_focus: str = "#8abaff"
 
     # Text
@@ -118,18 +118,18 @@ class Palette(NamedTuple):
 DARK_PALETTE = Palette()
 
 LIGHT_PALETTE = Palette(
-    bg_base="#f5f7fc",
+    bg_base="#f2f5fb",
     bg_sidebar="#ffffff",
     bg_surface="#ffffff",
     bg_card="#ffffff",
-    bg_card_hover="#f5f7fc",
+    bg_card_hover="#eef3fc",
     bg_input="#ffffff",
-    bg_selection="#deeaff",
-    bg_alt_row="#f5f7fc",
+    bg_selection="#d8e7ff",
+    bg_alt_row="#f6f8fd",
     bg_raised="#ffffff",
-    bg_inset="#edf1f8",
-    border_subtle="#dfe5ef",
-    border_card="#cbd4e4",
+    bg_inset="#eef2fa",
+    border_subtle="#e0e6f1",
+    border_card="#cbd5e5",
     border_hover="#94a3b8",
     border_strong="#94a3b8",
     border_focus="#214fba",
@@ -234,10 +234,10 @@ def toggle_theme() -> str:
 # Non-colour tokens
 # --------------------------------------------------------------------------
 #: 8px rhythm.  Every margin, padding and gap in the interface comes from here.
-SPACE = {"2xs": 4, "xs": 8, "sm": 12, "md": 16, "lg": 20, "xl": 24, "2xl": 32, "3xl": 40}
+SPACE = {"2xs": 3, "xs": 6, "sm": 10, "md": 14, "lg": 16, "xl": 20, "2xl": 26, "3xl": 32}
 
-#: Corner radii.  Small controls stay tight, panels open up.
-RADIUS = {"xs": 5, "sm": 7, "md": 9, "lg": 12, "xl": 16}
+#: Corner radii.  Fresh, softly rounded surfaces: chips stay tight, panels open up.
+RADIUS = {"xs": 6, "sm": 8, "md": 10, "lg": 14, "xl": 18}
 
 #: Type scale in logical pixels.
 TYPE = {
@@ -246,13 +246,13 @@ TYPE = {
     "body": 13,
     "body-lg": 14,
     "subhead": 15,
-    "title": 18,
-    "display": 25,
+    "title": 17,
+    "display": 23,
     "hero": 26,
 }
 
 #: Control heights, so buttons and inputs line up on the same baseline.
-CONTROL_HEIGHT = {"sm": 26, "md": 32, "lg": 36}
+CONTROL_HEIGHT = {"sm": 28, "md": 34, "lg": 38}
 
 FONT_FAMILY = (
     '"SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", '
@@ -297,6 +297,11 @@ QScrollArea {{ border: 0; background: transparent; }}
 def _typography(p: Palette) -> str:
     return f"""
 /* ================= Typography ================= */
+QLabel#pageEyebrow {{
+    color: {p.accent_on_surface};
+    font-size: {TYPE['micro']}px;
+    font-weight: 700;
+}}
 QLabel#pageTitle {{
     color: {p.text_primary};
     font-size: {TYPE['display']}px;
@@ -304,7 +309,7 @@ QLabel#pageTitle {{
 }}
 QLabel#pageSubtitle {{
     color: {p.text_muted};
-    font-size: {TYPE['body']}px;
+    font-size: {TYPE['caption']}px;
 }}
 QLabel#launchIcon {{
     background-color: {p.accent_soft};
@@ -377,6 +382,21 @@ QLabel#metricChipLabel {{
     font-size: {TYPE['micro']}px;
     font-weight: 500;
 }}
+QLabel#inlineMetricValue {{
+    color: {p.text_primary};
+    font-size: {TYPE['caption']}px;
+    font-weight: 700;
+    font-family: {FONT_MONO};
+}}
+QLabel#inlineMetricValue[tone="accent"] {{ color: {p.accent_on_surface}; }}
+QLabel#inlineMetricValue[tone="success"] {{ color: {p.success_text}; }}
+QLabel#inlineMetricValue[tone="warning"] {{ color: {p.warning_text}; }}
+QLabel#inlineMetricValue[tone="danger"] {{ color: {p.danger_text}; }}
+QLabel#inlineMetricValue[tone="info"] {{ color: {p.info_text}; }}
+QLabel#inlineMetricLabel {{
+    color: {p.text_muted};
+    font-size: {TYPE['caption']}px;
+}}
 QLabel#badgeLabel {{
     font-size: {TYPE['micro']}px;
     font-weight: 700;
@@ -405,9 +425,22 @@ QFrame#statCard[clickable="true"]:hover {{
     border-color: {rgba(p.accent, 0.55)};
     background-color: {p.bg_card_hover};
 }}
+QFrame#progressBox {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QLabel#recordKindChip {{
+    background-color: {p.accent_soft};
+    color: {p.accent_on_surface};
+    font-size: {TYPE['micro']}px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 7px;
+}}
 QLabel#emptyIcon {{
     background-color: {p.accent_soft};
-    border-radius: 22px;
+    border-radius: 15px;
 }}
 QWidget#cardContent, QFrame#summaryColumn {{ background: transparent; border: 0; }}
 QFrame#summaryColumn[clickable="true"]:hover {{ background-color: {p.bg_card_hover}; }}
@@ -434,6 +467,46 @@ QFrame#metricChip {{
     background-color: {p.bg_surface};
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['md']}px;
+}}
+QFrame#inlineMetric {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: 11px;
+}}
+QWidget#emptyStateCompact {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QLabel#emptyIcon[compact="true"] {{ border-radius: 13px; }}
+/* Compact operation-history table: light header, pale blue selection, tight rows. */
+QTableWidget#historyTable {{
+    background-color: {p.bg_surface};
+    alternate-background-color: {p.bg_card_hover};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+    gridline-color: transparent;
+    font-size: {TYPE['caption']}px;
+    selection-background-color: {p.accent_soft};
+    selection-color: {p.accent_on_surface};
+}}
+QTableWidget#historyTable::item {{
+    padding: 4px 8px;
+    border-bottom: 1px solid {p.border_subtle};
+    color: {p.text_primary};
+}}
+QTableWidget#historyTable::item:selected {{
+    background-color: {p.accent_soft};
+    color: {p.accent_on_surface};
+}}
+QTableWidget#historyTable QHeaderView::section {{
+    background-color: {p.bg_inset};
+    color: {p.text_muted};
+    border: 0;
+    border-bottom: 1px solid {p.border_subtle};
+    padding: 6px 8px;
+    font-size: {TYPE['caption']}px;
+    font-weight: 600;
 }}
 QFrame#envCard {{
     background-color: {p.bg_card};
@@ -593,13 +666,16 @@ QPushButton:disabled {{
 }}
 QPushButton#primaryButton {{
     background-color: {p.accent_fill};
-    border-color: {p.accent_fill};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 {mix(p.accent_fill, p.accent, 0.28)}, stop:1 {p.accent_fill});
+    border: 1px solid {p.accent_fill};
     color: {p.accent_text};
     font-weight: 600;
     padding: 0 18px;
 }}
 QPushButton#primaryButton:hover {{
-    background-color: {p.accent_fill};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 {p.accent}, stop:1 {p.accent_fill});
     border-color: {p.border_focus};
     color: {p.accent_text};
 }}
@@ -615,11 +691,16 @@ QPushButton#primaryButton:disabled {{
 }}
 QPushButton#scanButton[highlight="true"] {{
     background-color: {p.accent_fill};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 {mix(p.accent_fill, p.accent, 0.28)}, stop:1 {p.accent_fill});
     border-color: {p.accent_fill};
     color: {p.accent_text};
     font-weight: 600;
 }}
-QPushButton#scanButton[highlight="true"]:hover {{ background-color: {p.accent_active}; }}
+QPushButton#scanButton[highlight="true"]:hover {{
+    background: {p.accent_active};
+    border-color: {p.border_focus};
+}}
 QPushButton#scanButton[highlight="true"]:focus {{ border-color: {p.border_focus}; }}
 QPushButton#secondaryButton {{
     background-color: {p.bg_card};
@@ -629,6 +710,11 @@ QPushButton#secondaryButton {{
 QPushButton#secondaryButton:hover {{
     background-color: {p.bg_card_hover};
     border-color: {p.border_hover};
+}}
+QPushButton#secondaryButton:checked {{
+    background-color: {p.bg_card_hover};
+    border-color: {p.border_hover};
+    color: {p.text_primary};
 }}
 QPushButton#secondaryButton:focus, QPushButton#themeToggleBtn:focus,
 QPushButton#iconButton:focus, QPushButton#segmentedButton:focus {{
@@ -740,6 +826,32 @@ QPushButton#segmentedButton:hover {{
 }}
 QPushButton#segmentedButton[active="true"],
 QPushButton#segmentedButton:checked {{
+    background-color: {p.bg_card};
+    border-color: {p.border_card};
+    color: {p.text_primary};
+    font-weight: 600;
+}}
+/* Full-width segmented tab bar (upload parameters) -- same neutral style as other tabs */
+QWidget#uploadTabBar {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+    padding: 3px;
+}}
+QPushButton#uploadTabButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: {RADIUS['sm']}px;
+    color: {p.text_muted};
+    font-weight: 500;
+    min-height: 28px;
+    padding: 0 14px;
+}}
+QPushButton#uploadTabButton:hover {{
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
+}}
+QPushButton#uploadTabButton:checked {{
     background-color: {p.bg_card};
     border-color: {p.border_card};
     color: {p.text_primary};
@@ -909,6 +1021,113 @@ QTreeView::branch:has-children:has-siblings:closed {{
 QTreeView::branch:has-children:!has-siblings:open,
 QTreeView::branch:has-children:has-siblings:open {{
     image: url("{assets['branch-open']}");
+}}
+"""
+
+
+def _date_picker(p: Palette, assets: dict[str, str]) -> str:
+    arrow = f'image: url("{assets["arrow-down"]}");' if assets else ""
+    return f"""
+/* ================= Date picker & themed calendar ================= */
+QFrame#datePicker {{
+    background-color: {p.bg_input};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['md']}px;
+    padding: 0;
+}}
+QFrame#datePicker:hover {{ border-color: {p.border_hover}; }}
+QFrame#datePicker[focused="true"] {{ border-color: {p.border_focus}; }}
+QLineEdit#datePickerEdit {{
+    background-color: transparent;
+    border: 0;
+    padding: 6px 0 6px 10px;
+    color: {p.text_primary};
+}}
+QLineEdit#datePickerEdit:focus {{ border: 0; }}
+QToolButton#datePickerButton {{
+    background-color: transparent;
+    border: 0;
+    width: 28px;
+    {arrow}
+}}
+QToolButton#datePickerButton:hover {{ background-color: {p.bg_card_hover}; border-radius: 6px; }}
+QFrame#datePickerPopup {{
+    background-color: {p.bg_raised};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['md']}px;
+}}
+QCalendarWidget#datePickerCalendar {{
+    background-color: {p.bg_raised};
+    color: {p.text_primary};
+}}
+QCalendarWidget#datePickerCalendar QWidget#qt_calendar_navigationbar {{
+    background-color: {p.bg_inset};
+    border: 0;
+    border-bottom: 1px solid {p.border_subtle};
+    padding: 4px;
+}}
+QCalendarWidget#datePickerCalendar QToolButton {{
+    background-color: transparent;
+    border: 0;
+    border-radius: 6px;
+    padding: 4px;
+    color: {p.text_primary};
+    font-weight: 600;
+}}
+QCalendarWidget#datePickerCalendar QToolButton:hover {{
+    background-color: {p.bg_card_hover};
+}}
+QCalendarWidget#datePickerCalendar QToolButton#qt_calendar_prevmonth,
+QCalendarWidget#datePickerCalendar QToolButton#qt_calendar_nextmonth {{
+    width: 18px;
+    height: 18px;
+}}
+QCalendarWidget#datePickerCalendar QToolButton#qt_calendar_prevmonth {{
+    {f'image: url("{assets["calendar-prev"]}");' if assets else ''}
+}}
+QCalendarWidget#datePickerCalendar QToolButton#qt_calendar_nextmonth {{
+    {f'image: url("{assets["calendar-next"]}");' if assets else ''}
+}}
+QCalendarWidget#datePickerCalendar QSpinBox {{
+    background-color: {p.bg_input};
+    color: {p.text_primary};
+    border: 1px solid {p.border_card};
+    border-radius: 6px;
+    padding: 2px 4px;
+}}
+QCalendarWidget#datePickerCalendar QTableView {{
+    background-color: {p.bg_raised};
+    color: {p.text_secondary};
+    gridline-color: transparent;
+    selection-background-color: {p.accent_fill};
+    selection-color: {p.accent_text};
+}}
+QCalendarWidget#datePickerCalendar QAbstractItemView {{
+    background-color: {p.bg_raised};
+    color: {p.text_secondary};
+    selection-background-color: {p.accent_fill};
+    selection-color: {p.accent_text};
+    alternate-background-color: {p.bg_raised};
+}}
+QCalendarWidget#datePickerCalendar QAbstractItemView:disabled {{ color: {p.text_dim}; }}
+QCalendarWidget#datePickerCalendar QAbstractItemView::item {{
+    border-radius: 6px;
+    padding: 5px;
+}}
+QCalendarWidget#datePickerCalendar QAbstractItemView::item:hover {{
+    background-color: {p.bg_card_hover};
+}}
+QCalendarWidget#datePickerCalendar QMenu {{
+    background-color: {p.bg_raised};
+    color: {p.text_secondary};
+    border: 1px solid {p.border_card};
+    border-radius: {RADIUS['md']}px;
+    padding: 6px;
+}}
+QCalendarWidget#datePickerCalendar QMenu::item {{ padding: 6px 12px; border-radius: 6px; }}
+QCalendarWidget#datePickerCalendar QMenu::item:selected {{
+    background-color: {p.bg_selection};
+    color: {p.text_selection};
 }}
 """
 
@@ -1124,7 +1343,7 @@ QStatusBar {{
 QStatusBar::item {{ border: 0; }}
 QPushButton#statusDetailButton {{
     min-height: 24px;
-    padding: 0 8px;
+    padding: 0 10px;
     background-color: transparent;
     border-color: transparent;
     color: {p.text_muted};
@@ -1133,6 +1352,25 @@ QPushButton#statusDetailButton:hover {{ color: {p.text_primary}; }}
 QPushButton#statusDetailButton:focus {{ border-color: {p.border_focus}; }}
 QSplitter::handle {{ background-color: {p.border_subtle}; }}
 QSplitter::handle:hover {{ background-color: {p.accent}; }}
+/* Keep vertical resize draggable without a heavy divider between cards. */
+QSplitter#contentSplitter::handle {{
+    background-color: transparent;
+    border: 0;
+}}
+QSplitter#contentSplitter::handle:hover {{ background-color: {p.border_card}; }}
+QFrame#downloadInfoBar {{
+    background-color: {p.bg_inset};
+    border-top: 1px solid {p.border_subtle};
+}}
+QProgressBar#downloadInfoProgress {{
+    background-color: {p.bg_input};
+    border: 1px solid {p.border_subtle};
+    border-radius: 3px;
+}}
+QProgressBar#downloadInfoProgress::chunk {{
+    background-color: {p.accent};
+    border-radius: 2px;
+}}
 """
 
 
@@ -1217,6 +1455,7 @@ def build_stylesheet(palette: Palette | str = THEME) -> str:
             _sidebar(palette),
             _buttons(palette),
             _inputs(palette, assets),
+            _date_picker(palette, assets),
             _views(palette, assets),
             _feedback(palette),
             _chrome(palette),
@@ -1280,12 +1519,45 @@ def status_color(status: str, palette: Palette | None = None) -> str:
     }[status_tone(status)]
 
 
+def install_wheel_guard(application):
+    """Ignore wheel events on option controls so scrolling never changes settings.
+
+    Wheel events are marked ignored so the enclosing scroll area can still
+    scroll; only focused dropdown popups keep their own wheel scrolling.
+    """
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox
+
+    guard = getattr(application, "_tdlib_wheel_guard", None)
+    if guard is not None:
+        return guard
+
+    class _WheelGuard(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Wheel:
+                if isinstance(obj, QComboBox):
+                    view = obj.view()
+                    if view is None or not view.isVisible():
+                        event.ignore()
+                        return True
+                elif isinstance(obj, QAbstractSpinBox):
+                    event.ignore()
+                    return True
+            return super().eventFilter(obj, event)
+
+    guard = _WheelGuard(application)
+    application._tdlib_wheel_guard = guard
+    application.installEventFilter(guard)
+    return guard
+
+
 def initialize_theme(application, preferences):
     """Restore theme tokens before creating widgets or generating icons."""
     set_theme_mode(preferences.theme_mode)
     application.setStyle("Fusion")
     apply_theme(application)
     _apply_base_font(application)
+    install_wheel_guard(application)
 
 
 def apply_theme(application):

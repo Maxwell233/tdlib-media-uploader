@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QTreeWidget,
@@ -389,6 +390,10 @@ class TaskPage(QWidget):
         )
         self.queue_empty.action_button.clicked.connect(self.open_upload)
         self.queue_views = QStackedWidget()
+        # Let the page shrink the list/empty stack on short windows instead of
+        # pushing the queue action row below the viewport.
+        self.queue_views.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.queue_views.setMinimumHeight(64)
         self.queue_views.addWidget(self.queue_empty)
         self.queue_views.addWidget(self.queue_list)
         layout.addWidget(self.queue_views, 1)

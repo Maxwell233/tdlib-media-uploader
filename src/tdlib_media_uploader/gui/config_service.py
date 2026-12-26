@@ -140,6 +140,10 @@ def update_toml_value(text: str, section: str, key: str, value: Any) -> str:
         literal = str(value)
     elif isinstance(value, float):
         literal = repr(value)
+    elif isinstance(value, (list, tuple)):
+        literal = "[" + ", ".join(
+            json.dumps(str(item), ensure_ascii=False) for item in value
+        ) + "]"
     else:
         literal = json.dumps(str(value), ensure_ascii=False)
 

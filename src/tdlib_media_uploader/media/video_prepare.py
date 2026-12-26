@@ -322,6 +322,7 @@ def prepare_video_for_telegram(
     *,
     generate_thumbnail: bool = True,
     thumbnail_timestamp_seconds: float | None = None,
+    thumbnail_style: str | None = None,
     max_bytes: int | None = None,
     is_premium: bool | None = None,
     info: Any | None = None,
@@ -391,6 +392,7 @@ def prepare_video_for_telegram(
             thumb_kwargs = {
                 "timestamp_seconds": thumbnail_timestamp_seconds,
                 "duration": dur,
+                "style": thumbnail_style,
             }
             if orig_path != w_path:
                 thumb_kwargs["logical_path"] = orig_path
@@ -485,6 +487,7 @@ def prepare_video_for_telegram(
                 "timestamp_seconds": thumbnail_timestamp_seconds,
                 "duration": processed_info.duration,
                 "logical_path": orig_path,
+                "style": thumbnail_style,
             }
             thumb_path, tw, th = _optional_thumbnail(
                 processed_path, cancel_event=cancel_event, **thumb_kwargs,

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 import stat
 import subprocess
@@ -57,6 +58,18 @@ def format_eta(seconds: float | int | None) -> str:
     mins, secs = divmod(seconds, 60)
     hours, mins = divmod(mins, 60)
     return f"{hours:02d}:{mins:02d}:{secs:02d}" if hours else f"{mins:02d}:{secs:02d}"
+
+
+def format_local_datetime(value: Any, fallback: str = "—") -> str:
+    """Render an ISO timestamp in the local timezone as ``YYYY-MM-DD HH:MM``."""
+    text = str(value or "").strip()
+    if not text:
+        return fallback
+    try:
+        local = datetime.fromisoformat(text).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return text
+    return local.strftime("%Y-%m-%d %H:%M")
 
 
 def path_text(value: Any) -> str:
@@ -230,6 +243,7 @@ __all__ = [
     "detect_ffmpeg",
     "existing_directory_for",
     "format_eta",
+    "format_local_datetime",
     "format_size",
     "hidden_subprocess_kwargs",
     "kind_label",

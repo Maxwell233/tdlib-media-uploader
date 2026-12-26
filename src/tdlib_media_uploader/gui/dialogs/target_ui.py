@@ -53,15 +53,21 @@ def target_title(target, names):
         title = f"频道 · {chat}" if chat else "频道"
     else:
         topic = names.get("topic_name")
-        title = "群组话题"
-        if chat or topic:
-            title += f" · {chat or '未命名群组'} / {topic or '未命名话题'}"
+        if target["forum_topic_id"]:
+            title = "群组话题"
+            if chat or topic:
+                title += f" · {chat or '未命名群组'} / {topic or '未命名话题'}"
+        else:
+            title = f"群组 · {chat}" if chat else "群组"
     return " ".join(title.splitlines())
 
 
 def target_row(target, names):
     # Keep the name, type and IDs in the same order as online search results.
-    kind = "频道" if target["target_mode"] == "channel" else "群组话题"
+    kind = (
+        "频道" if target["target_mode"] == "channel"
+        else ("群组话题" if target.get("forum_topic_id") else "群组")
+    )
     name = names.get("chat_title") or ""
     if target["target_mode"] == "forum_topic" and names.get("topic_name"):
         name = f"{name} / {names['topic_name']}" if name else names["topic_name"]

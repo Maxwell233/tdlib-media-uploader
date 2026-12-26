@@ -31,8 +31,20 @@ class AppStatusBar(QStatusBar):
         self._detail.setObjectName("statusDetailButton")
         self._detail.setEnabled(False)
         self._detail.clicked.connect(self._show_details)
+        self._sync_detail_width()
         self.addPermanentWidget(self._detail)
         self.messageChanged.connect(self._message_changed)
+
+    def _sync_detail_width(self):
+        """Reserve enough room for the full label so CJK glyphs never clip."""
+        text = self._detail.text()
+        metrics = self._detail.fontMetrics()
+        width = max(metrics.horizontalAdvance(text), metrics.boundingRect(text).width())
+        self._detail.setMinimumWidth(width + 30)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_detail_width()
 
     def showMessage(self, text: str, timeout: int = 0):
         self.show_message(text, timeout=timeout)

@@ -36,7 +36,7 @@ class TelegramDirectory:
         self.queries.append(query)
         method = query["@type"]
         chat_id = query.get("chat_id")
-        if method in {"searchChatsOnServer", "getChats"}:
+        if method in {"searchChatsOnServer", "searchChats", "getChats", "searchPublicChats"}:
             return {"chat_ids": [GROUP, CHANNEL, PLAIN_GROUP, 1000, GROUP]}
         if method == "loadChats":
             return {"@type": "ok"}
@@ -641,3 +641,269 @@ def test_switch_to_channel_preserves_inactive_group_and_other_media_on_disk(qt_a
     dialog.save_button.click()
     after = tomllib.loads(path.read_text(encoding="utf-8"))["telegram"]
     assert after == {**before, "video": {**before["video"], "target_mode": "channel", "channel_chat_id": CHANNEL}}
+
+
+def test_target_directory_resolves_missing_chat_and_public_username():
+    class FallbackDirectory(TelegramDirectory):
+        def request_target_info(self, query, *, cancelled=None):
+            method = query["@type"]
+            if method == "getChat" and query["chat_id"] == -1009999999999:
+                raise TDLibError(404, "Chat not found")
+            if method == "createSupergroupChat" and query["supergroup_id"] == 9999999999:
+                return {"id": -1009999999999, "title": "未订阅频道",
+                        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 9999999999,
+                                 "is_channel": True}}
+            if method == "searchPublicChat":
+                if query["username"] != "my_channel":
+                    raise TDLibError(404, "Username not found")
+                return {"id": CHANNEL, "title": "公开频道",
+                        "type": {"@type": "chatTypeSupergroup",
+                                 "supergroup_id": -CHANNEL - 1000000000000, "is_channel": True}}
+            if method in {"searchChatsOnServer", "searchChats"} and query["query"] in {"only_local", "my_channel"}:
+                return {"chat_ids": [CHANNEL] if query["query"] == "only_local" else []}
+            return super().request_target_info(query, cancelled=cancelled)
+
+    client = FallbackDirectory()
+    directory = TargetDirectory(client.request_target_info)
+    assert directory.resolve("-1009999999999", target_mode="channel") == [(-1009999999999, "未订阅频道")]
+    assert directory.resolve("@my_channel", target_mode="channel") == [(CHANNEL, "公开频道")]
+    assert directory.resolve("https://t.me/my_channel", target_mode="channel") == [(CHANNEL, "公开频道")]
+    assert directory.chats("only_local", target_mode="channel") == [(CHANNEL, "照片频道")]
+    assert directory.chats("my_channel", target_mode="channel") == [(CHANNEL, "公开频道")]
+    assert directory.resolve("https://t.me/c/102/45", target_mode="channel") == [(CHANNEL, "照片频道")]
+    with pytest.raises(ValueError, match="负数 Chat ID"):
+        directory.resolve("无效 输入", target_mode="channel")
+
+
+def test_chats_query_merges_public_directory_and_deduplicates():
+    public = -1000000000202
+
+    class PublicDirectory(TelegramDirectory):
+        def request_target_info(self, query, *, cancelled=None):
+            method = query["@type"]
+            if method == "searchPublicChats":
+                self.queries.append(query)
+                return {"chat_ids": [public, CHANNEL]} if query["query"] == "风景" else {"chat_ids": []}
+            if method == "searchChatsOnServer":
+                assert query["limit"] == 100
+                return {"chat_ids": [CHANNEL]}
+            if method == "searchChats":
+                return {"chat_ids": [CHANNEL]}
+            if method in {"loadChats", "getChats"}:
+                assert query["limit"] == 100
+            if method == "getChat" and query["chat_id"] == public:
+                self.queries.append(query)
+                return {"id": public, "title": "风景公开频道",
+                        "type": {"@type": "chatTypeSupergroup", "supergroup_id": -public - 1000000000000,
+                                 "is_channel": True}}
+            if method == "getSupergroup" and query["supergroup_id"] == -public - 1000000000000:
+                return {"is_forum": True, "status": MEMBER}
+            return super().request_target_info(query, cancelled=cancelled)
+
+    client = PublicDirectory()
+    directory = TargetDirectory(client.request_target_info)
+    assert directory.chats("风景", target_mode="channel") == [
+        (CHANNEL, "照片频道"), (public, "风景公开频道"),
+    ]
+    get_ids = [q["chat_id"] for q in client.queries if q["@type"] == "getChat"]
+    assert get_ids == [CHANNEL, public]
+    client.queries.clear()
+    # Public channels are still filtered out of forum_topic mode, but the public
+    # directory is queried so public discussion groups would be discovered.
+    assert directory.chats("风景", target_mode="forum_topic") == []
+    assert any(q["@type"] == "searchPublicChats" for q in client.queries)
+
+
+def test_public_directory_errors_do_not_break_local_search():
+    class PublicFails(TelegramDirectory):
+        def request_target_info(self, query, *, cancelled=None):
+            if query["@type"] == "searchPublicChats":
+                raise TDLibError(404, "Unsupported")
+            return super().request_target_info(query, cancelled=cancelled)
+
+    client = PublicFails()
+    directory = TargetDirectory(client.request_target_info)
+    assert (CHANNEL, "照片频道") in directory.chats("照片", target_mode="channel")
+
+    class PublicThrottled(PublicFails):
+        def request_target_info(self, query, *, cancelled=None):
+            if query["@type"] == "searchPublicChats":
+                raise TDLibError(429, "Too Many Requests: retry after 5")
+            return super().request_target_info(query, cancelled=cancelled)
+
+    with pytest.raises(TDLibError) as exc:
+        TargetDirectory(PublicThrottled().request_target_info).chats("照片", target_mode="channel")
+    assert exc.value.code == 429
+
+
+def test_qt_picker_manual_channel_id_online_and_offline(qt_app, pump, tmp_path, monkeypatch):
+    from tdlib_media_uploader.core.identity import canonical_target
+
+    answers = iter([(str(CHANNEL), True), ("-1005555555555", True), ("不是 ID", True)])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: next(answers))
+
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False,
+                          target_mode="channel")
+    pump(lambda: picker._worker is None)
+    picker.manual_id.click()
+    pump(lambda: picker._worker is None)
+    assert picker.result() == QDialog.DialogCode.Accepted
+    assert picker.selection == (
+        CHANNEL_TARGET, {"chat_title": "照片频道", "topic_name": ""},
+    )
+
+    offline = TargetPicker(SimpleNamespace(target_client=lambda _: None), None,
+                           UiPreferences(tmp_path / "ui.json"), lambda: False,
+                           target_mode="channel")
+    offline.manual_id.click()
+    assert offline.result() == QDialog.DialogCode.Accepted
+    assert offline.selection[0] == canonical_target(
+        {"target_mode": "channel", "channel_chat_id": -1005555555555}
+    )
+    assert offline.selection[1]["chat_title"] == "-1005555555555"
+
+    assert picker._parse_manual_id("https://t.me/c/102/45") == (str(CHANNEL), 0, False)
+    picker.selection = None
+    picker.manual_id.click()
+    assert picker.selection is None
+    assert "ID 格式无效" in picker.status.text()
+
+
+def test_qt_picker_manual_forum_topic_id_and_chat_resolution(qt_app, pump, tmp_path, monkeypatch):
+    from tdlib_media_uploader.core.identity import canonical_target
+
+    answers = iter([(f"{GROUP}:41", True), (str(GROUP), True)])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: next(answers))
+
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker._worker is None)
+    picker.manual_id.click()
+    pump(lambda: picker._worker is None)
+    assert picker.result() == QDialog.DialogCode.Accepted
+    assert picker.selection == (
+        canonical_target(FORUM), {"chat_title": "摄影交流群", "topic_name": ""},
+    )
+
+    picker2 = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker2._worker is None)
+    picker2.manual_id.click()
+    pump(lambda: picker2._worker is None)
+    assert picker2.selection is None
+    assert picker2._chat == (GROUP, "摄影交流群")
+    assert picker2.results.count() == 1
+
+
+def test_directory_resolve_topic_exact_id():
+    directory = TargetDirectory(TelegramDirectory().request_target_info)
+    assert directory.resolve_topic(GROUP, 41) == (GROUP, "摄影交流群", 41, TOPIC["name"])
+    with pytest.raises(TargetRejected, match="未开启话题"):
+        directory.resolve_topic(PLAIN_GROUP, 41)
+    with pytest.raises(TargetRejected, match="是频道"):
+        directory.resolve_topic(CHANNEL, 41)
+    with pytest.raises(TargetRejected, match="话题 42"):
+        directory.resolve_topic(GROUP, 42)
+
+
+def test_qt_picker_search_box_accepts_chat_and_topic_id(qt_app, pump, tmp_path):
+    from tdlib_media_uploader.core.identity import canonical_target
+    from tdlib_media_uploader.gui.components.telegram_target_editor import TelegramTargetEditor
+
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    picker = TargetPicker(session, None, UiPreferences(tmp_path / "ui.json"), lambda: False)
+    pump(lambda: picker._worker is None)
+    picker.query.setText(f"{GROUP}:41")
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    assert picker.result() == QDialog.DialogCode.Accepted
+    assert picker.selection == (
+        canonical_target(FORUM), {"chat_title": "摄影交流群", "topic_name": TOPIC["name"]},
+    )
+
+    editor = TelegramTargetEditor()
+    editor.chat_id.setText(f"{GROUP}：41")
+    assert editor.validate() == (True, "")
+    assert editor.chat_id.text() == str(GROUP)
+    assert editor.topic_id.text() == "41"
+
+
+def test_plain_supergroup_source_discovery_and_verification():
+    from tdlib_media_uploader.core.identity import validate_send_target, validate_source_target
+
+    directory = TargetDirectory(TelegramDirectory().request_target_info)
+    assert directory.chats_with_kind(str(PLAIN_GROUP), target_mode="forum_topic") == []
+    assert directory.chats_with_kind(
+        str(PLAIN_GROUP), target_mode="forum_topic", allow_plain_group=True,
+    ) == [(PLAIN_GROUP, "普通超级群组", False)]
+    assert directory.resolve_with_kind(
+        str(PLAIN_GROUP), target_mode="forum_topic", allow_plain_group=True,
+    ) == [(PLAIN_GROUP, "普通超级群组", False)]
+    assert directory.chats_with_kind(
+        str(GROUP), target_mode="forum_topic", allow_plain_group=True,
+    ) == [(GROUP, "摄影交流群", True)]
+
+    plain = {"target_mode": "forum_topic", "chat_id": PLAIN_GROUP, "forum_topic_id": 0}
+    assert validate_source_target(plain)["forum_topic_id"] == 0
+    with pytest.raises(ValueError, match="必须填写大于零"):
+        validate_send_target(plain)
+    chat, names = directory.verify_source(plain)
+    assert chat["id"] == PLAIN_GROUP and names == {"chat_title": "普通超级群组", "topic_name": ""}
+    with pytest.raises(TargetRejected, match="已启用话题"):
+        directory.verify_source({"target_mode": "forum_topic", "chat_id": GROUP, "forum_topic_id": 0})
+    with pytest.raises(TargetRejected, match="未启用话题"):
+        directory.verify_source({**plain, "forum_topic_id": 41})
+
+
+def test_qt_picker_and_dialog_allow_plain_group_source(qt_app, pump, tmp_path, monkeypatch):
+    from tdlib_media_uploader.core.identity import canonical_target
+
+    client = TelegramDirectory()
+    session = SimpleNamespace(target_client=lambda _config: client)
+    picker = TargetPicker(
+        session, None, UiPreferences(tmp_path / "ui.json"), lambda: False,
+        allow_plain_group=True,
+    )
+    pump(lambda: picker._worker is None)
+    picker.query.setText(str(PLAIN_GROUP))
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    assert picker.results.count() == 1
+    assert "普通超级群组" in picker.results.item(0).text()
+    picker.results.setCurrentRow(0)
+    picker.choose.click()
+    assert picker.selection == (
+        canonical_target({"target_mode": "forum_topic", "chat_id": PLAIN_GROUP, "forum_topic_id": 0}),
+        {"chat_title": "普通超级群组", "topic_name": ""},
+    )
+
+    answers = iter([(str(PLAIN_GROUP), True)])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: next(answers))
+    manual = TargetPicker(
+        session, None, UiPreferences(tmp_path / "ui.json"), lambda: False,
+        allow_plain_group=True,
+    )
+    pump(lambda: manual._worker is None)
+    manual.manual_id.click()
+    pump(lambda: manual._worker is None)
+    assert manual.selection[0] == picker.selection[0]
+
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    offline_session = SimpleNamespace(target_client=lambda _config: None)
+    source_dialog = target_dialog.TargetDialog(
+        session=offline_session, preferences=prefs, source_mode=True,
+    )
+    assert source_dialog.target_editor.allow_plain_group is True
+    source_dialog.target_mode.setCurrentIndex(source_dialog.target_mode.findData("forum_topic"))
+    source_dialog.chat_id.setText(str(PLAIN_GROUP))
+    source_dialog.topic_id.clear()
+    assert source_dialog.target_editor.validate(active_only=True) == (True, "")
+
+    upload_dialog = target_dialog.TargetDialog(session=object(), preferences=prefs)
+    assert upload_dialog.target_editor.allow_plain_group is False
+    upload_dialog.chat_id.setText(str(PLAIN_GROUP))
+    upload_dialog.topic_id.clear()
+    assert upload_dialog.target_editor.validate(active_only=True)[0] is False

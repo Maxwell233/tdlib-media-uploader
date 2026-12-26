@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 import sys
+from typing import Any, Mapping
 
 
 if __name__ == "__main__" and not getattr(sys, "frozen", False):
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QScrollArea,
     QStackedWidget,
+    QSystemTrayIcon,
     QWidget,
 )
 from ..config.paths import (
@@ -43,7 +46,7 @@ from ..config.paths import (
 )
 from .instance_lock import InstanceLock
 from .application import run_self_test
-from .events import AuthBridge
+from .events import AuthBridge, GuiConsoleUI
 from .pages import (
     HomePage,
     ImagePage,
@@ -53,9 +56,32 @@ from .pages import (
     VideoPage,
 )
 from .workers import ScanWorker, UploadWorker
+from .toc_worker import TocWorker
+from .title_worker import TitleWorker
 from .queue_controller import QueueController
+from .floating_monitor import FloatingMonitor
+from .tray import TrayController
 from ..config.snapshot import snapshot_config
 from ..telegram.session import TDLibSessionManager
+from ..telegram.toc import (
+    TocCancelled,
+    extract_history_groups,
+    extract_local_groups,
+    fetch_existing_toc_messages,
+    local_targets,
+    send_toc_document,
+    update_toc_document,
+)
+from ..telegram.title_history import TitleHistoryStore, revert_groups
+from ..telegram.titles import (
+    SKIP_REASON_LABELS,
+    TitleCancelled,
+    apply_title_edits,
+    extract_title_history,
+    summarize_edit_result,
+)
+from ..telegram.media_download import DownloadCancelled, DownloadOptions
+from ..telegram.message_forward import ForwardCancelled, ForwardOptions
 from ..telegram.targets import TargetRejected, pending_media_kinds
 from .target_lookup import TargetLookupWorker, has_telegram_credentials
 from ..upload.queue import ACTION_REQUIRED, ACTIVE, TaskStatus, UploadTask
@@ -86,6 +112,8 @@ from .config_service import (
     write_config_values,
 )
 from . import config_service
+from .source_names import resolve_source_names
+from ..config import loader as _config_loader
 from .history_service import load_history as _load_history, save_history as _save_history
 from .cache_service import ALL_CACHE_KEYS, current_cache_targets
 from .scanner import scan_result as _scan_result
@@ -94,17 +122,91 @@ from .scanner import scan_result as _scan_result
 _write_config_values = write_config_values
 
 
+_SOURCE_CHAT_HINT = (
+    "\n\n当前登录账号无法读取该聊天：可能已退出该频道/群组、聊天已删除，"
+    "或该「最近目标」来自其他账号。请点「选择来源…」里的「查找频道 / 查找群组和话题」按当前账号重新选择来源。"
+)
+
+
+def _source_error_message(message: Any) -> str:
+    text = str(message or "")
+    if "chat not found" in text.lower() or "无法访问聊天" in text or "无法访问群" in text:
+        return text + _SOURCE_CHAT_HINT
+    return text
+
+
+def _prepare_history_source(client, target: dict):
+    """Materialize and verify a history source with the current TDLib account."""
+    from ..telegram.targets import TargetDirectory  # noqa: PLC0415
+
+    return TargetDirectory(client.request_target_info).verify_source(target)
+
+
+def _rate_limit_options(config: Any = None) -> dict[str, float]:
+    """Read active pacing / flood-wait limits from the ``[tdlib]`` config.
+
+    ``config_service.get_config()`` returns the ``config.loader`` module, while
+    tests may pass a plain mapping; support both shapes.
+    """
+    source = config if config is not None else _config_loader
+    tdlib = source.get("tdlib") or {} if isinstance(source, Mapping) else None
+
+    def _num(key: str, attr: str, default: float, low: float, high: float) -> float:
+        try:
+            value = tdlib.get(key, default) if tdlib is not None else getattr(source, attr, default)
+            return max(low, min(high, float(value)))
+        except (TypeError, ValueError):
+            return default
+
+    return {
+        "edit_interval": _num(
+            "title_edit_interval_seconds", "TITLE_EDIT_INTERVAL_SECONDS",
+            _config_loader.TITLE_EDIT_INTERVAL_SECONDS, 0.0, 10.0,
+        ),
+        "scan_interval": _num(
+            "history_scan_interval_seconds", "HISTORY_SCAN_INTERVAL_SECONDS",
+            _config_loader.HISTORY_SCAN_INTERVAL_SECONDS, 0.0, 10.0,
+        ),
+        "max_rate_wait": _num(
+            "rate_limit_max_wait_seconds", "RATE_LIMIT_MAX_WAIT_SECONDS",
+            _config_loader.RATE_LIMIT_MAX_WAIT_SECONDS, 0.0, 3600.0,
+        ),
+    }
+
+
 _prepare_qt_plugins()
 
 from .dialogs import TargetDialog
+from .dialogs.existing_toc_dialog import ExistingTocDialog
+from .dialogs.target_picker import TargetPicker
+from .dialogs.title_apply_dialog import TitleApplyDialog
+from .dialogs.title_apply_result import TitleApplyResultDialog
+from .dialogs.title_history_dialog import TitleHistoryDialog
+from .dialogs.metadata_dialog import MetadataDialog
+from .download_worker import DownloadWorker
+from .forward_worker import ForwardWorker
 from .pages import (
     HistoryPage,
     InflightPage,
+    MediaDownloadPage,
+    MessageForwardPage,
+    MessageManagerPage,
     SettingsPage,
+    TitlePage,
+    TocPage,
 )
 from .components import AppStatusBar, NavigationSidebar
-from .theme import initialize_theme
+from .theme import initialize_theme, install_wheel_guard
 from .preferences import UiPreferences
+
+
+def _brief_caption(text, limit: int = 48) -> str:
+    """One-line caption preview for confirmation and result dialogs."""
+    for raw in str(text or "").splitlines():
+        line = " ".join(raw.split())
+        if line:
+            return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+    return "（无标题）"
 
 
 class _WorkspaceLayout(QHBoxLayout):
@@ -127,8 +229,9 @@ class MainWindow(QMainWindow):
         cfg = config_service.get_config()
         application = QApplication.instance()
         if application is not None:
+            install_wheel_guard(application)
             self.setWindowIcon(application.windowIcon())
-        self.setWindowTitle(f"TDLib Media Uploader · V{APP_VERSION} · Maximum 2026")
+        self.setWindowTitle(self._window_title())
         self.setMinimumSize(880, 580)
         self.resize(1280, 820)
         self._screen_geometry_connection = None
@@ -141,8 +244,43 @@ class MainWindow(QMainWindow):
         self._close_after_recovery = False
         self._close_after_upload = False
         self._close_after_session = False
+        self._close_after_toc = False
+        self._toc_worker = None
+        self._toc_operation = ""
+        self._toc_resume_queue = False
+        self._close_after_title = False
+        self._title_worker = None
+        self._title_operation = ""
+        self._title_revert_ids: list[str] | None = None
+        self._title_resume_queue = False
+        self._download_worker = None
+        self._download_operation = ""
+        self._download_resume_queue = False
+        self._close_after_download = False
+        self._forward_worker = None
+        self._forward_operation = ""
+        self._forward_resume_queue = False
+        self._close_after_forward = False
         self.scanners: dict[str, ScanWorker] = {}
         self._build_ui(preferences)
+        # Keep the floating monitor parentless so hiding the main window to tray
+        # never hides the always-on-top monitor with it.
+        self.floating_monitor = FloatingMonitor(None)
+        self.floating_monitor.show_main_requested.connect(self._restore_main_window)
+        self.floating_monitor.quit_requested.connect(self._quit_from_monitor)
+        self._tray_quit = False
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = TrayController(self, self)
+            self.tray.quit_action.triggered.connect(self._mark_tray_quit)
+        shell_prefs = getattr(self.nav_sidebar, "preferences", None)
+        shell = (
+            shell_prefs.get_shell_options()
+            if shell_prefs is not None and hasattr(shell_prefs, "get_shell_options")
+            else {}
+        )
+        self.settings_page.general_panel.load_shell_options(shell)
+        self._on_shell_options_changed(self.settings_page.general_panel.shell_payload(), save=False)
         self.telegram_connection_changed.connect(self._telegram_connection, Qt.ConnectionType.QueuedConnection)
         self.telegram_session = TDLibSessionManager(self.telegram_connection_changed.emit)
         store = queue_store if queue_store is not None else UploadQueue(DATA_DIR / "upload_queue.json")
@@ -170,6 +308,11 @@ class MainWindow(QMainWindow):
         self.queue.recovery_finished.connect(self._queue_recovery_finished)
         self.task_page.queue_cancel_requested.connect(self.queue.cancel_recovery)
         self.settings_page.storage_panel.cancel_cleanup_requested.connect(self._cancel_cache_clear)
+        prefs = getattr(self.nav_sidebar, "preferences", None)
+        if prefs is not None and getattr(prefs, "shared_source_dir", False):
+            shared = str(getattr(prefs, "shared_source_path", "") or "").strip()
+            if shared and Path(shared).is_dir():
+                self._apply_shared_source(shared, notify=False)
         self._refresh_pages()
         self._refresh_queue()
         if store.error:
@@ -181,6 +324,110 @@ class MainWindow(QMainWindow):
     @property
     def worker(self):
         return self.queue.worker
+
+    @staticmethod
+    def _window_title() -> str:
+        if APP_VERSION == "2.5.24-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.24"
+        if APP_VERSION == "2.5.23-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.23"
+        if APP_VERSION == "2.5.22-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.22"
+        if APP_VERSION == "2.5.20-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.20"
+        if APP_VERSION == "2.5.19-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.19"
+        if APP_VERSION == "2.5.14-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.14"
+        if APP_VERSION == "2.5.12-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.12"
+        if APP_VERSION == "2.5.11-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.11"
+        if APP_VERSION == "2.5.9-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.9"
+        if APP_VERSION == "2.5.8-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.8"
+        if APP_VERSION == "2.5.7-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.7"
+        if APP_VERSION == "2.5.5-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.5"
+        if APP_VERSION == "2.5.4-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.4"
+        if APP_VERSION == "2.5.3-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.3"
+        if APP_VERSION == "2.5.2-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.2"
+        if APP_VERSION == "2.5.1-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5.1"
+        if APP_VERSION == "2.5.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.5"
+        if APP_VERSION == "2.4.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.4"
+        if APP_VERSION == "2.3.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.3"
+        if APP_VERSION == "2.2.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.2"
+        if APP_VERSION == "2.1.2-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.1.2"
+        if APP_VERSION == "2.1.1-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.1.1"
+        if APP_VERSION == "2.1.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.1"
+        if APP_VERSION == "2.0.6-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.0.6"
+        if APP_VERSION == "2.0.5-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.0.5"
+        if APP_VERSION == "2.0.4-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.0.4"
+        if APP_VERSION == "2.0.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v2.0"
+        if APP_VERSION == "1.2.26-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.26"
+        if APP_VERSION == "1.2.23-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.23"
+        if APP_VERSION == "1.2.22-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.22"
+        if APP_VERSION == "1.2.21-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.21"
+        if APP_VERSION == "1.2.20-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.20"
+        if APP_VERSION == "1.2.19-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.19"
+        if APP_VERSION == "1.2.18-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.18"
+        if APP_VERSION == "1.2.17-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.17"
+        if APP_VERSION == "1.2.16-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.16"
+        if APP_VERSION == "1.2.15-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.15"
+        if APP_VERSION == "1.2.14-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.14"
+        if APP_VERSION == "1.2.11-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.11"
+        if APP_VERSION == "1.2.8-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.8"
+        if APP_VERSION == "1.2.7-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.7"
+        if APP_VERSION == "1.2.6-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.6"
+        if APP_VERSION == "1.2.5-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.5"
+        if APP_VERSION == "1.2.4-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.4"
+        if APP_VERSION == "1.2.3-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.3"
+        if APP_VERSION == "1.2.2-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.2"
+        if APP_VERSION == "1.2.1-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2.1"
+        if APP_VERSION == "1.2.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.2"
+        if APP_VERSION == "1.1.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.1"
+        if APP_VERSION == "1.0.0-enhanced":
+            return "TDLib Media Uploader · 增强版 v1.0"
+        return f"TDLib Media Uploader · V{APP_VERSION} · Maximum 2026"
 
     def _upload_page(self, kind: str):
         """Return a media page after validating the explicit route kind."""
@@ -203,19 +450,65 @@ class MainWindow(QMainWindow):
         self.nav_sidebar = NavigationSidebar(version=APP_VERSION, preferences=preferences)
         self.nav_sidebar.theme_save_failed.connect(self._theme_warning)
         self.sidebar = self.nav_sidebar.list
+        prefs = self.nav_sidebar.preferences
         root.addWidget(self.nav_sidebar)
 
         self.stack = QStackedWidget()
         self.home = HomePage()
-        self.video_page = VideoPage()
-        self.image_page = ImagePage()
-        self.mixed_page = MixedPage()
+        self.video_page = VideoPage(preferences=prefs)
+        self.image_page = ImagePage(preferences=prefs)
+        self.mixed_page = MixedPage(preferences=prefs)
         self.upload_hub = UploadHubPage(self.video_page, self.image_page, self.mixed_page)
         self.task_page = TaskPage()
         self.inflight_page = InflightPage(load_on_init=False)
         self.history_page = HistoryPage()
+        self.toc_page = TocPage(preferences=prefs)
+        self.title_page = TitlePage(preferences=prefs)
+        self.download_page = MediaDownloadPage(
+            preferences=prefs, config=config_service.get_config(),
+        )
+        self.forward_page = MessageForwardPage(
+            preferences=prefs, config=config_service.get_config(),
+        )
+        self.message_manager = MessageManagerPage(
+            title_page=self.title_page, toc_page=self.toc_page,
+            download_page=self.download_page, forward_page=self.forward_page,
+            preferences=prefs, resolve_names=self._resolve_source_label,
+        )
+        self.message_manager.pick_source_requested.connect(self._pick_shared_source)
+        self.message_manager.download_pause_requested.connect(self._download_pause)
+        self.download_page.extract_requested.connect(self._download_scan)
+        self.download_page.download_requested.connect(self._download_start_job)
+        self.download_page.stop_requested.connect(self._download_stop)
+        self.forward_page.extract_requested.connect(self._forward_scan)
+        self.forward_page.forward_requested.connect(self._forward_start_job)
+        self.forward_page.stop_requested.connect(self._forward_stop)
         self.settings_page = SettingsPage(
-            can_save=self._can_change_configuration, preferences=self.nav_sidebar.preferences,
+            can_save=self._can_change_configuration, preferences=prefs,
+        )
+        self.settings_page.upload_panel.profiles_changed.connect(
+            lambda _kind: self._refresh_upload_profiles()
+        )
+        self.settings_page.download_options_panel.options_changed.connect(
+            self.download_page.refresh_options
+        )
+        self.settings_page.download_options_panel.open_directory_requested.connect(
+            self.download_page.open_current_directory
+        )
+        self.download_page.directory_changed.connect(
+            lambda path: self.settings_page.download_options_panel.set_directory(path, save=False)
+        )
+        self.settings_page.forward_options_panel.pick_target_requested.connect(
+            self._pick_forward_target
+        )
+        self.forward_page.pick_target_requested.connect(self._pick_forward_target)
+        self.forward_page.target_changed.connect(
+            lambda target, label: self.settings_page.forward_options_panel.set_target(
+                target, label, save=False
+            )
+        )
+        self.settings_page.forward_options_panel.options_changed.connect(
+            self.forward_page.refresh_options
         )
         self.upload_pages = {
             "video": self.video_page,
@@ -229,11 +522,17 @@ class MainWindow(QMainWindow):
             "image": 1,
             "mixed": 1,
             "task": 2,
-            "inflight": 3,
-            "history": 4,
-            "settings": 5,
+            "messages": 3,
+            "toc": 3,
+            "title": 3,
+            "inflight": 4,
+            "history": 5,
+            "settings": 6,
         }
-        for page in (self.home, self.upload_hub, self.task_page, self.inflight_page, self.history_page, self.settings_page):
+        for page in (
+            self.home, self.upload_hub, self.task_page, self.message_manager,
+            self.inflight_page, self.history_page, self.settings_page,
+        ):
             self.stack.addWidget(page)
         root.addWidget(self.stack, 1)
 
@@ -243,10 +542,31 @@ class MainWindow(QMainWindow):
         self._sync_sidebar_density()
         self.task_page.open_upload.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["upload"]))
         self.home.start_upload.connect(self._open_upload)
+        self.home.open_upload.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["upload"]))
         self.home.open_settings.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["settings"]))
         self.home.open_task_center.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["task"]))
         self.home.open_history.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["history"]))
-        prefs = self.nav_sidebar.preferences
+        self.home.open_inflight.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["inflight"]))
+        self.home.open_messages.connect(
+            lambda: self.sidebar.setCurrentRow(self.sidebar_rows["messages"])
+        )
+        self.home.open_toc.connect(self._open_messages_tab("toc"))
+        self.home.open_title.connect(self._open_messages_tab("title"))
+        self.message_manager.open_settings_requested.connect(self._open_directory_title_settings)
+        self.message_manager.history_requested.connect(self._message_manager_history)
+        self.message_manager.revert_requested.connect(self._title_revert)
+        self.home.open_metadata.connect(self._open_metadata_dialog)
+        self.toc_page.extract_requested.connect(self._toc_extract)
+        self.toc_page.send_requested.connect(self._toc_send)
+        self.toc_page.fetch_existing_requested.connect(self._toc_fetch_existing)
+        self.toc_page.stop_requested.connect(self._toc_stop)
+        self.toc_page.pick_source_requested.connect(lambda mode: self._toc_pick_target(mode, "source"))
+        self.toc_page.pick_dest_requested.connect(lambda mode: self._toc_pick_target(mode, "dest"))
+        self.title_page.extract_requested.connect(self._title_extract)
+        self.title_page.apply_requested.connect(self._title_apply)
+        self.title_page.stop_requested.connect(self._title_stop)
+        self.title_page.pick_source_requested.connect(self._title_pick_source)
+        self.title_page.history_requested.connect(self._title_history)
         self.task_page.set_target_label_provider(prefs.get_target_label)
         for page in self.upload_pages.values():
             page.set_target_label_provider(prefs.get_target_label)
@@ -257,6 +577,10 @@ class MainWindow(QMainWindow):
             page.path_selected.connect(self._save_source_path)
             page.edit_target_requested.connect(self._edit_target)
             page.edit_parameters_requested.connect(self._open_upload_parameters)
+            page.options_saved.connect(self._on_upload_options_saved)
+            page.profile_applied.connect(
+                lambda name: self.statusBar().showMessage(f"已应用参数方案「{name}」")
+            )
         self.task_page.safe_stop_requested.connect(self._safe_stop_upload)
         self.task_page.immediate_stop_requested.connect(self._immediate_stop_upload)
         self.inflight_page.records_changed.connect(self._update_inflight_badge)
@@ -268,6 +592,8 @@ class MainWindow(QMainWindow):
             self._clear_video_processed_cache
         )
         self.settings_page.config_saved.connect(self._on_settings_saved)
+        self.settings_page.upload_panel.shared_source_changed.connect(self._on_shared_source_changed)
+        self.settings_page.general_panel.shell_options_changed.connect(self._on_shell_options_changed)
 
         self.statusBar().showMessage("就绪")
 
@@ -329,8 +655,11 @@ class MainWindow(QMainWindow):
             self.home,
             self.upload_hub,
             self.task_page,
+            self.message_manager,
             self.inflight_page,
             self.history_page,
+            self.toc_page,
+            self.title_page,
             self.settings_page,
         ):
             target.refresh_theme()
@@ -342,13 +671,49 @@ class MainWindow(QMainWindow):
         self.settings_page.refresh()
         self.inflight_page.reload_records()
         self.history_page.reload_records()
+        self._refresh_toc_sources()
+        self._refresh_title_sources()
         if _CONFIG_CREATED:
             self.statusBar().showMessage("已创建 config.toml，请先在设置中填写 Telegram 信息")
 
+    def _on_shell_options_changed(self, values, *, save: bool = True):
+        values = dict(values or {})
+        prefs = getattr(self.nav_sidebar, "preferences", None)
+        if save and prefs is not None and hasattr(prefs, "save_shell_options"):
+            prefs.save_shell_options(values)
+        if self.tray is not None:
+            self.tray.setVisible(bool(values.get("tray_enabled", True)))
+        monitor_enabled = bool(values.get("monitor_enabled", True))
+        queue = getattr(self, "queue", None)
+        if monitor_enabled and queue is not None and queue.worker is not None:
+            self.floating_monitor.show()
+        else:
+            self.floating_monitor.hide()
+            if not monitor_enabled:
+                self.floating_monitor.reset()
+
+    def _toggle_queue_pause(self):
+        self.queue.set_paused(not self.queue.store.paused)
+
+    def _restore_main_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_from_monitor(self):
+        self._mark_tray_quit()
+        self.close()
+
+    def _mark_tray_quit(self):
+        self._tray_quit = True
+
     def _on_settings_saved(self):
         affected = set()
+        pref_updated = False
         for section, key in getattr(self.settings_page, "saved_fields", ()):
-            if section in MEDIA_KINDS:
+            if section == "ui_preferences":
+                pref_updated = True
+            elif section in MEDIA_KINDS:
                 affected.add(section)
                 if key in {"extensions", "thumbnail_timestamp_seconds"}:
                     affected.add("mixed")
@@ -358,6 +723,10 @@ class MainWindow(QMainWindow):
                 affected.update(k for k in MEDIA_KINDS if KIND_PATH_CONFIG_KEYS[k] == key)
             elif section not in {"cache", "upload_retry"}:
                 affected.update(MEDIA_KINDS)
+        if pref_updated:
+            self.message_manager.apply_preferences()
+        self.title_page.load_caption_styles()
+        self.title_page._refresh_options_summary()
         for kind in affected:
             self._upload_page(kind).clear_scan_result()
         if affected:
@@ -598,8 +967,42 @@ class MainWindow(QMainWindow):
 
         complete()
 
+    def _apply_shared_source(self, path: str, *, notify: bool = True):
+        """Write one local source directory to all three upload modes."""
+        path = str(path or "").strip()
+        if not path:
+            return
+        values = {("paths", KIND_PATH_CONFIG_KEYS[kind]): path for kind in MEDIA_KINDS}
+        error = _write_config_values(values)
+        if error:
+            QMessageBox.critical(self, "保存失败", error)
+            for page in self.upload_pages.values():
+                page.refresh_config()
+            return
+        for page in self.upload_pages.values():
+            page.clear_scan_result()
+            page.refresh_config()
+        self.home.clear_scan()
+        self.settings_page.refresh()
+        if notify:
+            self.statusBar().showMessage("图片 / 视频 / 混合已共用同一个来源目录")
+
+    def _on_shared_source_changed(self, enabled: bool, path: str):
+        if enabled and path and Path(path).is_dir():
+            current = {str(_cfg(KIND_PATH_KEYS[kind], "") or "") for kind in MEDIA_KINDS}
+            if len(current) > 1 or path not in current:
+                self._apply_shared_source(path)
+
     def _commit_source_path(self, kind, path):
         normalized = _require_kind(kind)
+        preferences = getattr(self.nav_sidebar, "preferences", None)
+        if preferences is not None and getattr(preferences, "shared_source_dir", False):
+            shared = str(getattr(preferences, "shared_source_path", "") or "").strip() or path
+            if shared != path:
+                preferences.save_shared_source(True, path)
+                self.settings_page.upload_panel.set_shared_source_path(path, enabled=True)
+            self._apply_shared_source(path)
+            return
         section_key = ("paths", KIND_PATH_CONFIG_KEYS[normalized])
         if path == str(_cfg(KIND_PATH_KEYS[normalized], "")):
             return
@@ -630,6 +1033,8 @@ class MainWindow(QMainWindow):
         if self.worker is None:
             pending_count = sum(t.status is TaskStatus.PENDING for t in unresolved)
             self.home.set_task_idle(queued_count=pending_count, blocked=blocked)
+            self.floating_monitor.hide()
+            self.floating_monitor.reset()
 
     def _refresh_queue(self):
         recovering = self.queue.recovery_busy
@@ -667,6 +1072,9 @@ class MainWindow(QMainWindow):
         self.nav_sidebar.set_connection_status(connected, f"{label} · {account}" if account else label)
         self.task_page.set_connection_status(label, connected)
         self._update_disconnect_button()
+        if connected:
+            self.message_manager._resolved_names.clear()
+            self.message_manager._refresh_source_ids()
         if state == "disconnected" and self.statusBar().currentMessage() == "正在关闭 Telegram 会话":
             self.statusBar().showMessage("Telegram 会话已关闭")
 
@@ -839,6 +1247,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("正在验证 Telegram 目标与媒体权限…")
         worker.start()
 
+    @Slot(str)
     @Slot()
     def _finish_target_check(self):
         worker, self._target_check_worker = self._target_check_worker, None
@@ -947,6 +1356,10 @@ class MainWindow(QMainWindow):
         return worker
 
     def _upload_launched(self, task, worker):
+        prefs = getattr(self.nav_sidebar, "preferences", None)
+        shell = prefs.get_shell_options() if prefs is not None and hasattr(prefs, "get_shell_options") else {}
+        if bool(shell.get("monitor_enabled", True)):
+            self.floating_monitor.show()
         plans = task.execution_plans()
         pending = [item for plan in plans for item in plan.pending_items]
         self.task_page.select_task(task.task_id)
@@ -984,6 +1397,7 @@ class MainWindow(QMainWindow):
         eta_val = payload.get("eta")
         eta_str = _fmt_eta(eta_val) if eta_val is not None else ""
         self.home.set_task_progress(current, total, speed_str, eta_str)
+        self.floating_monitor.update_progress(payload)
 
     def _target_from_worker(self, payload: dict):
         mode = str(payload.get("target_mode") or "forum_topic")
@@ -1168,6 +1582,18 @@ class MainWindow(QMainWindow):
         if self.worker is not None:
             QMessageBox.warning(self, "任务运行中", "上传任务运行时不能清理缓存，请先安全停止任务。")
             return False
+        for worker, label in (
+            (self._download_worker, "媒体下载任务"),
+            (self._forward_worker, "消息转发任务"),
+            (self._title_worker, "标题编辑任务"),
+            (self._toc_worker, "目录消息任务"),
+            (self._target_check_worker, "来源核对任务"),
+        ):
+            if worker is not None and worker.isRunning():
+                QMessageBox.warning(
+                    self, "任务运行中", f"{label}运行时不能清理缓存，请先停止或等待完成。"
+                )
+                return False
         active_scans = [worker for worker in self.scanners.values() if worker.isRunning()]
         if active_scans:
             QMessageBox.warning(self, "扫描运行中", "目录扫描运行时不能清理缓存，请等待扫描完成。")
@@ -1308,6 +1734,1425 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{_kind_label(saved_kind)}上传目标{message}")
         dialog.deleteLater()
 
+    # -- directory (TOC) messages --------------------------------------
+    @staticmethod
+    def _toc_target_key(target) -> tuple:
+        try:
+            canonical = canonical_target(dict(target or {}))
+        except ValueError:
+            return ()
+        if not canonical.get("chat_id"):
+            return ()
+        return (
+            canonical.get("target_mode", ""), canonical.get("chat_id"),
+            canonical.get("forum_topic_id", 0),
+        )
+
+    def _toc_source_choices(self) -> list[dict]:
+        preferences = self.nav_sidebar.preferences
+        choices: list[dict] = []
+        seen: set[tuple] = set()
+        try:
+            local = local_targets(DATA_DIR / "uploader.db")
+        except (OSError, RuntimeError, ValueError) as exc:
+            write_app_log("WARNING", f"读取本地上传目录目标失败：{exc}", source="toc")
+            local = []
+        for entry in local:
+            target = dict(entry.get("target") or {})
+            key = self._toc_target_key(target)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            names = preferences.get_target_label(target)
+            choices.append({
+                "target": target, "names": names, "records": entry.get("records", 0),
+                "label": TocPage._format_choice(target, names, entry.get("records", 0)),
+            })
+        for raw in preferences.recent_targets:
+            target = dict(raw)
+            key = self._toc_target_key(target)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            names = preferences.get_target_label(target)
+            choices.append({
+                "target": target, "names": names, "records": None,
+                "label": TocPage._format_choice(target, names) + " · 最近目标",
+            })
+        return choices
+
+    def _refresh_toc_sources(self):
+        if self._toc_worker is not None:
+            return
+        self.toc_page.set_source_choices(self._toc_source_choices())
+
+    def _resolve_source_label(self, target: dict) -> dict[str, str]:
+        """Fetch chat/topic names from the connected account and cache them."""
+        return resolve_source_names(
+            target,
+            preferences=self.nav_sidebar.preferences,
+            online=False,
+        )
+
+    def _pick_shared_source(self, mode: str):
+        if self._toc_worker is not None or self._title_worker is not None:
+            self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
+            return
+        if mode not in {"channel", "forum_topic"}:
+            return
+        config = config_service.get_config()
+        preferences = self.nav_sidebar.preferences
+        dialog = TargetDialog(
+            "video", self, session=self.telegram_session, config=config,
+            preferences=preferences, can_login=lambda: self.worker is None,
+            source_mode=True, initial_mode=mode,
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selection = dialog.selection if accepted else None
+        dialog.deleteLater()
+        if not selection:
+            return
+        target, names = selection
+        page = self.title_page if self.message_manager.current_tab() == "title" else self.toc_page
+        page.set_source_target(target, names)
+        self.statusBar().showMessage("已选择来源：" + self.message_manager.source_name_label.text())
+
+    def _toc_pick_target(self, mode: str, purpose: str):
+        if self._toc_worker is not None or self._title_worker is not None:
+            self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
+            return
+        if mode not in {"channel", "forum_topic"}:
+            return
+        config = config_service.get_config()
+        preferences = self.nav_sidebar.preferences
+        if purpose == "source":
+            dialog = TargetDialog(
+                "video", self, session=self.telegram_session, config=config,
+                preferences=preferences, can_login=lambda: self.worker is None,
+                source_mode=True, initial_mode=mode,
+            )
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            selection = dialog.selection if accepted else None
+            dialog.deleteLater()
+            if not selection:
+                return
+            target, names = selection
+            self.toc_page.set_source_target(target, names)
+            self.statusBar().showMessage("已选择目录来源：" + self.toc_page._source_label())
+            return
+        dialog = TargetPicker(
+            self.telegram_session, config, preferences,
+            can_login=lambda: self.worker is None, parent=self, target_mode=mode,
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selection = dialog.selection if accepted else None
+        dialog.deleteLater()
+        if not selection:
+            return
+        target, names = selection
+        names = dict(names or {})
+        preferences.save_target_label(
+            target, chat_title=names.get("chat_title", ""), topic_name=names.get("topic_name", ""),
+        )
+        preferences.remember_target(target)
+        self.toc_page.set_dest_target(target, names)
+        self.statusBar().showMessage("已选择目录发送目标：" + preferences.format_target_summary(target))
+
+    def _pick_forward_target(self):
+        """Pick a forward destination with the upload-style picker without touching upload config."""
+        if self._forward_worker is not None or self._download_worker is not None:
+            self.statusBar().showMessage("媒体下载或消息转发任务正在运行，请稍候或先停止")
+            return
+        mode = "forum_topic" if self.message_manager.source_combo.currentData() and (
+            self.message_manager.source_combo.currentData().get("target_mode") == "forum_topic"
+        ) else "channel"
+        config = config_service.get_config()
+        preferences = self.nav_sidebar.preferences
+        dialog = TargetPicker(
+            self.telegram_session, config, preferences,
+            can_login=lambda: self.worker is None, parent=self, target_mode=mode,
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selection = dialog.selection if accepted else None
+        dialog.deleteLater()
+        if not selection:
+            return
+        target, names = selection
+        names = dict(names or {})
+        preferences.save_target_label(
+            target, chat_title=names.get("chat_title", ""), topic_name=names.get("topic_name", ""),
+        )
+        preferences.remember_target(target)
+        label = preferences.format_target_summary(target)
+        self.forward_page.set_target(target, label)
+        self.settings_page.forward_options_panel.set_target(target, label)
+        self.statusBar().showMessage("已选择转发目标：" + label)
+
+    def _toc_can_start(self, action: str) -> bool:
+        if self._toc_worker is not None:
+            self.statusBar().showMessage("目录消息任务正在运行，请稍候或先停止")
+            return False
+        if self._title_worker is not None:
+            self.statusBar().showMessage("标题编辑任务正在运行，请稍候或先停止")
+            return False
+        if self._download_worker is not None:
+            self.statusBar().showMessage("媒体下载任务正在运行，请稍候或先停止")
+            return False
+        if self._forward_worker is not None:
+            self.statusBar().showMessage("消息转发任务正在运行，请稍候或先停止")
+            return False
+        if self._cache_clear_worker is not None:
+            self.statusBar().showMessage("请等待缓存清理结束后再处理目录消息")
+            return False
+        if action == "send":
+            if self.worker is not None:
+                QMessageBox.warning(
+                    self, "上传任务运行中", "请等待上传任务完成或安全停止后，再发送目录消息。"
+                )
+                return False
+            if self._target_check_worker is not None:
+                self.statusBar().showMessage("正在验证上传目标，请稍候再发送目录消息")
+                return False
+            if self.queue.recovery_busy:
+                self.statusBar().showMessage("请等待当前队列检查结束后再发送目录消息")
+                return False
+        return True
+
+    def _toc_pause_queue(self) -> bool:
+        if self.queue.store.paused:
+            self._toc_resume_queue = False
+            return True
+        if not self.queue.set_paused(True):
+            self.statusBar().showMessage("无法暂停上传队列，请稍后再处理目录消息")
+            return False
+        self._toc_resume_queue = True
+        return True
+
+    def _toc_start(self, operation: str, job, *, pause_queue: bool):
+        if pause_queue and not self._toc_pause_queue():
+            return
+        bridge = AuthBridge()
+        ui = GuiConsoleUI(bridge, "toc")
+        worker = TocWorker(job, ui=ui, parent=self)
+        worker.bridge = bridge
+        bridge.requested.connect(
+            lambda prompt, password, w=worker: self._show_toc_auth(w, prompt, password),
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.progress.connect(
+            lambda text, w=worker: self.toc_page.set_worker_progress(text) if self._toc_worker is w else None,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.completed.connect(self._toc_completed, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(self._toc_failed, Qt.ConnectionType.QueuedConnection)
+        worker.cancelled.connect(self._toc_cancelled, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        self._toc_worker = worker
+        self._toc_operation = operation
+        self.toc_page.set_busy(True, operation)
+        self.statusBar().showMessage(
+            "正在提取目录分组与链接…" if operation == "extract"
+            else "正在读取已有目录消息…" if operation == "fetch_existing"
+            else "正在发送目录消息…"
+        )
+        worker.start()
+
+    def _toc_stop(self):
+        worker = self._toc_worker
+        if worker is None:
+            return
+        worker.request_stop()
+        self.toc_page.set_worker_progress("正在停止…")
+        self.statusBar().showMessage("正在停止目录消息任务…")
+
+    def _toc_release(self):
+        self._toc_worker = None
+        self._toc_operation = ""
+        self.toc_page.set_busy(False)
+        if self._toc_resume_queue:
+            self._toc_resume_queue = False
+            self.queue.set_paused(False)
+        if self._close_after_toc:
+            self._close_after_toc = False
+            QTimer.singleShot(0, self.close)
+
+    def _show_toc_auth(self, worker, prompt: str, password: bool):
+        if self._toc_worker is not worker or worker.bridge is None:
+            return
+        echo = QLineEdit.EchoMode.Password if password else QLineEdit.EchoMode.Normal
+        value, accepted = QInputDialog.getText(self, "Telegram 登录", prompt, echo)
+        if not password:
+            value = value.strip()
+        if accepted and value:
+            worker.bridge.answer(value)
+        else:
+            worker.bridge.answer("")
+            worker.request_stop()
+
+    def _toc_extract(self):
+        if not self._toc_can_start("extract"):
+            return
+        page = self.toc_page
+        target = page.source_selected()
+        if target is None:
+            page.set_extract_notice("请先选择来源频道或超级群。")
+            return
+        mode = page.current_mode()
+        grouping = page.current_grouping()
+        config = config_service.get_config()
+        session = self.telegram_session
+        if mode == "history":
+            if self.worker is not None:
+                QMessageBox.warning(
+                    self, "上传任务运行中",
+                    "请等待上传任务完成或安全停止后，再从 Telegram 聊天历史提取目录。",
+                )
+                return
+            if not has_telegram_credentials(config):
+                QMessageBox.warning(
+                    self, "需要 Telegram 配置",
+                    "从聊天历史提取目录前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+                )
+                return
+            topic_id = int(target.get("forum_topic_id") or 0) if target.get("target_mode") == "forum_topic" else 0
+            scope = page.scan_scope()
+
+            def job(report, cancelled, token, ui):
+                from ..telegram.tdlib_common import TDJsonClient  # noqa: PLC0415
+
+                with session.acquire(
+                    ui, "TDLib Directory Message", config=config, factory=TDJsonClient,
+                ) as client:
+                    if not session.wait_until_ready(token):
+                        raise TocCancelled("已取消提取")
+                    _prepare_history_source(client, target)
+                    report("已连接 Telegram，正在读取聊天历史…")
+                    rate_opts = _rate_limit_options(config)
+                    return extract_history_groups(
+                        lambda query: client.request_target_info(query, cancelled=cancelled),
+                        int(target["chat_id"]), target=target, topic_id=topic_id,
+                        grouping=grouping, scope=scope,
+                        cancelled=cancelled, progress=report,
+                        scan_interval=rate_opts["scan_interval"],
+                        max_rate_wait=rate_opts["max_rate_wait"],
+                    )
+
+            self._toc_start("extract", job, pause_queue=True)
+            return
+        database = DATA_DIR / "uploader.db"
+
+        def job(report, cancelled, token, ui):
+            client = session.target_client(config)
+            request = (
+                (lambda query: client.request_target_info(query, cancelled=cancelled))
+                if client is not None else None
+            )
+            return extract_local_groups(
+                database, target=target, grouping=grouping, request=request,
+                cancelled=cancelled, progress=report,
+            )
+
+        self._toc_start("extract", job, pause_queue=False)
+
+    def _toc_fetch_existing(self):
+        """Automatically list existing directory messages in the send target."""
+        if not self._toc_can_start("extract"):
+            return
+        page = self.toc_page
+        dest, _names = page.effective_dest()
+        if dest is None:
+            return
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            return
+        session = self.telegram_session
+        target = dict(dest)
+        topic_id = (
+            int(target.get("forum_topic_id") or 0)
+            if target.get("target_mode") == "forum_topic" else 0
+        )
+
+        def job(report, cancelled, token, ui):
+            from ..telegram.tdlib_common import TDJsonClient  # noqa: PLC0415
+
+            with session.acquire(
+                ui, "TDLib Directory Message", config=config, factory=TDJsonClient,
+            ) as client:
+                if not session.wait_until_ready(token):
+                    raise TocCancelled("已取消获取已有目录")
+                _prepare_history_source(client, target)
+                rate_opts = _rate_limit_options(config)
+                return fetch_existing_toc_messages(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    int(target["chat_id"]), topic_id=topic_id,
+                    cancelled=cancelled, progress=report,
+                    scan_interval=rate_opts["scan_interval"],
+                    max_rate_wait=rate_opts["max_rate_wait"],
+                )
+
+        self._toc_start("fetch_existing", job, pause_queue=False)
+
+    def _toc_send(self):
+        if not self._toc_can_start("send"):
+            return
+        page = self.toc_page
+        document = page.document
+        if document is None or document.is_empty:
+            page.set_send_notice("请先提取目录并勾选至少一个条目。")
+            return
+        dest, _names = page.effective_dest()
+        if dest is None:
+            page.set_send_notice("请先选择发送目标。")
+            return
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(
+                self, "需要 Telegram 配置",
+                "发送目录消息前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+            )
+            return
+        preferences = self.nav_sidebar.preferences
+        updating = page.publish_mode() == "update"
+        update_ids: list[int] = []
+        if updating:
+            try:
+                update_ids = page.update_message_ids()
+            except ValueError as exc:
+                page.set_send_notice(str(exc))
+                return
+            if len(document.pages) > len(update_ids):
+                page.set_send_notice(
+                    f"当前目录需要 {len(document.pages)} 条消息，但只提供了 {len(update_ids)} 个消息 ID；"
+                    "请补全消息 ID 或改用“发送新目录”。"
+                )
+                return
+        preview = document.pages[0].text
+        if len(preview) > 520:
+            preview = preview[:520].rstrip() + "…"
+        target_line = preferences.format_target_summary(dest) + f"（Chat ID {dest['chat_id']}"
+        target_line += f" · Topic {dest['forum_topic_id']}）" if dest.get("forum_topic_id") else "）"
+        action = "原地更新" if updating else "向以下目标发送"
+        detail = "\n".join([
+            f"将{action} {len(document.pages)} 条目录消息（共 {document.total_entries} 个条目）：",
+            f"目标：{target_line}",
+            *( [f"更新的消息 ID：{', '.join(str(value) for value in update_ids)}"] if updating else [] ),
+            "",
+            "首条消息预览：",
+            preview,
+            "",
+            "更新现有目录不会新建消息，且以当前预览覆盖原目录内容。是否继续？"
+            if updating else "发送后无法撤回。是否继续？",
+        ])
+        answer = QMessageBox.question(
+            self, "确认更新目录消息" if updating else "确认发送目录消息", detail,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes or not self._toc_can_start("send"):
+            return
+        document = page.document
+        dest, _names = page.effective_dest()
+        if document is None or document.is_empty or dest is None:
+            page.set_send_notice("目录内容或发送目标已变化，请重新核对后再发送。")
+            return
+        session = self.telegram_session
+        target = dict(dest)
+
+        def job(report, cancelled, token, ui):
+            from ..telegram.tdlib_common import TDJsonClient  # noqa: PLC0415
+
+            with session.acquire(
+                ui, "TDLib Directory Message", config=config, factory=TDJsonClient,
+            ) as client:
+                if not session.wait_until_ready(token):
+                    raise TocCancelled("已取消" + ("更新" if updating else "发送"))
+                if updating:
+                    return update_toc_document(
+                        client, document, target=target, message_ids=update_ids,
+                        cancelled=cancelled, progress=report,
+                    )
+                return send_toc_document(
+                    client, document, target=target, cancelled=cancelled, progress=report,
+                )
+
+        self._toc_start("send", job, pause_queue=True)
+
+    @Slot(object)
+    def _toc_completed(self, result):
+        operation = self._toc_operation
+        self._toc_release()
+        if operation == "extract":
+            extraction = result
+            self.toc_page.apply_extract_result(extraction)
+            summary = f"已提取 {extraction.count} 组目录条目"
+            if extraction.warnings:
+                summary += f"（{extraction.warnings[0]}）"
+            self.statusBar().showMessage(summary)
+            write_app_log("INFO", summary, source="toc/extract")
+            return
+        if operation == "fetch_existing":
+            messages = result if isinstance(result, list) else []
+            if not messages:
+                self.statusBar().showMessage("目标聊天中未找到已有目录消息")
+                QMessageBox.information(
+                    self, "获取已有目录", "未在该目标中找到可更新的目录消息。"
+                )
+                return
+            document = self.toc_page.document
+            need = len(document.pages) if document is not None else 1
+            dialog = ExistingTocDialog(messages, required=need, parent=self)
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            selected = dialog.selected_ids() if accepted else []
+            dialog.deleteLater()
+            if selected:
+                self.toc_page.update_ids_edit.setText(", ".join(str(value) for value in selected))
+                self.statusBar().showMessage(f"已选择 {len(selected)} 条已有目录消息用于更新")
+            return
+        if not isinstance(result, dict):
+            return
+        self.toc_page.apply_send_result(result)
+        links = [str(link) for link in (result.get("links") or []) if link]
+        count = len(result.get("message_ids") or ())
+        updated = bool(result.get("updated"))
+        summary = f"{'已更新' if updated else '已发送'} {count} 条目录消息"
+        self.statusBar().showMessage(summary + (f" · {links[0]}" if links else ""))
+        write_app_log("INFO", summary, source="toc/update" if updated else "toc/send")
+        if isinstance(result.get("target"), dict):
+            self.nav_sidebar.preferences.remember_target(result["target"])
+        if updated:
+            self.toc_page.save_update_message_ids(result.get("message_ids") or [])
+        lines = [summary + "。"]
+        if links:
+            lines.extend(["", "消息链接：", *dict.fromkeys(links)])
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle("目录消息已更新" if updated else "目录消息已发送")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("\n".join(lines))
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.exec()
+
+    @Slot(str)
+    def _toc_failed(self, message):
+        operation = self._toc_operation
+        self._toc_release()
+        title = (
+            "提取目录失败" if operation == "extract"
+            else "获取已有目录失败" if operation == "fetch_existing"
+            else "发送目录消息失败"
+        )
+        if operation == "extract":
+            self.toc_page.set_extract_notice(f"提取失败：{message}")
+        else:
+            self.toc_page.set_send_notice(f"{'获取' if operation == 'fetch_existing' else '发送'}失败：{message}")
+        self.statusBar().showMessage(f"{title}：{message}")
+        write_app_log("ERROR", f"{title}：{message}", source="toc")
+        if operation != "fetch_existing":
+            QMessageBox.warning(self, title, _source_error_message(message))
+
+    @Slot(object)
+    def _toc_cancelled(self, info):
+        operation = self._toc_operation
+        self._toc_release()
+        info = info if isinstance(info, dict) else {}
+        sent = info.get("sent") if isinstance(info.get("sent"), list) else []
+        message = str(info.get("message") or "已取消")
+        if operation == "send":
+            if sent:
+                links = [
+                    str(item.get("link") or "") for item in sent if isinstance(item, dict)
+                ]
+                links = [link for link in links if link]
+                self.toc_page.set_send_notice(f"已停止发送：已确认 {len(sent)} 条，其余未发送。")
+                body = f"已停止发送：已确认 {len(sent)} 条目录消息，其余未发送。"
+                if links:
+                    body += "\n\n已确认的消息链接：\n" + "\n".join(dict.fromkeys(links))
+                body += "\n\n未确认的消息请先到目标聊天核对，避免重复发送。"
+                QMessageBox.information(self, "已停止发送目录消息", body)
+            else:
+                self.toc_page.set_send_notice("已停止发送：请先到目标聊天核对是否有消息发出。")
+        else:
+            self.toc_page.set_extract_notice("已取消提取目录。")
+        self.statusBar().showMessage(message)
+
+    # -- online title editing (editMessageCaption) ----------------------
+    def _refresh_title_sources(self):
+        if self._title_worker is not None:
+            return
+        self.title_page.set_source_choices(self._toc_source_choices())
+
+    def _title_pick_source(self, mode: str):
+        if self._title_worker is not None or self._toc_worker is not None:
+            self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
+            return
+        if mode not in {"channel", "forum_topic"}:
+            return
+        config = config_service.get_config()
+        dialog = TargetDialog(
+            "video", self, session=self.telegram_session, config=config,
+            preferences=self.nav_sidebar.preferences, can_login=lambda: self.worker is None,
+            source_mode=True, initial_mode=mode,
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selection = dialog.selection if accepted else None
+        dialog.deleteLater()
+        if not selection:
+            return
+        target, names = selection
+        self.title_page.set_source_target(target, names)
+        self.statusBar().showMessage("已选择标题编辑来源：" + self.title_page._source_label())
+
+    # -- media download -------------------------------------------------
+    def _download_can_start(self) -> bool:
+        if self._download_worker is not None:
+            self.statusBar().showMessage("媒体下载任务正在运行，请稍候或先停止")
+            return False
+        if self._toc_worker is not None or self._title_worker is not None:
+            self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
+            return False
+        if self._forward_worker is not None:
+            self.statusBar().showMessage("消息转发任务正在运行，请稍候或先停止")
+            return False
+        if self._cache_clear_worker is not None:
+            self.statusBar().showMessage("请等待缓存清理结束后再下载媒体")
+            return False
+        return True
+
+    def _download_pause_queue(self) -> bool:
+        if self.queue.store.paused:
+            self._download_resume_queue = False
+            return True
+        if not self.queue.set_paused(True):
+            self.statusBar().showMessage("无法暂停上传队列，请稍后再下载媒体")
+            return False
+        self._download_resume_queue = True
+        return True
+
+    def _download_start(self, operation: str, job, *, pause_queue: bool = True):
+        if pause_queue and not self._download_pause_queue():
+            return
+        bridge = AuthBridge()
+        ui = GuiConsoleUI(bridge, "download")
+        worker = DownloadWorker(job, ui=ui, parent=self)
+        worker.bridge = bridge
+        bridge.requested.connect(
+            lambda prompt, password, w=worker: self._show_download_auth(w, prompt, password),
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.progress.connect(
+            lambda text, w=worker: self.download_page.set_worker_progress(text) if self._download_worker is w else None,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.item_progress.connect(
+            lambda info, w=worker: self.download_page.set_item_progress(info) if self._download_worker is w else None,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.completed.connect(self._download_completed, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(self._download_failed, Qt.ConnectionType.QueuedConnection)
+        worker.cancelled.connect(self._download_cancelled, Qt.ConnectionType.QueuedConnection)
+        worker.paused.connect(self._download_paused, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        self._download_worker = worker
+        self._download_operation = operation
+        self.download_page.set_busy(True, operation)
+        self.download_page.set_status(
+            "正在读取媒体列表…" if operation == "scan" else "正在下载所选媒体…"
+        )
+        bind = getattr(job, "bind_worker", None)
+        if callable(bind):
+            bind(worker)
+        worker.start()
+        return worker
+
+    def _download_pause(self):
+        worker = self._download_worker
+        if worker is None:
+            return
+        worker.request_pause()
+        self.download_page.set_worker_progress("正在暂停并保存进度…")
+
+    def _download_stop(self):
+        worker = self._download_worker
+        if worker is None:
+            return
+        worker.request_stop()
+        self.download_page.set_worker_progress("正在停止…")
+
+    def _download_release(self):
+        self._download_worker = None
+        self._download_operation = ""
+        self.download_page.set_busy(False)
+        if self._download_resume_queue:
+            self._download_resume_queue = False
+            self.queue.set_paused(False)
+        if self._close_after_download:
+            self._close_after_download = False
+            QTimer.singleShot(0, self.close)
+
+    def _show_download_auth(self, worker, prompt: str, password: bool):
+        if worker not in (self._download_worker, self._forward_worker) or worker.bridge is None:
+            return
+        echo = QLineEdit.EchoMode.Password if password else QLineEdit.EchoMode.Normal
+        value, accepted = QInputDialog.getText(self, "Telegram 登录", prompt, echo)
+        if not password:
+            value = value.strip()
+        if accepted and value:
+            worker.bridge.answer(value)
+        else:
+            worker.bridge.answer("")
+            worker.request_stop()
+
+    def _download_scan(self):
+        if not self._download_can_start():
+            return
+        target = self.message_manager.source_combo.currentData()
+        if not isinstance(target, dict) or not target.get("chat_id"):
+            self.download_page.set_status("请先选择来源频道或超级群。")
+            return
+        types = self.download_page.selected_types()
+        if not types:
+            self.download_page.set_status("请至少选择一种媒体类型。")
+            return
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(
+                self, "需要 Telegram 配置",
+                "读取媒体列表前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+            )
+            return
+        from ..telegram.media_download import (
+            download_items, fetch_raw_media_messages, is_protected_chat,
+            prune_stale_checkpoints, prune_stale_temp_files, source_folder_name,
+        )
+        from ..telegram.tdlib_common import TDJsonClient
+
+        stale_count, stale_bytes = prune_stale_temp_files(DATA_DIR / "telegram" / "files")
+        if stale_count:
+            self.download_page.set_status(
+                f"已清理 {stale_count} 个过期下载临时文件，释放 {_fmt_size(stale_bytes)}。"
+            )
+        checkpoint_count, checkpoint_bytes = prune_stale_checkpoints(DATA_DIR / "telegram" / "files")
+        if checkpoint_count:
+            self.download_page.set_status(
+                f"已清理 {checkpoint_count} 个过期断点文件，释放 {_fmt_size(checkpoint_bytes)}。"
+            )
+        session = self.telegram_session
+        target = dict(target)
+        topic_id = int(target.get("forum_topic_id") or 0) if target.get("target_mode") == "forum_topic" else 0
+        scope = self.message_manager.scan_bar.scope()
+        rate_opts = _rate_limit_options(config)
+
+        def job(report, cancelled, token, ui):
+            with session.acquire(ui, "TDLib Media Download", config=config, factory=TDJsonClient) as client:
+                if not session.wait_until_ready(token):
+                    raise DownloadCancelled("已取消读取")
+                chat, names = _prepare_history_source(client, target)
+                protected = is_protected_chat(chat)
+                source_label = source_folder_name(target, names)
+                report(
+                    f"来源：{source_label}，正在读取媒体列表…（受保护内容：优先复用本地缓存）"
+                    if protected else f"来源：{source_label}，正在读取媒体列表…"
+                )
+                raw, scanned = fetch_raw_media_messages(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    int(target["chat_id"]), topic_id=topic_id, scope=scope, content_types=types,
+                    cancelled=cancelled, progress=report,
+                    scan_interval=rate_opts["scan_interval"], max_rate_wait=rate_opts["max_rate_wait"],
+                )
+                return {
+                    "items": download_items(raw, content_types=types), "scanned": scanned,
+                    "protected": protected, "source_label": source_label,
+                }
+
+        self._download_start("scan", job)
+
+    def _download_start_job(self):
+        if not self._download_can_start():
+            return
+        items = self.download_page.selected_items()
+        if not items:
+            self.download_page.set_status("请先读取媒体列表并勾选要下载的文件。")
+            return
+        options = self.download_page.download_options()
+        directory = Path(str(options.directory))
+        if not directory.is_absolute():
+            directory = DATA_DIR / directory
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "无法创建保存目录", f"{directory}\n{exc}")
+            return
+        options = DownloadOptions(
+            directory=directory, by_album=options.by_album, by_source=options.by_source,
+            source_label=options.source_label, protected_content=options.protected_content,
+            cache_dir=options.cache_dir, resume_dir=options.resume_dir,
+            skip_existing=options.skip_existing,
+            max_concurrent=options.max_concurrent, content_types=options.content_types,
+            max_rate_wait=options.max_rate_wait,
+        )
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(self, "需要 Telegram 配置", "下载媒体前，请先登录 Telegram。")
+            return
+        from ..telegram.media_download import download_media
+        from ..telegram.tdlib_common import TDJsonClient
+
+        session = self.telegram_session
+        worker_ref: list[Any] = []
+
+        def job(report, cancelled, token, ui):
+            with session.acquire(ui, "TDLib Media Download", config=config, factory=TDJsonClient) as client:
+                if not session.wait_until_ready(token):
+                    raise DownloadCancelled("已取消下载")
+                worker = worker_ref[0] if worker_ref else None
+                return download_media(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    items, options=options, cancelled=cancelled, progress=report,
+                    paused=(lambda: bool(worker is not None and worker.pause_event.is_set()))
+                    if worker is not None else None,
+                    item_progress=(lambda info: worker.item_progress.emit(info))
+                    if worker is not None else None,
+                    update_registry=client,
+                )
+
+        job.bind_worker = lambda worker: worker_ref.append(worker)
+        self._download_start("download", job)
+
+    @Slot(object)
+    def _download_completed(self, result):
+        operation = self._download_operation
+        self._download_release()
+        if operation == "scan":
+            items = result.get("items", []) if isinstance(result, dict) else []
+            scanned = result.get("scanned", 0) if isinstance(result, dict) else 0
+            self.download_page.set_source_info(
+                protected=bool(result.get("protected")) if isinstance(result, dict) else False,
+                source_label=str(result.get("source_label") or "") if isinstance(result, dict) else "",
+            )
+            self.download_page.set_items(items, scanned=scanned)
+            summary = f"已读取 {len(items)} 个可下载媒体文件"
+            self.download_page.set_status(summary)
+            return
+        summary = self.download_page.set_result(result)
+        failed = getattr(result, "failed", []) or []
+        if failed and not self._close_after_download:
+            details = "\n".join(
+                f"消息 {item.get('message_id')} · {item.get('name') or '（无文件名）'}：{item.get('error')}"
+                for item in failed
+            )
+            dialog = TitleApplyResultDialog(
+                self, title="媒体下载结果", summary=summary, details=details,
+                hint="失败文件可在列表中重新勾选后再次下载；已存在且大小一致的文件会自动跳过。",
+            )
+            dialog.exec()
+            dialog.deleteLater()
+
+    @Slot(str)
+    def _download_failed(self, message: str):
+        closing = self._close_after_download
+        self._download_release()
+        self.download_page.set_status(f"下载失败：{self._source_error_message(message)}")
+        if not closing:
+            QMessageBox.warning(self, "媒体下载失败", self._source_error_message(message))
+
+    @Slot(object)
+    def _download_cancelled(self, result):
+        self._download_release()
+        message = str((result or {}).get("message") or "已取消")
+        self.download_page.set_status(message)
+
+    @Slot(object)
+    def _download_paused(self, result):
+        self._download_release()
+        message = "已暂停下载，进度已保留；点击「开始下载」可从断点继续。"
+        self.download_page.set_paused(message)
+
+    # -- message forward ------------------------------------------------
+    def _forward_can_start(self) -> bool:
+        if self._forward_worker is not None:
+            self.statusBar().showMessage("消息转发任务正在运行，请稍候或先停止")
+            return False
+        if self._download_worker is not None:
+            self.statusBar().showMessage("媒体下载任务正在运行，请稍候或先停止")
+            return False
+        if self._toc_worker is not None or self._title_worker is not None:
+            self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
+            return False
+        if self._cache_clear_worker is not None:
+            self.statusBar().showMessage("请等待缓存清理结束后再转发消息")
+            return False
+        return True
+
+    def _forward_pause_queue(self) -> bool:
+        if self.queue.store.paused:
+            self._forward_resume_queue = False
+            return True
+        if not self.queue.set_paused(True):
+            self.statusBar().showMessage("无法暂停上传队列，请稍后再转发消息")
+            return False
+        self._forward_resume_queue = True
+        return True
+
+    def _forward_start(self, operation: str, job, *, pause_queue: bool = True):
+        if pause_queue and not self._forward_pause_queue():
+            return
+        bridge = AuthBridge()
+        ui = GuiConsoleUI(bridge, "forward")
+        worker = ForwardWorker(job, ui=ui, parent=self)
+        worker.bridge = bridge
+        bridge.requested.connect(
+            lambda prompt, password, w=worker: self._show_download_auth(w, prompt, password),
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.progress.connect(
+            lambda text, w=worker: self.forward_page.set_worker_progress(text) if self._forward_worker is w else None,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.completed.connect(self._forward_completed, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(self._forward_failed, Qt.ConnectionType.QueuedConnection)
+        worker.cancelled.connect(self._forward_cancelled, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        self._forward_worker = worker
+        self._forward_operation = operation
+        self.forward_page.set_busy(True, operation)
+        self.statusBar().showMessage(
+            "正在读取消息列表…" if operation == "scan" else "正在转发所选消息…"
+        )
+        worker.start()
+
+    def _forward_stop(self):
+        worker = self._forward_worker
+        if worker is None:
+            return
+        worker.request_stop()
+        self.forward_page.set_worker_progress("正在停止…")
+        self.statusBar().showMessage("正在停止消息转发任务…")
+
+    def _forward_release(self):
+        self._forward_worker = None
+        self._forward_operation = ""
+        self.forward_page.set_busy(False)
+        if self._forward_resume_queue:
+            self._forward_resume_queue = False
+            self.queue.set_paused(False)
+        if self._close_after_forward:
+            self._close_after_forward = False
+            QTimer.singleShot(0, self.close)
+
+    def _forward_scan(self):
+        if not self._forward_can_start():
+            return
+        target = self.message_manager.source_combo.currentData()
+        if not isinstance(target, dict) or not target.get("chat_id"):
+            self.forward_page.set_status("请先选择来源频道或超级群。")
+            return
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(
+                self, "需要 Telegram 配置",
+                "读取消息列表前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+            )
+            return
+        from ..telegram.message_forward import fetch_raw_messages, forward_items
+        from ..telegram.tdlib_common import TDJsonClient
+
+        session = self.telegram_session
+        target = dict(target)
+        topic_id = int(target.get("forum_topic_id") or 0) if target.get("target_mode") == "forum_topic" else 0
+        scope = self.message_manager.scan_bar.scope()
+        rate_opts = _rate_limit_options(config)
+
+        def job(report, cancelled, token, ui):
+            with session.acquire(ui, "TDLib Message Forward", config=config, factory=TDJsonClient) as client:
+                if not session.wait_until_ready(token):
+                    raise ForwardCancelled("已取消读取")
+                _prepare_history_source(client, target)
+                raw, scanned = fetch_raw_messages(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    int(target["chat_id"]), topic_id=topic_id, scope=scope,
+                    cancelled=cancelled, progress=report,
+                    scan_interval=rate_opts["scan_interval"], max_rate_wait=rate_opts["max_rate_wait"],
+                )
+                return {"items": forward_items(raw), "scanned": scanned}
+
+        self._forward_start("scan", job)
+
+    def _forward_start_job(self):
+        if not self._forward_can_start():
+            return
+        items = self.forward_page.selected_items()
+        if not items:
+            self.forward_page.set_status("请先读取消息列表并勾选要转发的消息。")
+            return
+        dest = self.forward_page.target()
+        if not dest or not dest.get("chat_id"):
+            self.forward_page.set_status("请先点击「选择目标…」设置转发目标。")
+            return
+        source = self.message_manager.source_combo.currentData()
+        if not isinstance(source, dict) or not source.get("chat_id"):
+            self.forward_page.set_status("请先选择来源频道或超级群。")
+            return
+        options = self.forward_page.forward_options()
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(self, "需要 Telegram 配置", "转发消息前，请先登录 Telegram。")
+            return
+        from ..telegram.message_forward import forward_messages
+        from ..telegram.tdlib_common import TDJsonClient
+
+        session = self.telegram_session
+        from_chat_id = int(source["chat_id"])
+        to_chat_id = int(dest["chat_id"])
+        to_topic_id = int(dest.get("forum_topic_id") or 0) if dest.get("target_mode") == "forum_topic" else 0
+        dest = dict(dest)
+        source = dict(source)
+
+        def job(report, cancelled, token, ui):
+            with session.acquire(ui, "TDLib Message Forward", config=config, factory=TDJsonClient) as client:
+                if not session.wait_until_ready(token):
+                    raise ForwardCancelled("已取消转发")
+                _prepare_history_source(client, source)
+                _prepare_history_source(client, dest)
+                return forward_messages(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    items, from_chat_id=from_chat_id, to_chat_id=to_chat_id,
+                    to_topic_id=to_topic_id, options=options,
+                    cancelled=cancelled, progress=report,
+                )
+
+        self._forward_start("forward", job)
+
+    @Slot(object)
+    def _forward_completed(self, result):
+        operation = self._forward_operation
+        self._forward_release()
+        if operation == "scan":
+            items = result.get("items", []) if isinstance(result, dict) else []
+            scanned = result.get("scanned", 0) if isinstance(result, dict) else 0
+            self.forward_page.set_items(items, scanned=scanned)
+            self.statusBar().showMessage(f"已读取 {len(items)} 条可转发消息。")
+            return
+        summary = self.forward_page.set_result(result)
+        self.statusBar().showMessage(summary)
+        failed = getattr(result, "failed", []) or []
+        if failed and not self._close_after_forward:
+            details = "\n".join(
+                f"消息 {item.get('message_id')} · {item.get('summary') or '（无摘要）'}：{item.get('error')}"
+                for item in failed
+            )
+            dialog = TitleApplyResultDialog(
+                self, title="消息转发结果", summary=summary, details=details,
+                hint="受保护或不允许转发的消息无法发送；其余消息已正常处理，可重新勾选失败项再次尝试。",
+            )
+            dialog.exec()
+            dialog.deleteLater()
+
+    @Slot(str)
+    def _forward_failed(self, message: str):
+        closing = self._close_after_forward
+        self._forward_release()
+        self.forward_page.set_status(f"转发失败：{self._source_error_message(message)}")
+        if not closing:
+            QMessageBox.warning(self, "消息转发失败", self._source_error_message(message))
+
+    @Slot(object)
+    def _forward_cancelled(self, result):
+        self._forward_release()
+        message = str((result or {}).get("message") or "已取消")
+        self.forward_page.set_status(message)
+        self.statusBar().showMessage(message)
+
+    def _title_can_start(self, action: str) -> bool:
+        if self._title_worker is not None:
+            self.statusBar().showMessage("标题编辑任务正在运行，请稍候或先停止")
+            return False
+        if self._toc_worker is not None:
+            self.statusBar().showMessage("目录消息任务正在运行，请稍候或先停止")
+            return False
+        if self._download_worker is not None:
+            self.statusBar().showMessage("媒体下载任务正在运行，请稍候或先停止")
+            return False
+        if self._forward_worker is not None:
+            self.statusBar().showMessage("消息转发任务正在运行，请稍候或先停止")
+            return False
+        if self._cache_clear_worker is not None:
+            self.statusBar().showMessage("请等待缓存清理结束后再编辑标题")
+            return False
+        if self._target_check_worker is not None:
+            self.statusBar().showMessage("正在验证目标，请稍候再编辑标题")
+            return False
+        if self.worker is not None:
+            QMessageBox.warning(
+                self, "上传任务运行中",
+                "请等待上传任务完成或安全停止后，再读取或写回消息标题。",
+            )
+            return False
+        if action == "apply" and self.queue.recovery_busy:
+            self.statusBar().showMessage("请等待当前队列检查结束后再写回标题")
+            return False
+        return True
+
+    def _title_pause_queue(self) -> bool:
+        if self.queue.store.paused:
+            self._title_resume_queue = False
+            return True
+        if not self.queue.set_paused(True):
+            self.statusBar().showMessage("无法暂停上传队列，请稍后再编辑标题")
+            return False
+        self._title_resume_queue = True
+        return True
+
+    def _title_start(self, operation: str, job, *, pause_queue: bool):
+        if pause_queue and not self._title_pause_queue():
+            return
+        bridge = AuthBridge()
+        ui = GuiConsoleUI(bridge, "title")
+        worker = TitleWorker(job, ui=ui, parent=self)
+        worker.bridge = bridge
+        bridge.requested.connect(
+            lambda prompt, password, w=worker: self._show_title_auth(w, prompt, password),
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.progress.connect(
+            lambda text, w=worker: self.title_page.set_worker_progress(text) if self._title_worker is w else None,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        worker.completed.connect(self._title_completed, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(self._title_failed, Qt.ConnectionType.QueuedConnection)
+        worker.cancelled.connect(self._title_cancelled, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        self._title_worker = worker
+        self._title_operation = operation
+        self.title_page.set_busy(True, operation)
+        self.statusBar().showMessage(
+            "正在读取媒体消息并生成标题…" if operation == "extract" else "正在写回 Telegram 标题…"
+        )
+        worker.start()
+
+    def _title_stop(self):
+        worker = self._title_worker
+        if worker is None:
+            return
+        worker.request_stop()
+        self.title_page.set_worker_progress("正在停止…")
+        self.statusBar().showMessage("正在停止标题编辑任务…")
+
+    def _title_release(self):
+        self._title_worker = None
+        self._title_operation = ""
+        self._title_revert_ids: list[str] | None = None
+        self.title_page.set_busy(False)
+        if self._title_resume_queue:
+            self._title_resume_queue = False
+            self.queue.set_paused(False)
+        if self._close_after_title:
+            self._close_after_title = False
+            QTimer.singleShot(0, self.close)
+
+    def _show_title_auth(self, worker, prompt: str, password: bool):
+        if self._title_worker is not worker or worker.bridge is None:
+            return
+        echo = QLineEdit.EchoMode.Password if password else QLineEdit.EchoMode.Normal
+        value, accepted = QInputDialog.getText(self, "Telegram 登录", prompt, echo)
+        if not password:
+            value = value.strip()
+        if accepted and value:
+            worker.bridge.answer(value)
+        else:
+            worker.bridge.answer("")
+            worker.request_stop()
+
+    def _title_extract(self):
+        if not self._title_can_start("extract"):
+            return
+        page = self.title_page
+        target = page.source_selected()
+        if target is None:
+            page.set_extract_notice("请先选择来源频道或超级群。")
+            return
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(
+                self, "需要 Telegram 配置",
+                "读取频道/话题媒体标题前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+            )
+            return
+        session = self.telegram_session
+        topic_id = int(target.get("forum_topic_id") or 0) if target.get("target_mode") == "forum_topic" else 0
+        limit = page.current_limit()
+        scope = page.scan_scope()
+        options = page.title_options()
+        chat_id = int(target["chat_id"])
+
+        def job(report, cancelled, token, ui):
+            from ..telegram.tdlib_common import TDJsonClient  # noqa: PLC0415
+
+            with session.acquire(
+                ui, "TDLib Title Editor", config=config, factory=TDJsonClient,
+            ) as client:
+                if not session.wait_until_ready(token):
+                    raise TitleCancelled("已取消读取")
+                _prepare_history_source(client, target)
+                report("已连接 Telegram，正在读取媒体消息…")
+                rate_opts = _rate_limit_options(config)
+                return extract_title_history(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    chat_id, target=target, topic_id=topic_id, limit=limit,
+                    scope=scope, options=options, cancelled=cancelled, progress=report,
+                    scan_interval=rate_opts["scan_interval"],
+                    max_rate_wait=rate_opts["max_rate_wait"],
+                )
+
+        self._title_start("extract", job, pause_queue=True)
+
+    def _title_apply(self):
+        if not self._title_can_start("apply"):
+            return
+        page = self.title_page
+        target = page.source_selected()
+        if target is None:
+            page.set_apply_notice("请先选择来源频道或超级群。")
+            return
+        groups = page.selected_groups()
+        if not groups:
+            page.set_apply_notice("请先勾选至少一个标题有变化的媒体组。")
+            return
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(
+                self, "需要 Telegram 配置",
+                "写回消息标题前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+            )
+            return
+        options = page.title_options()
+        dialog = TitleApplyDialog(
+            self, groups=groups, prefix=options.prefix, caption_limit=page.caption_limit,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            page.set_apply_notice("已取消写回，可在预览窗口修改标题后重试。")
+            return
+        groups = dialog.checked_groups()
+        target = page.source_selected()
+        if not groups or target is None:
+            page.set_apply_notice("预览后没有需要写回的标题，已取消。")
+            return
+        if not self._title_can_start("apply"):
+            return
+        self._title_start_apply_job(target, groups, config)
+
+    def _title_start_apply_job(self, target, groups, config=None):
+        config = config if config is not None else config_service.get_config()
+        chat_id = int(target["chat_id"])
+        session = self.telegram_session
+
+        def job(report, cancelled, token, ui):
+            from ..telegram.tdlib_common import TDJsonClient  # noqa: PLC0415
+
+            with session.acquire(
+                ui, "TDLib Title Editor", config=config, factory=TDJsonClient,
+            ) as client:
+                if not session.wait_until_ready(token):
+                    raise TitleCancelled("已取消写回")
+                options = self.title_page.title_options()
+                rate_opts = _rate_limit_options(config)
+                return apply_title_edits(
+                    lambda query: client.request_target_info(query, cancelled=cancelled),
+                    chat_id, groups, cancelled=cancelled, progress=report,
+                    heading_styles=self.title_page.group_style_row.styles(),
+                    filename_styles=self.title_page.filename_style_row.styles(),
+                    include_filenames=options.include_filenames,
+                    numbered=options.numbered,
+                    edit_interval=rate_opts["edit_interval"],
+                    max_rate_wait=rate_opts["max_rate_wait"],
+                )
+
+        self._title_start("apply", job, pause_queue=True)
+
+    def _open_metadata_dialog(self):
+        """Open the on-demand EXIF / container metadata inspector."""
+        dialog = MetadataDialog(self)
+        dialog.exec()
+
+    def _title_history(self):
+        """Open local caption edit history and allow rolling back selected entries."""
+        store = TitleHistoryStore()
+        entries = store.load()
+        dialog = TitleHistoryDialog(self, entries=entries)
+        dialog.revert_requested.connect(self._title_revert)
+        dialog.exec()
+
+    def _title_revert(self, entries):
+        groups = revert_groups(entries)
+        if not groups:
+            return
+        chat_ids = {int(entry.chat_id) for entry in entries if entry.chat_id < 0}
+        if len(chat_ids) != 1:
+            QMessageBox.warning(self, "无法回退", "所选历史记录来自不同目标，请逐条回退。")
+            return
+        chat_id = chat_ids.pop()
+        target = next((dict(entry.target) for entry in entries if entry.target), {"chat_id": chat_id})
+        config = config_service.get_config()
+        if not has_telegram_credentials(config):
+            QMessageBox.warning(
+                self, "需要 Telegram 配置",
+                "回退标题前，请先在设置中填写 Telegram API ID 和 API Hash 并登录。",
+            )
+            return
+        if not self._title_can_start("apply"):
+            return
+        ids = [entry.id for entry in entries]
+        self._title_revert_ids = ids
+        self._title_start_apply_job({"chat_id": chat_id, **target}, groups, config)
+
+    @Slot(object)
+    def _title_completed(self, result):
+        operation = self._title_operation
+        self._title_release()
+        if operation == "extract":
+            extraction = result
+            self.title_page.apply_extraction(extraction)
+            summary = f"已读取 {extraction.scanned} 条媒体消息，生成 {extraction.count} 个媒体组标题"
+            if extraction.warnings:
+                summary += f"（{extraction.warnings[0]}）"
+            self.statusBar().showMessage(summary)
+            write_app_log("INFO", summary, source="titles/extract")
+            return
+        if not isinstance(result, dict):
+            return
+        self.title_page.apply_result(result)
+        summary = summarize_edit_result(result)
+        self.statusBar().showMessage(summary)
+        write_app_log("INFO", summary, source="titles/apply")
+        lines = [summary + "。"]
+        edited = [item for item in (result.get("edited") or ()) if isinstance(item, dict)]
+        if edited:
+            history = TitleHistoryStore()
+            revert_ids = getattr(self, "_title_revert_ids", None)
+            if revert_ids:
+                done_ids = {int(item.get("message_id") or 0) for item in edited}
+                matched = [
+                    entry.id for entry in history.load()
+                    if entry.id in revert_ids and entry.message_id in done_ids
+                ]
+                history.mark_reverted(matched)
+                self._title_revert_ids = None
+            else:
+                history.record_result(result, target=self.title_page.source_selected())
+            lines.append("")
+            lines.append("已更新：")
+            for record in edited:
+                lines.append(
+                    f"· Album {record.get('number')}（消息 {record.get('message_id')}）："
+                    f"{_brief_caption(record.get('caption'), 70)}"
+                )
+        skipped = [item for item in (result.get("skipped") or ()) if isinstance(item, dict)]
+        if skipped:
+            lines.append("")
+            lines.append("已跳过：")
+            for record in skipped:
+                reason = SKIP_REASON_LABELS.get(str(record.get("reason") or ""), "已跳过")
+                detail = f"（{record.get('detail')}）" if record.get("detail") else ""
+                lines.append(f"· Album {record.get('number')}：{reason}{detail}")
+        failed = [item for item in (result.get("failed") or ()) if isinstance(item, dict)]
+        if failed:
+            lines.append("")
+            lines.append("失败（可重新核对后再次写回）：")
+            for record in failed:
+                lines.append(f"· Album {record.get('number')}：{record.get('detail') or '未知错误'}")
+        limited = sum(
+            1 for record in failed
+            if isinstance(record, dict) and record.get("reason") == "rate_limited"
+        )
+        hint = (
+            "部分组触发 Telegram 限流，可点「仅重试失败组」；"
+            "程序会自动等待要求的时长并从断点继续，可随时停止。"
+            if limited else ""
+        )
+        retry_groups = self.title_page.groups_for_results(failed) if failed else []
+        box = TitleApplyResultDialog(
+            self,
+            title="标题写回结果" if edited else "标题写回完成（没有标题被修改）",
+            summary=summary + "。",
+            details="\n".join(lines[1:]) if len(lines) > 1 else "",
+            can_retry=bool(retry_groups),
+            hint=hint,
+        )
+        box.exec()
+        if box.retry and retry_groups:
+            target = self.title_page.source_selected() or {"chat_id": result.get("chat_id")}
+            if self._title_can_start("apply"):
+                self._title_start_apply_job(target, retry_groups, config_service.get_config())
+
+    @Slot(str)
+    def _title_failed(self, message):
+        operation = self._title_operation
+        self._title_release()
+        title = "读取媒体标题失败" if operation == "extract" else "写回标题失败"
+        if operation == "extract":
+            self.title_page.set_extract_notice(f"读取失败：{message}")
+        else:
+            self.title_page.set_apply_notice(f"写回失败：{message}")
+        self.statusBar().showMessage(f"{title}：{message}")
+        write_app_log("ERROR", f"{title}：{message}", source="titles")
+        QMessageBox.warning(self, title, _source_error_message(message))
+
+    @Slot(object)
+    def _title_cancelled(self, info):
+        operation = self._title_operation
+        self._title_release()
+        info = info if isinstance(info, dict) else {}
+        message = str(info.get("message") or "已取消")
+        result = info.get("result") if isinstance(info.get("result"), dict) else None
+        if operation != "apply":
+            self.title_page.set_extract_notice("已取消读取媒体标题。")
+            self.statusBar().showMessage(message)
+            return
+        if result is None:
+            self.title_page.set_apply_notice("已停止写回标题，尚未处理任何消息。")
+            self.statusBar().showMessage(message)
+            return
+        self.title_page.apply_result(result)
+        summary = summarize_edit_result(result)
+        self.title_page.set_apply_notice(f"已停止写回：{summary}。")
+        self.statusBar().showMessage(f"已停止写回标题：{summary}")
+        write_app_log("WARNING", f"已停止写回标题：{summary}", source="titles")
+        QMessageBox.information(
+            self, "已停止写回标题",
+            f"写回已停止：{summary}。\n未处理的媒体组保持原样，可再次核对后继续写回。",
+        )
+
+    def _open_messages_tab(self, tab: str):
+        def _show():
+            self.sidebar.setCurrentRow(self.sidebar_rows["messages"])
+            self.message_manager.set_current_tab(tab)
+        return _show
+
+    def _message_manager_history(self):
+        """Load local title write-back history into the inline operation table."""
+        self.message_manager.set_history_entries(TitleHistoryStore().load())
+
+    def _open_directory_title_settings(self, tab: str = "title"):
+        self.sidebar.setCurrentRow(self.sidebar_rows["settings"])
+        self.settings_page.open_directory_title_settings(tab)
+
+    def _refresh_upload_profiles(self):
+        for page in self.upload_pages.values():
+            page._refresh_profile_combo()
+
+    def _on_upload_options_saved(self, kind: str, dirty: dict):
+        if not dirty:
+            return
+        if not self._can_change_configuration():
+            return
+        error = _write_config_values(dirty)
+        if error:
+            QMessageBox.warning(self, "保存失败", error)
+            return
+        self.settings_page.saved_fields = tuple(dirty)
+        self.settings_page.upload_panel.load()
+        self.settings_page.upload_panel.mark_clean()
+        self._on_settings_saved()
+
     def _open_upload_parameters(self, kind: str = "video"):
         kind = _require_kind(kind)
         if not self._can_change_configuration():
@@ -1316,6 +3161,12 @@ class MainWindow(QMainWindow):
         self.settings_page.open_upload_parameters(kind)
 
     def _can_change_configuration(self):
+        if self._download_worker is not None:
+            self.statusBar().showMessage("媒体下载任务正在运行，请稍候或先停止")
+            return False
+        if self._forward_worker is not None:
+            self.statusBar().showMessage("消息转发任务正在运行，请稍候或先停止")
+            return False
         if self._cache_clear_worker is not None:
             self.statusBar().showMessage("请等待缓存清理结束，或先取消清理")
             return False
@@ -1344,6 +3195,53 @@ class MainWindow(QMainWindow):
                 worker.request_stop()
 
     def closeEvent(self, event):
+        prefs = getattr(self.nav_sidebar, "preferences", None)
+        shell = prefs.get_shell_options() if prefs is not None and hasattr(prefs, "get_shell_options") else {}
+        if (
+            bool(shell.get("minimize_to_tray", False))
+            and not getattr(self, "_tray_quit", False)
+            and self.tray is not None
+            and self.tray.isVisible()
+        ):
+            self.hide()
+            event.ignore()
+            return
+        if self._close_after_download:
+            event.ignore()
+            return
+        if self._download_worker is not None:
+            self._close_after_download = True
+            self._download_worker.request_stop()
+            self.statusBar().showMessage("正在停止媒体下载任务后关闭窗口")
+            event.ignore()
+            return
+        if self._close_after_forward:
+            event.ignore()
+            return
+        if self._forward_worker is not None:
+            self._close_after_forward = True
+            self._forward_worker.request_stop()
+            self.statusBar().showMessage("正在停止消息转发任务后关闭窗口")
+            event.ignore()
+            return
+        if self._close_after_title:
+            event.ignore()
+            return
+        if self._title_worker is not None:
+            self._close_after_title = True
+            self._title_worker.request_stop()
+            self.statusBar().showMessage("正在停止标题编辑任务后关闭窗口")
+            event.ignore()
+            return
+        if self._close_after_toc:
+            event.ignore()
+            return
+        if self._toc_worker is not None:
+            self._close_after_toc = True
+            self._toc_worker.request_stop()
+            self.statusBar().showMessage("正在停止目录消息任务后关闭窗口")
+            event.ignore()
+            return
         if self._target_check_worker is not None:
             self._close_after_target_check = True
             self._target_check_worker.request_stop()
@@ -1419,6 +3317,14 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         event.accept()
+        # A hidden main window plus a parentless Tool monitor can prevent Qt's
+        # automatic lastWindowClosed quit; make tray/monitor exits deterministic.
+        self.floating_monitor.hide()
+        if self.tray is not None:
+            self.tray.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _retry_close_session(self):
         self._close_after_session = False

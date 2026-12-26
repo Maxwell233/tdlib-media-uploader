@@ -9,6 +9,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from ..core.caption_style import normalize_styles
 from ..core.persistence import atomic_write_text
 from ..core.uploader_database import DEFAULT_MEDIA_METADATA_CACHE_MAX_ENTRIES
 
@@ -270,6 +271,8 @@ staging = _optional_section("staging")
 scan = _optional_section("scan")
 process = _optional_section("process")
 upload = _optional_section("upload")
+download = _optional_section("download")
+forward = _optional_section("forward")
 
 
 # Telegram
@@ -487,6 +490,11 @@ VIDEO_THUMBNAIL_TIMESTAMP_SECONDS = _thumbnail_timestamp_seconds(
     "thumbnail_timestamp_seconds",
     1.0,
 )
+VIDEO_THUMBNAIL_STYLE = str(
+    video.get("thumbnail_style", "single")
+).strip().lower()
+if VIDEO_THUMBNAIL_STYLE not in {"single", "grid4", "grid9"}:
+    raise RuntimeError('[video].thumbnail_style 只能是 "single"、"grid4" 或 "grid9"。')
 
 VIDEO_THUMB_MAX_EDGE = _integer("VIDEO_THUMB_MAX_EDGE",
     video.get(
@@ -510,6 +518,7 @@ VIDEO_VERIFY_ALL_METADATA = _boolean("video.verify_all_metadata_before_upload", 
 PREFETCH_NEXT_ALBUM = _boolean("upload.prefetch_next_album", upload.get("prefetch_next_album", video.get("prefetch_next_album", True)))
 PREFETCH_SLOTS = _bounded_int(upload, "prefetch_slots", 3, 1, 16)
 PREFETCH_MAX_BYTES = _bounded_int(upload, "prefetch_max_bytes", 8 * 1024 ** 3, 1, 1024 ** 4)
+UPLOAD_SPEED_LIMIT_KBPS = _bounded_int(upload, "speed_limit_kbps", 0, 0, 1_000_000)
 VIDEO_PREFETCH_NEXT_ALBUM = PREFETCH_NEXT_ALBUM
 
 VIDEO_COMPATIBILITY_POLICY = str(
@@ -569,6 +578,9 @@ VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS = _boolean("video.caption_include_filenam
 )
 VIDEO_CAPTION_INCLUDE_GROUP_TITLE = _boolean("video.caption_include_group_title", video.get("caption_include_group_title", True)
 )
+_caption = _optional_section("caption")
+CAPTION_GROUP_TITLE_STYLES = normalize_styles(_caption.get("group_title_styles", ()))
+CAPTION_FILENAME_STYLES = normalize_styles(_caption.get("filename_styles", ()))
 IMAGE_CAPTION_INCLUDE_FILENAMES = _boolean("image.caption_include_filenames", image.get("caption_include_filenames", False)
 )
 
@@ -700,6 +712,11 @@ MIXED_THUMBNAIL_TIMESTAMP_SECONDS = _thumbnail_timestamp_seconds(
     "thumbnail_timestamp_seconds",
     VIDEO_THUMBNAIL_TIMESTAMP_SECONDS,
 )
+MIXED_THUMBNAIL_STYLE = str(
+    mixed.get("thumbnail_style", VIDEO_THUMBNAIL_STYLE)
+).strip().lower()
+if MIXED_THUMBNAIL_STYLE not in {"single", "grid4", "grid9"}:
+    raise RuntimeError('[mixed].thumbnail_style 只能是 "single"、"grid4" 或 "grid9"。')
 MIXED_VERIFY_MEDIA = _boolean("mixed.verify_media_before_upload", mixed.get("verify_media_before_upload", mixed.get("validate_media", False))
 )
 
@@ -812,6 +829,16 @@ TDLIB_REQUEST_TIMEOUT = _integer("TDLIB_REQUEST_TIMEOUT",
     )
 )
 
+TITLE_EDIT_INTERVAL_SECONDS = _bounded_float(
+    tdlib, "title_edit_interval_seconds", 0.6, 0.0, 10.0,
+)
+HISTORY_SCAN_INTERVAL_SECONDS = _bounded_float(
+    tdlib, "history_scan_interval_seconds", 0.2, 0.0, 10.0,
+)
+RATE_LIMIT_MAX_WAIT_SECONDS = _bounded_int(
+    tdlib, "rate_limit_max_wait_seconds", 600, 0, 3600,
+)
+
 TDLIB_MESSAGE_SEND_TIMEOUT = _integer("TDLIB_MESSAGE_SEND_TIMEOUT",
     tdlib.get(
         "message_send_timeout_seconds",
@@ -823,6 +850,11 @@ TDLIB_ENABLE_PRELIMINARY_UPLOAD = tdlib.get("enable_preliminary_upload", False)
 if type(TDLIB_ENABLE_PRELIMINARY_UPLOAD) is not bool:
     raise RuntimeError("config.toml 中的 tdlib.enable_preliminary_upload 必须是布尔值。")
 TDLIB_MAX_CONCURRENT_FILE_UPLOADS = _bounded_int(tdlib, "max_concurrent_file_uploads", 4, 1, 16)
+if UPLOAD_SPEED_LIMIT_KBPS > 0:
+    # Multiple concurrent TDLib streams or preliminary uploads would defeat
+    # the average rate cap; keep a single submission path when limiting.
+    TDLIB_MAX_CONCURRENT_FILE_UPLOADS = 1
+    TDLIB_ENABLE_PRELIMINARY_UPLOAD = False
 TDLIB_PRELIMINARY_WAIT_SECONDS = _bounded_int(tdlib, "preliminary_wait_seconds", 30, 1, 600)
 
 TDLIB_DATABASE_ENCRYPTION_KEY = str(
@@ -846,3 +878,13 @@ TDLIB_USE_MESSAGE_DATABASE = _boolean("tdlib.use_message_database", tdlib.get("u
         False
     )
 )
+
+
+# 媒体下载（消息管理 → 媒体下载）
+DOWNLOAD_MAX_CONCURRENT = _bounded_int(download, "max_concurrent", 2, 1, 8)
+DOWNLOAD_BY_ALBUM = _boolean("download.by_album", download.get("by_album", True))
+DOWNLOAD_SKIP_EXISTING = _boolean("download.skip_existing", download.get("skip_existing", True))
+
+# 消息转发（消息管理 → 消息转发）
+FORWARD_BATCH_SIZE = _bounded_int(forward, "batch_size", 10, 1, 100)
+FORWARD_INTERVAL_SECONDS = max(0.0, min(10.0, float(forward.get("interval_seconds", 0.0) or 0.0)))

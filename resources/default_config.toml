@@ -144,6 +144,9 @@ generate_thumbnail = true
 # 视频缩略图截图时间，单位秒，GUI 支持 0.01 秒精度。
 # 封面缓存按截图设置区分，修改后会在下次准备视频时生效。
 thumbnail_timestamp_seconds = 1.00
+# 视频封面样式：single=单帧截图；grid4=4 宫格（2×2 取 4 帧）；grid9=9 宫格（3×3 取 9 帧）。
+# 宫格模式从 screenshot 时间起到视频结尾均匀抽帧，再拼成一张封面，不改变原视频。
+thumbnail_style = "single"
 thumb_max_edge = 320
 thumb_target_kib = 80
 
@@ -172,6 +175,8 @@ album_caption_separator = " · "
 generate_thumbnail = true
 # 混合上传中的视频使用该截图时间，单位秒，支持 0.01 秒精度；未配置时继承 [video]。
 thumbnail_timestamp_seconds = 1.00
+# 混合上传中的视频封面样式：single / grid4 / grid9；未配置时继承 [video]。
+thumbnail_style = "single"
 verify_media_before_upload = false
 
 
@@ -276,6 +281,11 @@ verify_all_images_before_upload = false
 log_verbosity = 1
 request_timeout_seconds = 120
 message_send_timeout_seconds = 86400
+# 主动限速：连续请求之间的最小间隔（秒），降低扫描/写回触发 Telegram 限流的概率。
+# 0 表示不主动限速；命中限流时会自动等待 Telegram 要求的 retry after 并从断点继续。
+title_edit_interval_seconds = 0.6
+history_scan_interval_seconds = 0.2
+rate_limit_max_wait_seconds = 600
 
 database_encryption_key = ""
 
@@ -288,11 +298,24 @@ max_concurrent_file_uploads = 4
 preliminary_wait_seconds = 30
 
 
+# 发送到 Telegram 的标题文字样式（上传相册标题与视频标题管理共用）。
+# Telegram 不支持自定义字体名或 px 字号，仅支持以下文本样式，可多选组合：
+#   bold=加粗, italic=斜体, underline=下划线, strikethrough=删除线,
+#   code=等宽代码（不可与其他样式组合）, spoiler=剧透
+# 留空表示常规文字；软件预览按同一套样式渲染，与 Telegram 实际显示一致。
+[caption]
+group_title_styles = []
+filename_styles = []
+
+
 [upload]
 # 三种媒体共享后台准备队列。字节上限包含正在发送的已准备相册。
 prefetch_next_album = true
 prefetch_slots = 3
 prefetch_max_bytes = 8589934592
+# 平均上传限速（KiB/s）；0 表示不限速。启用后 TDLib 并发上传数自动降为 1。
+# 通过控制相册提交节奏实现平均限速；单个已开始的大文件瞬时速率由 TDLib 决定。
+speed_limit_kbps = 0
 
 
 [upload_retry]
@@ -305,3 +328,16 @@ pause_on_unknown = true
 min_send_interval_seconds = 0.0
 flood_jitter_seconds = 0.25
 flood_max_retries = 1
+
+
+[download]
+# 消息管理「媒体下载」默认参数；保存目录可在页面中选择并记忆。
+max_concurrent = 2          # 同时下载的文件数（1~8）
+by_album = true             # 同一 Album 的消息下载到同一子目录
+skip_existing = true        # 已存在且大小一致的文件自动跳过
+
+
+[forward]
+# 消息管理「消息转发」默认参数；目标与转发方式可在页面中选择并记忆。
+batch_size = 10             # 每次转发请求的消息条数（1~100）
+interval_seconds = 0.0      # 相邻转发请求的最小间隔秒数（0 不主动限速）

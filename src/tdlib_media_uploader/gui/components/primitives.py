@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -294,7 +295,7 @@ class Panel(QFrame):
         self.body = QVBoxLayout()
         self.body.setContentsMargins(0, 0, 0, 0)
         self.body.setSpacing(SPACE["sm"])
-        outer.addLayout(self.body)
+        outer.addLayout(self.body, 1)
 
     def set_title(self, text: str):
         self.title_label.setText(text)
@@ -314,9 +315,13 @@ class PageHeader(QWidget):
 
         text_column = QVBoxLayout()
         text_column.setContentsMargins(0, 0, 0, 0)
-        text_column.setSpacing(5)
+        text_column.setSpacing(3)
         self.setAccessibleDescription(eyebrow)
-        self.title = QLabel(title)
+        self.eyebrow = QLabel(str(eyebrow or ""), self)
+        self.eyebrow.setObjectName("pageEyebrow")
+        self.eyebrow.setVisible(bool(eyebrow))
+        text_column.addWidget(self.eyebrow)
+        self.title = QLabel(title, self)
         self.title.setObjectName("pageTitle")
         text_column.addWidget(self.title)
         self.subtitle = QLabel(subtitle, self)
@@ -339,18 +344,29 @@ class PageHeader(QWidget):
 
 
 class MetricTile(QFrame):
-    """A single readout: quiet label above a tabular figure."""
+    """A single readout: quiet label above a tabular figure, or an inline chip."""
 
-    def __init__(self, label: str, value: str = "—", parent=None, *, tone: str = ""):
+    def __init__(self, label: str, value: str = "—", parent=None, *, tone: str = "",
+                 compact: bool = False):
         super().__init__(parent)
-        self.setObjectName("metricChip")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
-        layout.setSpacing(2)
+        self.compact = bool(compact)
+        self.setObjectName("inlineMetric" if self.compact else "metricChip")
+        if self.compact:
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(SPACE["xs"], 0, SPACE["xs"], 0)
+            layout.setSpacing(5)
+            label_name, value_name = "inlineMetricLabel", "inlineMetricValue"
+            self.setFixedHeight(24)
+            self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        else:
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
+            layout.setSpacing(2)
+            label_name, value_name = "metricChipLabel", "metricChipValue"
         self.label = QLabel(label)
-        self.label.setObjectName("metricChipLabel")
+        self.label.setObjectName(label_name)
         self.value = QLabel(value)
-        self.value.setObjectName("metricChipValue")
+        self.value.setObjectName(value_name)
         self.value.setProperty("tone", tone)
         layout.addWidget(self.label)
         layout.addWidget(self.value)
@@ -367,28 +383,49 @@ class EmptyState(QWidget):
     """Empty-state block: glyph, headline, one line of guidance, optional action."""
 
     def __init__(self, icon: str = "info", title: str = "", hint: str = "",
-                 action_text: str = "", parent=None):
+                 action_text: str = "", parent=None, *, compact: bool = False):
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["xs"], SPACE["sm"], SPACE["xs"], SPACE["sm"])
-        layout.setSpacing(SPACE["xs"])
-        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.compact = bool(compact)
+        if self.compact:
+            self.setObjectName("emptyStateCompact")
+            layout = QHBoxLayout(self)
+            layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+            layout.setSpacing(SPACE["sm"])
+            self.setFixedHeight(64)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            text_column = QVBoxLayout()
+            text_column.setContentsMargins(0, 0, 0, 0)
+            text_column.setSpacing(2)
+        else:
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(SPACE["xs"], SPACE["sm"], SPACE["xs"], SPACE["sm"])
+            layout.setSpacing(SPACE["xs"])
+            layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+            text_column = layout
 
         self.icon_name = icon
-        self.icon_label = GlyphLabel(icon, 23, tone="accent", stroke_width=1.7)
-        self.icon_label.setFixedSize(44, 44)
+        icon_size = 14 if self.compact else 16
+        icon_box = 24 if self.compact else 30
+        self.icon_label = GlyphLabel(icon, icon_size, tone="accent", stroke_width=1.7)
+        self.icon_label.setFixedSize(icon_box, icon_box)
         self.icon_label.setObjectName("emptyIcon")
-        layout.addWidget(self.icon_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        if self.compact:
+            self.icon_label.setProperty("compact", "true")
+        layout.addWidget(self.icon_label,
+                         alignment=Qt.AlignmentFlag.AlignVCenter if self.compact
+                         else Qt.AlignmentFlag.AlignHCenter)
 
         self.title_label = QLabel(title)
-        self.title_label.setObjectName("valueLabel")
-        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.title_label)
+        self.title_label.setObjectName("sectionTitle" if self.compact else "valueLabel")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignLeft if self.compact
+                                      else Qt.AlignmentFlag.AlignCenter)
+        text_column.addWidget(self.title_label)
 
         self.hint_label = QLabel(self)
         self.hint_label.setTextFormat(Qt.TextFormat.PlainText)
         self.hint_label.setObjectName("mutedLabel")
-        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignLeft if self.compact
+                                     else Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
         self.hint_label.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         view = QAction("查看全文", self.hint_label)
@@ -399,7 +436,9 @@ class EmptyState(QWidget):
         self._hint = ""
         self.setAccessibleName(title)
         self.set_text(title, hint)
-        layout.addWidget(self.hint_label)
+        text_column.addWidget(self.hint_label)
+        if self.compact:
+            layout.addLayout(text_column, 1)
 
         self.action_button = None
         if action_text:
@@ -554,7 +593,7 @@ class NavItem(QAbstractButton):
         self.setAccessibleName(label)
         self.setToolTip(label)
         self.setMouseTracking(True)
-        self._row_height = 42
+        self._row_height = 38
 
     # -- state ---------------------------------------------------------
     def set_badge(self, count: int | None, tone: str = "accent"):
@@ -580,8 +619,8 @@ class NavItem(QAbstractButton):
             return QSize(44, self._row_height)
         font = QFont()
         font.setPixelSize(TYPE["body-lg"])
-        width = 12 + 18 + 10 + _text_width(font, self.label_text) + 12 + 34
-        return QSize(max(width, 168), self._row_height)
+        width = 12 + 17 + 9 + _text_width(font, self.label_text) + 12 + 32
+        return QSize(max(width, 156), self._row_height)
 
     def enterEvent(self, event):
         self._hover = True
@@ -602,13 +641,17 @@ class NavItem(QAbstractButton):
         hovered = self._hover and self.isEnabled()
 
         if checked or hovered:
-            background = QColor(THEME.accent_soft if checked else THEME.bg_card_hover)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(background)
+            if checked:
+                tint = QColor(THEME.accent)
+                tint.setAlpha(42)
+                painter.setBrush(tint)
+            else:
+                painter.setBrush(QColor(THEME.bg_card_hover))
             painter.drawRoundedRect(rect.adjusted(0, 1, 0, -1), RADIUS["md"], RADIUS["md"])
 
         if checked:
-            rail = QRectF(rect.left() + 1, rect.center().y() - 9, 3, 18)
+            rail = QRectF(rect.left() + 0.5, rect.center().y() - 9, 3, 18)
             painter.setBrush(QColor(THEME.accent_on_surface))
             painter.drawRoundedRect(rail, 1.5, 1.5)
 
@@ -620,13 +663,13 @@ class NavItem(QAbstractButton):
             painter.setPen(QPen(pen, 1.25))
             painter.drawRoundedRect(rect.adjusted(1.5, 2.5, -1.5, -2.5), RADIUS["md"], RADIUS["md"])
 
-        icon_colour = THEME.accent_on_surface if checked else (THEME.text_primary if hovered else THEME.text_secondary)
-        icon_size = 18
+        icon_colour = THEME.accent_on_surface if checked else (THEME.text_primary if hovered else THEME.text_muted)
+        icon_size = 14
         has_badge = self._badge_set and self._count != 0
         if self._collapsed:
             icon_x = rect.center().x() - icon_size / 2.0
         else:
-            icon_x = rect.left() + 13
+            icon_x = rect.left() + 12
         icon_y = rect.center().y() - icon_size / 2.0
         if self._collapsed and has_badge:
             icon_y -= 4
@@ -639,8 +682,8 @@ class NavItem(QAbstractButton):
         font.setBold(checked)
         painter.setFont(font)
         if not self._collapsed:
-            painter.setPen(QColor(icon_colour))
-            text_rect = QRectF(icon_rect.right() + 10, rect.top(), rect.width() - icon_rect.width() - 46, rect.height())
+            painter.setPen(QColor(THEME.text_primary if checked else icon_colour))
+            text_rect = QRectF(icon_rect.right() + 9, rect.top(), rect.width() - icon_rect.width() - 44, rect.height())
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.label_text)
 
         if has_badge:
@@ -772,7 +815,43 @@ class NavList(QWidget):
             item.update()
 
 
+class RoundedSpinBox(QSpinBox):
+    """SpinBox without steppers, self-painted to match QLineEdit / QComboBox."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.setFrame(False)
+        self.setMinimumHeight(30)
+        editor = self.lineEdit()
+        editor.setStyleSheet(
+            "background: transparent; border: none; padding: 6px 10px;"
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if self.isEnabled():
+            bg = THEME.bg_surface if not self.hasFocus() else THEME.bg_input
+            border = THEME.border_focus if self.hasFocus() else THEME.border_card
+            if self.underMouse():
+                border = THEME.border_hover
+        else:
+            bg = THEME.bg_surface
+            border = THEME.border_subtle
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(bg))
+        painter.drawRoundedRect(rect, RADIUS["md"], RADIUS["md"])
+        painter.setPen(QPen(QColor(border), 1))
+        painter.drawRoundedRect(rect, RADIUS["md"], RADIUS["md"])
+        painter.end()
+        super().paintEvent(event)
+
+
 __all__ = [
+    "RoundedSpinBox",
     "BrandMark",
     "ElidedLabel",
     "EmptyState",

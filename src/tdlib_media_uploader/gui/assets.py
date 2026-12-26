@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QDir, QSaveFile
 
-from .glyphs import build_svg_markup
+from .glyphs import build_svg_markup, glyph_body
 
 _PREFIX = "tdlibuistyle"
 _asset_directory: tempfile.TemporaryDirectory | None = None
@@ -37,9 +37,21 @@ def stylesheet_assets(palette) -> dict[str, str]:
             _asset_directory = tempfile.TemporaryDirectory(prefix="tdlib-uploader-ui-")
         root = Path(_asset_directory.name)
         root.mkdir(exist_ok=True)
+        specs = dict(_asset_specs(palette))
+        specs["calendar-prev"] = ("chevron_left", palette.text_secondary, 2.6)
+        specs["calendar-next"] = ("chevron_right", palette.text_secondary, 2.6)
         paths = {}
-        for name, (glyph, color, width) in _asset_specs(palette).items():
-            data = build_svg_markup(glyph, color=color, stroke_width=width).encode("utf-8")
+        for name, (glyph, color, width) in specs.items():
+            if glyph == "chevron_left":
+                body = f'<g transform="translate(24 0) scale(-1 1)">{glyph_body("chevron_right")}</g>'
+                data = (
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" '
+                    'viewBox="0 0 24 24" fill="none" stroke="'
+                    f'{color}" stroke-width="{width}" stroke-linecap="round" '
+                    f'stroke-linejoin="round">{body}</svg>'
+                ).encode("utf-8")
+            else:
+                data = build_svg_markup(glyph, color=color, stroke_width=width).encode("utf-8")
             digest = hashlib.sha256(data).hexdigest()[:16]
             filename = f"{name}-{digest}.svg"
             target = root / filename
