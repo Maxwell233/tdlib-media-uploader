@@ -154,6 +154,11 @@ class MainWindow(QMainWindow):
         self.history_page.rescan_requested.connect(self._rescan_history)
         self._exiting = False
         self.tray = BackgroundTray(self)
+        from .floating_monitor import FloatingMonitor
+        self.floating_monitor = FloatingMonitor()
+        self.floating_monitor.show_main_requested.connect(self.tray.restore)
+        self.floating_monitor.quit_requested.connect(self.request_exit)
+        self.home.metadata_button.clicked.connect(self._metadata)
         self._add_language_menu()
         from . import review
         review.install(self)
@@ -271,6 +276,9 @@ class MainWindow(QMainWindow):
         prefs = self.nav_sidebar.preferences
         self.task_page.set_target_label_provider(prefs.get_target_label)
         for page in self.upload_pages.values():
+            page.quick_profile.activated.connect(lambda idx, p=page: self._quick_profile(p, idx))
+            page.quick_profile.opening.connect(lambda p=page: self._profile_popup(p))
+            self._profile_popup(page)
             page.set_target_label_provider(prefs.get_target_label)
             page.scan_requested.connect(self._scan)
             page.scan_cancel_requested.connect(self._stop_scan)
@@ -916,7 +924,7 @@ class MainWindow(QMainWindow):
             return
         revision = page.draft_revision
         self._duplicates = {}
-        if result["pending_files"] >= 500 or self.automation.settings.get("sample"):
+        if sum(len(p.items) for p in result["plans"]) >= 500 or result["pending_files"] >= 500 or self.automation.settings.get("sample"):
             from .task_builder import build
             build(self, page, result, kind, config_service.get_config(), revision)
             return
@@ -1046,7 +1054,7 @@ class MainWindow(QMainWindow):
             else:
                 self.statusBar().showMessage(tr("上传任务已加入队列，可继续扫描"))
 
-        if count >= 500:
+        if count >= 500 or sum(len(p.items) for p in task.plans) >= 500:
             from .task_builder import commit
             commit(self, task, added)
         elif self.queue.enqueue(task):
@@ -1086,9 +1094,45 @@ class MainWindow(QMainWindow):
         )
         return worker
 
+    def _profile_popup(self, page):
+        combo = page.quick_profile
+        current = combo.currentText()
+        combo.clear()
+        combo.addItems(list(self.nav_sidebar.preferences.upload_profiles[page.kind]))
+        combo.setCurrentIndex(combo.findText(current) if current else -1)
+
+    def _quick_profile(self, page, index):
+        name = page.quick_profile.itemText(index)
+        settings = self.settings_page
+        if not self._can_change_configuration() or any(p.is_dirty() for p in settings.panels):
+            from ..i18n import label
+            self.statusBar().showMessage(label("请先保存设置或等待任务结束", "Save changes or wait for current tasks"))
+            page.quick_profile.setCurrentIndex(-1)
+            return
+        panel = settings.upload_panel
+        panel.set_current_kind(page.kind)
+        panel._refresh_profiles()
+        position = panel.profile.findText(name)
+        if position >= 0:
+            panel._apply_profile(position)
+            if panel.is_dirty():
+                settings.save_changes()
+                if panel.is_dirty():
+                    self._open_upload_parameters(page.kind)
+                else:
+                    page.clear_scan_result()
+
+    def _metadata(self):
+        from .dialogs.metadata_dialog import MetadataDialog
+        dialog = MetadataDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def _upload_launched(self, task, worker):
         from .task_builder import mark_start
         mark_start(self)
+        if getattr(config_service.get_config(), "UPLOAD_MONITOR", False):
+            self.floating_monitor.show()
         self._holding_awake = self.task_page.prevent_sleep.isChecked()
         if self._holding_awake:
             import ctypes
@@ -1123,6 +1167,8 @@ class MainWindow(QMainWindow):
 
     def _on_worker_progress(self, payload: dict):
         self.observed_transfer = payload.get("transfer_bytes",0)
+        if self.floating_monitor.isVisible():
+            self.floating_monitor.update_progress(payload)
         self.task_page.show_progress(payload)
         current = int(payload.get("done_files", 0) or 0)
         total = int(payload.get("total_files", 0) or 0)
@@ -1222,8 +1268,10 @@ class MainWindow(QMainWindow):
         if task.status is not TaskStatus.PENDING:
             self.tray.notify(tr("上传任务完成") if success and not history_error and not self.queue.write_blocked
                              else tr("上传任务需要处理，请打开任务中心查看"))
+        self.floating_monitor.hide()
+        self.floating_monitor.reset()
         self.automation.finished(task)
-        self.task_page.finish_session(success, message)
+        self.task_page.finish_session(success, message, paused=task.outcome == "WINDOW_CLOSED")
         for upload_page in self.upload_pages.values():
             upload_page.set_running(False)
         if not self.queue.write_blocked:
@@ -1252,6 +1300,20 @@ class MainWindow(QMainWindow):
         if (self.task_page.quit_when_done.isChecked() and not self.queue.write_blocked
                 and not self.scanners and not self.messages_page.worker and not self.queue.recovery_busy
                 and all(t.status in {TaskStatus.COMPLETED, TaskStatus.SKIPPED} for t in self.queue.store.tasks)):
+            from ..core.archive import database
+            from ..i18n import label
+            try:
+                with database().read() as db:
+                    pending = db.execute("SELECT COUNT(*) FROM catalog_jobs").fetchone()[0]
+            except RuntimeError as err:
+                self.statusBar().showMessage(str(err))
+                return
+            if pending and QMessageBox.question(self, label("待更新目录","Catalogs pending"),
+                    label(f"仍有 {pending} 项目录更新，下次连接账号后继续。现在退出？",
+                          f"{pending} catalog updates will resume on the next login. Exit now?"),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                self.task_page.quit_when_done.setChecked(False)
+                return
             self.request_exit()
 
     @Slot(object, bool)
@@ -1669,6 +1731,7 @@ class MainWindow(QMainWindow):
                 self.queue.closing = False
                 event.ignore()
                 return
+        self.floating_monitor.close()
         self.tray.shutdown()
         event.accept()
 

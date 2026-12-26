@@ -1,9 +1,13 @@
 """Search all archived runs, files and attempts without populating the overview."""
 
 import csv
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from PySide6.QtCore import Qt
 import json
 from PySide6.QtWidgets import (
-    QDialog,
+    QDialog, QProgressDialog,
     QVBoxLayout,
     QHBoxLayout,
     QLabel,
@@ -134,7 +138,7 @@ class ArchiveDialog(QDialog):
         self.table.setColumnWidth(4, 300)
         self.note.setText(f"{self.offset + 1 if self.rows else 0} – {self.offset + len(self.rows)}")
         self.summary.setText(
-            L("最近 31 天 · 日期 / 文件 / MiB  ", "Last 31 days · date / files / MiB  ")
+            L("最近 31 天 · 日期 / 文件 / 源文件 MiB  ", "Last 31 days · date / files / source MiB  ")
             + "    ".join(f"{d} / {n} / {(s or 0) / 2**20:.1f}" for d, n, s in stats())
         )
 
@@ -173,18 +177,43 @@ class ArchiveDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(self, "CSV", "uploads.csv", "*.csv")
         if not path:
             return
-        try:
-            with database().read() as db, open(path, "w", newline="", encoding="utf-8-sig") as file:
-                writer = csv.writer(file)
-                writer.writerow(self.columns)
-                for row in db.execute(*self.query()):
-                    writer.writerow(
-                        [
-                            "'" + v
-                            if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
-                            else v
-                            for v in row
-                        ]
-                    )
-        except (OSError, RuntimeError) as error:
-            QMessageBox.warning(self, "CSV", str(error))
+        from .target_lookup import TargetLookupWorker
+        query = self.query()
+        columns = tuple(self.columns)
+        progress = QProgressDialog(L("正在导出全部匹配记录…","Exporting all matches…"),
+                                   L("取消","Cancel"),0,0,self)
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setAutoClose(False)
+        worker = TargetLookupWorker(lambda stop: export_rows(path,query,columns,stop), self)
+        progress.canceled.connect(worker.request_stop)
+        worker.finished.connect(progress.accept)
+        worker.start()
+        progress.exec()
+        if not worker.isFinished():
+            worker.request_stop()
+            worker.wait()
+        worker.deleteLater()
+        progress.deleteLater()
+        if worker.error and not worker.cancelled.is_set():
+            QMessageBox.warning(self, "CSV", str(worker.error))
+
+
+def export_rows(path, query, columns, stop):
+    temp = None
+    try:
+        with database().read() as db, NamedTemporaryFile(mode="w",dir=Path(path).parent,delete=False,
+                                                        newline="",encoding="utf-8-sig") as file:
+            temp = Path(file.name)
+            db.set_progress_handler(lambda: int(stop()), 1000)
+            writer = csv.writer(file)
+            writer.writerow(columns)
+            for row in db.execute(*query):
+                if stop():
+                    return
+                writer.writerow(["'" + v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@"))
+                                 else v for v in row])
+        if not stop():
+            os.replace(temp,path)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)

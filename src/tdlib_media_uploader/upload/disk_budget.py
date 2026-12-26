@@ -16,7 +16,7 @@ def estimate(plan, stager, cache):
         size = item.snapshot.size
         if stager and stager.directory and should_stage(item.path, stager.mode):
             amounts[stager.directory] += size
-        if item.path.suffix.lower() not in {".mp4", ".jpg", ".jpeg"}:
+        if item.path.suffix.lower() not in {".jpg", ".jpeg"}:
             amounts[cache] += size + size // 20
         amounts[cache] += 1024**2
     return amounts
@@ -31,9 +31,12 @@ class DiskBudget:
         self.reservations = {}
 
     def reserve(self, key, plan):
+        return self.reserve_paths(key, estimate(plan, self.stager, self.cache).items())
+
+    def reserve_paths(self, key, paths):
         volumes = {}
         amounts: dict = defaultdict(int)
-        for directory, amount in estimate(plan, self.stager, self.cache).items():
+        for directory, amount in paths:
             folder = Path(directory)
             while not folder.exists() and folder.parent != folder:
                 folder = folder.parent

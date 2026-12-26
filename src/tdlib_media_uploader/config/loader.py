@@ -272,6 +272,9 @@ staging = _optional_section("staging")
 scan = _optional_section("scan")
 process = _optional_section("process")
 upload = _optional_section("upload")
+UPLOAD_MONITOR = _boolean("upload.monitor", upload.get("monitor", False))
+CAPTION_GROUP_TITLE_STYLES = upload.get("title_styles", "")
+CAPTION_FILENAME_STYLES = upload.get("filename_styles", "")
 
 
 # Telegram

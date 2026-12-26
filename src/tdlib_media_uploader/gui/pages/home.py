@@ -84,6 +84,8 @@ class HomePage(QWidget):
         self.task_open_button.clicked.connect(self.open_task_center)
         from ...i18n import label
         self.automation = QPushButton(label("自动上传", "Automation"))
+        self.metadata_button = QPushButton(label("媒体元数据", "Metadata"))
+        header.actions.addWidget(self.metadata_button)
         header.actions.addWidget(self.automation)
         header.actions.addWidget(self.task_open_button)
         layout.addWidget(header)

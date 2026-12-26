@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PyInstaller.building.api import COLLECT, EXE
 from PyInstaller.building.osx import BUNDLE
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 
 PROJECT_DIR = Path(SPEC).resolve().parent
@@ -48,7 +48,7 @@ RESOURCE_DATA = (
     (PROJECT_DIR / "tools" / "ffmpeg-windows.json", "tools"),
 )
 
-datas = []
+datas = copy_metadata("tzdata")
 for source, destination in RESOURCE_DATA:
     if source.is_file():
         datas.append((str(source), destination))
@@ -75,6 +75,7 @@ sys.path.insert(0, str(SRC_DIR))
 PACKAGE_HIDDENIMPORTS = collect_submodules(PACKAGE_NAME)
 hiddenimports = [
     "tdjson",
+    "tzdata",
     "PIL",
     "imageio_ffmpeg",
     "PySide6.QtSvg",

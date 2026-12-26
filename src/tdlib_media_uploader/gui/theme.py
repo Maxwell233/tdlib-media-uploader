@@ -1282,7 +1282,40 @@ def status_color(status: str, palette: Palette | None = None) -> str:
     }[status_tone(status)]
 
 
+def install_wheel_guard(application):
+    """Ignore wheel events on option controls so scrolling never changes settings.
+
+    Wheel events are marked ignored so the enclosing scroll area can still
+    scroll; only focused dropdown popups keep their own wheel scrolling.
+    """
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox
+
+    guard = getattr(application, "_tdlib_wheel_guard", None)
+    if guard is not None:
+        return guard
+
+    class _WheelGuard(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Wheel:
+                if isinstance(obj, QComboBox):
+                    view = obj.view()
+                    if view is None or not view.isVisible():
+                        event.ignore()
+                        return True
+                elif isinstance(obj, QAbstractSpinBox):
+                    event.ignore()
+                    return True
+            return super().eventFilter(obj, event)
+
+    guard = _WheelGuard(application)
+    application._tdlib_wheel_guard = guard
+    application.installEventFilter(guard)
+    return guard
+
+
 def initialize_theme(application, preferences):
+    install_wheel_guard(application)
     """Restore theme tokens before creating widgets or generating icons."""
     set_theme_mode(preferences.theme_mode)
     application.setStyle("Fusion")

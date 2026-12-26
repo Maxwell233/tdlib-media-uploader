@@ -384,6 +384,29 @@ class TargetPicker(QDialog):
         self._next_offset = None
         self.results.clear()
         if self._chat is None:
+            import re
+            match = re.fullmatch(r"(-\d+)[ ,:/]+(\d+)", query)
+            if match and self._target_mode == "forum_topic":
+                self._showing_pinned = self._local_list = False
+                self._chat_query = query
+                chat_id, topic_id = map(int, match.groups())
+                def resolve(cancelled):
+                    directory = TargetLookupWorker.directory(client, cancelled)
+                    choices = directory.chats(str(chat_id), target_mode="forum_topic")
+                    choices = [choice for choice in choices if choice[0] == chat_id]
+                    if not choices:
+                        raise ValueError(tr("未配置"))
+                    topic = client.request_target_info({"@type": "getForumTopic", "chat_id": chat_id,
+                                                        "forum_topic_id": topic_id}, cancelled=cancelled)["info"]
+                    if topic["forum_topic_id"] != topic_id:
+                        raise ValueError(tr("未配置"))
+                    return self._forum_selection(chat_id, choices[0][1], topic_id, topic["name"])
+                def show(value):
+                    self._add_result(target_row(*value), value)
+                    self.results.setCurrentRow(0)
+                    self._update_controls()
+                self._start(resolve, show)
+                return
             self._showing_pinned = False
             self._local_list = False
             self._chat_query = query

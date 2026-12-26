@@ -130,6 +130,13 @@ def run_self_test(*, emit=print, dependency_errors=()) -> int:
         emit(f"tdjson {binding} / TDLib {native}")
     except Exception as exc:
         failures.append(tr('TDLib 版本自检失败：{0}').format(exc))
+    try:
+        from zoneinfo import ZoneInfo
+
+        zone = ZoneInfo.no_cache("Asia/Shanghai")
+        emit(f"tzdata {version('tzdata')} / {zone.key}")
+    except Exception as exc:
+        failures.append(tr('导入 {0} 失败：{1}: {2}').format("tzdata", type(exc).__name__, exc))
     for module_name in (
         "PIL", "tdlib_media_uploader.telegram.tdlib_common",
         "tdlib_media_uploader.media.video_pipeline", "tdlib_media_uploader.media.image_pipeline",

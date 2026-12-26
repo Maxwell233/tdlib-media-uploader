@@ -33,8 +33,10 @@ def poll(window):
     if not client:
         return
     try:
-        updated = settle_one(client, session.account_id)
-        if updated:
+        for _ in range(8):
+            updated = settle_one(client, session.account_id)
+            if not updated:
+                break
             record, complete = updated
             window.inflight_page.reload_records()
             if complete:
@@ -76,8 +78,10 @@ def show(window, values):
     )
     choices = QListWidget()
     for rec, group, _ in values:
+        from ..telegram.delivery_tracker import match_reasons
+        reasons = " / ".join(match_reasons(rec,group))
         choices.addItem(
-            f"{rec['album_key']} · {group.date} · {group.first.id} · {group.title} · {group.names}"
+            f"{reasons} · {rec['album_key']} · {group.date} · {group.first.id} · {group.title} · {group.names}"
         )
     layout.addWidget(choices)
 

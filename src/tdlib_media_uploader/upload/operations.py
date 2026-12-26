@@ -116,7 +116,16 @@ class UploadOperations:
         regenerate = rule and len(plan.pending_items) != rule[3]
         if regenerate:
             from ..core.album import caption_for_pending
-            plan = replace(plan, caption=caption_for_pending(plan))
+            from ..core.caption_style import utf16_units
+            new = caption_for_pending(plan)
+            boundary = utf16_units(rule[0]) + int(bool(rule[0]))
+            entities = []
+            for item in plan.caption_entities:
+                if item["offset"] < boundary:
+                    entities.append(item)
+                elif utf16_units(new) > boundary:
+                    entities.append(dict(item, length=utf16_units(new) - boundary))
+            plan = replace(plan, caption=new, caption_entities=tuple(entities))
         if (plan.caption_entities or regenerate) and contents:
             from ..telegram.rich_text import formatted
 

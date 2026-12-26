@@ -23,6 +23,7 @@ class Media:
     file_id: int
     edited: int
     duration: int = 0
+    unique_id: str = ""
 
     @classmethod
     def read(cls, message):
@@ -33,7 +34,8 @@ class Media:
                    message["date"], (message.get("topic_id") or {}).get("forum_topic_id", 0),
                    kind, content.get("caption") or formatted(""), content.get("show_caption_above_media", False),
                    video.get("file_name") or "", (video.get("video") or {}).get("id", 0),
-                   message.get("edit_date", 0), video.get("duration", 0))
+                   message.get("edit_date", 0), video.get("duration", 0),
+                   ((video.get("video") or {}).get("remote") or {}).get("unique_id", ""))
 
     @property
     def stem(self):
@@ -112,8 +114,14 @@ def with_link(client, group, *, single=False):
         return replace(group, error=str(error))
 
 
+class ScanGroups(list):
+    """High-water mark for fully scanned, stable messages (including text)."""
+    scanned_id = 0
+
+
+
 def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
-                after_id=0, single=False, links=True, progress=lambda count: None):
+                after_id=0, single=False, links=True, progress=lambda count: None, interval=0):
     """Newest first. Carry the last album over page and date/count boundaries."""
     chat = source["chat_id"]
     topic = source.get("forum_topic_id", 0)
@@ -123,7 +131,8 @@ def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
         query.update({"@type": "getForumTopicHistory", "forum_topic_id": topic})
     cursor = 0
     batch = []
-    groups = []
+    groups = ScanGroups()
+    unstable = False
     seen = 0
     topics = {}
 
@@ -155,6 +164,9 @@ def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
     while True:
         if cancelled():
             raise InterruptedError(tr("已取消扫描"))
+        if cursor and interval:
+            from .transfers import wait
+            wait(interval, cancelled, progress)
         page = client.request({**query, "from_message_id": cursor})["messages"]
         previous = cursor
         for message in page:
@@ -163,6 +175,11 @@ def read_groups(client, source, cancelled, *, since=None, until=None, maximum=0,
                 continue
             cursor = mid
             seen += 1
+            if message.get("sending_state") or message.get("scheduling_state"):
+                unstable = True
+                groups.scanned_id = 0
+            elif not unstable and message["chat_id"] == chat:
+                groups.scanned_id = max(groups.scanned_id, mid)
             album = int(message.get("media_album_id") or 0)
             if batch and (not album or album != batch[0].album) and flush():
                 return groups

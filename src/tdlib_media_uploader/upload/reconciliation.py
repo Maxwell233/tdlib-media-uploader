@@ -279,6 +279,7 @@ class ReconciliationService:
             reupload_items: list[dict] = []
             verified_root: Path | None = None
             fallback_reason = ""
+            settled = False
             if successful:
                 snapshots = self._snapshot_items(record)
                 state = self._state_for_journal(
@@ -289,15 +290,20 @@ class ReconciliationService:
                 reupload_items = [
                     snapshots[index] for index in range(len(snapshots)) if index not in successful_indices
                 ]
-                state.mark_album_completed(
-                    confirmed_items,
-                    [row["message_id"] for row in successful],
-                )
+                ids = [row["message_id"] for row in successful]
+                complete = getattr(self.inflight_journal, "complete_album", None)
+                if callable(complete) and getattr(state, "database", None) is not None:
+                    settled = complete(state, confirmed_items, ids, kind=selected_kind, album_key=album_key,
+                                       target=lookup_target, reconcile=True, expected=record,
+                                       members=[row["index"] for row in successful])
+                if not settled:
+                    state.mark_album_completed(confirmed_items, ids)
                 if getattr(state, "source_root", None) is not None:
                     from ..core.filesystem import stable_path
 
                     verified_root = Path(stable_path(state.source_root))
-            self.inflight_journal.mark_not_sent(selected_kind, album_key, target=lookup_target)
+            if not settled:
+                self.inflight_journal.mark_not_sent(selected_kind, album_key, target=lookup_target)
             if not successful:
                 try:
                     snapshots = self._snapshot_items(record)

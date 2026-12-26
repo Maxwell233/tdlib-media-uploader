@@ -39,6 +39,7 @@ Windows x64 构建、PyInstaller macOS arm64 `.app` 构建、Debian amd64 DEB �
 | --- | --- | --- | --- | --- |
 | `tdjson` | `1.8.72`，`requirements-lock.txt` | MIT（Python 绑定；wheel 内含预编译 TDLib） | 否 | 保留 MIT 条款；同时遵守 wheel 内 TDLib 的独立许可证。 |
 | TDLib | `tdjson` wheel 内的原生库 | Boost Software License 1.0 | 否 | 允许组合和再分发；保留上游许可链接。 |
+| tzdata | `2026.6` | Apache-2.0 | 否 | 随包保留 tzdata 分发元数据中的许可证和署名。 |
 | Pillow | `13.0.0` | MIT-CMU | 否 | 许可宽松，但分发时保留上游许可与署名说明。 |
 | `imageio-ffmpeg` | `0.8.1`；平台构建 workflow 使用 `--no-binary imageio-ffmpeg` | BSD 2-Clause | 否 | 仅使用 Python wrapper；不把其 wheel 内置的 FFmpeg 二进制放进发布包。 |
 | FFmpeg（Windows） | BtbN `autobuild-2026-10-31-12-59`，`ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip`；[构建来源清单](tools/ffmpeg-windows.json) | LGPLv3（随包 `tools/ffmpeg/LICENSE.txt`） | 否，LGPL 为弱传染 | 构建 SHA-256：`e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0`；构建标志不含 `--enable-gpl` / `--enable-nonfree`。本项目通过子进程调用可执行文件，不与 Python 源码静态合并；发布包保留许可证、固定资产来源和可替换/源码获取信息。 |

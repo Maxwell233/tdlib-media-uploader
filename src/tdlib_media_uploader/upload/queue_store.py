@@ -154,6 +154,12 @@ class UploadQueue:
                 )
                 if updated.rowcount != 1:
                     raise self._disk_conflict(tr("磁盘上的队列任务已丢失"))
+        for removed in previous.values():
+            if removed.status == TaskStatus.PENDING:
+                connection.execute(
+                    "UPDATE watch_file_snapshots SET state='removed' WHERE state='queued' AND (rule,path) IN "
+                    "(SELECT rule,path FROM watch_tasks WHERE task=?)", (removed.task_id,))
+            connection.execute("DELETE FROM watch_tasks WHERE task=?", (removed.task_id,))
         connection.executemany("DELETE FROM upload_queue_tasks WHERE queue_key=? AND task_id=?",
                                ((self._queue_key, key) for key in previous))
         connection.executemany("DELETE FROM queue_album_receipts WHERE task_id=?", ((key,) for key in previous))
@@ -214,22 +220,28 @@ class UploadQueue:
         self.tasks, self.paused = tasks, paused
         self._revision += 1
 
-    def _commit(self, tasks, paused):
+    def _commit(self, tasks, paused, *, watch_rule=None):
         if self.database is None:
             atomic_write_json(self.path, self._record(tasks, paused))
+            if watch_rule:
+                from ..automation.rules import acknowledge
+                acknowledge(watch_rule,tasks[-1])
         else:
             with self.database.write() as connection:
                 self._write_database(connection, tasks, paused)
+                if watch_rule:
+                    from ..automation.rules import acknowledge_in
+                    acknowledge_in(connection,watch_rule,tasks[-1])
         self._publish(tasks, paused)
 
     @_queue_write
-    def enqueue(self, task):
+    def enqueue(self, task, *, watch_rule=None):
         if any(entry.status in ACTIVE | {TaskStatus.PENDING} and entry.overlaps(task) for entry in self.tasks):
             from ..i18n import label
             raise ValueError(label("同一目标已有文件范围重叠的任务", "A task for this destination already contains these files"))
         if task.status is not TaskStatus.PENDING or any(entry.task_id == task.task_id for entry in self.tasks):
             raise ValueError(tr("任务状态或 ID 无效"))
-        self._commit((*self.tasks, task), self.paused)
+        self._commit((*self.tasks, task), self.paused, watch_rule=watch_rule)
 
     def _review_task(self):
         return next((task for task in self.tasks if task.status is TaskStatus.NEEDS_REVIEW), None)

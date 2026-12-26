@@ -96,11 +96,14 @@ def edit_caption(client, ref, caption, above, original):
     return Media.read(result)
 
 
-def apply_changes(client, records, account, changes, cancelled, progress):
+def apply_changes(client, records, account, changes, cancelled, progress, *, interval=0):
     check_account(client, account)
     done = 0
     skipped = []
-    for change in changes:
+    for index,change in enumerate(changes):
+        if index and interval:
+            from .transfers import wait
+            wait(interval, cancelled, progress)
         if cancelled():
             break
         item = change.item
@@ -115,7 +118,7 @@ def apply_changes(client, records, account, changes, cancelled, progress):
         if cancelled():
             break
         record = dict(account=account, ref=ref, before=item.caption, after=change.new, above=item.above,
-                      state="待核对", filename=item.filename, album=item.album)
+                      state="待核对", filename=item.filename, album=item.album, unique_id=item.unique_id)
         records.save("caption", record)
         try:
             updated = edit_caption(client, ref, change.new, item.above, change.group.items)
@@ -131,7 +134,7 @@ def apply_changes(client, records, account, changes, cancelled, progress):
         records.save("caption", record)
         done += 1
         progress(tr('已修改 {0} / {1} 组').format(done, len(changes)))
-    return tr('完成 {0} 组，跳过 {1} 组。').format(done, len(skipped)) + " ".join(skipped[:3])
+    return tr('完成 {0} 组，跳过 {1} 组。').format(done, len(skipped)) + "\n".join(skipped)
 
 
 def restore(client, records, record):
@@ -139,6 +142,7 @@ def restore(client, records, record):
     ref = record["ref"]
     item = Media.read(current(client, ref))
     if (item.kind != "messageVideo" or item.caption != record["after"] or item.above != record["above"]
+            or (record.get("unique_id") and record["unique_id"] != item.unique_id)
             or item.filename != record["filename"] or item.album != record["album"]
             or item.edited != record.get("edited", item.edited)):
         raise ValueError(tr("消息与本次写入的内容不符，未覆盖"))
@@ -146,6 +150,23 @@ def restore(client, records, record):
     edit_caption(client, ref, record["before"], record["above"], (item,))
     records.save("caption", dict(record, state="已恢复"))
     return tr("原标题已恢复")
+
+
+def restore_many(client, records, edits, cancelled, progress):
+    from ..i18n import label as L
+    done = 0
+    failed = []
+    for record in edits:
+        if cancelled():
+            break
+        try:
+            restore(client, records, record)
+        except ValueError as exc:
+            failed.append(f"{record['ref']['message_id']} · {exc}")
+        else:
+            done += 1
+        progress(f"{done + len(failed)} / {len(edits)}")
+    return L("已恢复 ", "Restored ") + str(done) + "  " + "\n".join(failed)
 
 
 def text_content(page):
@@ -256,5 +277,5 @@ def incremental(client, plan, cancelled, progress, *, cache=None):
             row = entry(with_link(client, group, single=single), label, single)
             rows.setdefault(row["key"], row)
     maximum = client.request({"@type": "getOption", "name": "message_text_length_max"})["value"]
-    updated = dict(plan, entries=list(rows.values()), cursor=max([plan["cursor"]] + [g.first.id for g in groups]))
+    updated = dict(plan, entries=list(rows.values()), cursor=max([plan["cursor"], getattr(groups, "scanned_id", 0)] + [g.first.id for g in groups]))
     return updated, pages_for(updated["entries"], opts, int(maximum))

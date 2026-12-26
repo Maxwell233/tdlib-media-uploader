@@ -118,6 +118,8 @@ class HistoryPage(QWidget):
         self.status_filter.addItem(tr("全部结果"), "all")
         self.status_filter.addItem(tr("仅成功"), "success")
         self.status_filter.addItem(tr("未完成"), "failed")
+        from ...i18n import label
+        self.status_filter.addItem(label("仅已跳过", "Skipped only"), "skipped")
         self.status_filter.currentIndexChanged.connect(self._apply_filter)
         filter_bar.addWidget(self.status_filter)
         archive = QPushButton(display("历史库 / CSV", "Archive / CSV"))
@@ -168,7 +170,8 @@ class HistoryPage(QWidget):
         else:
             self._read_error = None
         self._all_records = list(reversed(records or []))
-        self.clear_btn.setEnabled(bool(records))
+        from ..history_service import has_completed
+        self.clear_btn.setEnabled(records is not None and (bool(records) or has_completed()))
         self._apply_filter()
         self.snapshot_changed.emit(records)
 
@@ -200,6 +203,8 @@ class HistoryPage(QWidget):
             if kind != "all" and str(r.get("kind", "")).lower() != kind:
                 continue
             is_success = bool(r.get("success"))
+            if status_mode == "skipped" and r.get("status") != "SKIPPED":
+                continue
             if status_mode == "success" and not is_success:
                 continue
             if status_mode == "failed" and (is_success or r.get("outcome") in {"WINDOW_CLOSED","CANCELLED"}):
@@ -363,12 +368,15 @@ class HistoryPage(QWidget):
         self.write_notice.setVisible(bool(message))
 
     def _clear_history(self):
-        if not self._all_records:
+        from ...i18n import label
+        from ..history_service import _read_legacy
+        if not self.clear_btn.isEnabled():
             return
         ans = QMessageBox.question(
             self,
             tr("确认清空历史"),
-            tr("确定要清空所有历史上传记录吗？此操作不可恢复。"),
+            label("清空上传历史、已完成任务及断点，允许原文件重新上传？自动上传规则将暂停。保留未确认发送保护，不删除 Telegram 消息。此操作不可撤销。",
+                  "Clear history, finished tasks and checkpoints to allow re-upload? Watch rules will pause. Unconfirmed sends and Telegram messages are preserved. This cannot be undone."),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -378,9 +386,16 @@ class HistoryPage(QWidget):
         # The confirmation dialog runs an event loop; validate the file again
         # before replacing it even if the table showed a valid snapshot.
         try:
+            host = self.window()
+            if hasattr(host, "queue") and (host.worker or host.scanners or host.queue.committing
+                    or host.automation.job or host.queue.recovery_busy or host._target_check_worker
+                    or host._cache_clear_worker or host.messages_page.worker or not host._can_clear_all()):
+                raise ValueError(label("请先等待任务结束", "Wait for tasks to finish"))
+            _read_legacy()
             _load_history()
         except (OSError, ValueError) as exc:
             self.reload_records()
+            self.clear_btn.setEnabled(False)
             message = tr('无法清空历史：读取失败。{0}').format(exc)
         else:
             try:
@@ -388,6 +403,10 @@ class HistoryPage(QWidget):
             except (OSError, ValueError, TypeError) as exc:
                 message = tr('无法清空历史：写入失败。{0}').format(exc)
             else:
+                if hasattr(host, "queue"):
+                    host.queue.clear_finished()
+                    host.automation.refresh()
+                    host._invalidate_previews()
                 self.set_write_notice("")
                 self.reload_records()
                 return

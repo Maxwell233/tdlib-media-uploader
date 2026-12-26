@@ -909,9 +909,12 @@ def _run_v2_upload(
         from ..core.archive import options
         from ..upload.availability import wait_for_volume
         settings = options()
-        if settings.get("offline_retries") and not wait_for_volume(
-                root, settings["offline_retries"], lambda: token.is_cancelled() or token.stop_after_current(), ui.warning):
-            return UploadRunResult("CANCELLED", cancelled=True)
+        try:
+            if settings.get("offline_retries") and not wait_for_volume(
+                    root, settings["offline_retries"], lambda: token.is_cancelled() or token.stop_after_current(), ui.warning):
+                return UploadRunResult("CANCELLED", cancelled=True)
+        except FileNotFoundError as exc:
+            return UploadRunResult("FAILED", error=str(exc))
     completed_paths = _verify_queued_sources(preview_result, captured_plans, captured_scan, token, state_adapter)
     if isinstance(completed_paths, UploadRunResult):
         return completed_paths

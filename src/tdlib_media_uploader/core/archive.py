@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS watch_rules (
 CREATE TABLE IF NOT EXISTS watch_file_snapshots (
  rule TEXT, path TEXT, size INTEGER, mtime INTEGER, first_seen REAL, state TEXT,
  PRIMARY KEY(rule,path), FOREIGN KEY(rule) REFERENCES watch_rules(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS watch_tasks (
+ task TEXT, rule TEXT, path TEXT, PRIMARY KEY(task,rule,path),
+ FOREIGN KEY(rule) REFERENCES watch_rules(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS notification_events (
  id INTEGER PRIMARY KEY, kind TEXT, payload TEXT, attempts INTEGER DEFAULT 0, due REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS automation_options (id TEXT PRIMARY KEY, settings TEXT);
@@ -68,7 +71,7 @@ def record_attempt(db, record):
     )
 
 
-def record_delivery(db, record, items, ids, task):
+def record_delivery(db, record, items, ids, task, *, members=None):
     from uuid import uuid4
 
     target = record.get("target") or record
@@ -80,7 +83,7 @@ def record_delivery(db, record, items, ids, task):
             "INSERT OR REPLACE INTO upload_file_history VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 attempt,
-                i,
+                members[i] if members is not None else i,
                 record.get("account_id", 0),
                 target.get("chat_id"),
                 target.get("forum_topic_id") or 0,
@@ -93,7 +96,8 @@ def record_delivery(db, record, items, ids, task):
                 record["album_key"],
             ),
         )
-    db.execute("UPDATE delivery_attempts SET status='COMPLETED' WHERE id=?", (attempt,))
+    status = "PARTIAL" if members is not None else "COMPLETED"
+    db.execute("UPDATE delivery_attempts SET status=? WHERE id=?", (status, attempt))
 
 
 def sample(path):
@@ -212,8 +216,19 @@ def archive_runs(db, records):
 
 
 def clear(db):
-    for table in ("upload_runs", "upload_file_history", "delivery_attempts", "file_samples"):
+    from ..i18n import label
+    if db.execute("SELECT 1 FROM upload_queue_task_states WHERE json_extract(state,'$.status') "
+                  "NOT IN ('COMPLETED','SKIPPED') LIMIT 1").fetchone():
+        raise ValueError(label("请先处理未完成的任务，再清空上传断点。", "Resolve open tasks before clearing checkpoints."))
+    for table in ("upload_runs", "upload_file_history", "file_samples", "checkpoint_items",
+                  "queue_album_receipts", "watch_tasks"):
         db.execute(f"DELETE FROM {table}")
+    db.execute("DELETE FROM delivery_attempts WHERE id NOT IN "
+               "(SELECT json_extract(metadata,'$.attempt_id') FROM inflight "
+               "WHERE json_valid(metadata) AND json_extract(metadata,'$.attempt_id') IS NOT NULL)")
+    db.execute("DELETE FROM watch_file_snapshots WHERE state!='baseline'")
+    db.execute("UPDATE watch_rules SET settings=json_set(settings,'$.enabled',json('false')),due=0")
+    db.execute("DELETE FROM catalog_jobs")
 
 
 def stats():

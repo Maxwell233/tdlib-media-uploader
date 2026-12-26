@@ -292,6 +292,9 @@ preliminary_wait_seconds = 30
 
 
 [upload]
+monitor = false
+title_styles = ""
+filename_styles = ""
 # 三种媒体共享后台准备队列。字节上限包含正在发送的已准备相册。
 prefetch_next_album = true
 prefetch_slots = 3

@@ -58,23 +58,30 @@ def pages_for(entries, settings, limit):
     text = heading
     entities = []
     index = 0
+    columns = max(0, min(3, int(settings.get("columns", 1))))
     for label, items in groupby(rows, section):
+        column = 0
         for i, row in enumerate(items):
             index += 1
             line = expand(settings["template"], dict(row, index=index))
             if not line:
                 raise ValueError(tr("目录模板生成了空条目"))
+            if settings.get("show_count"):
+                line += f" ×{row['video_count'] + row['photo_count']}"
+            if settings.get("show_date"):
+                line += f" · {row['date']}"
             while True:
                 subtitle = label if not i or not entities else ""
                 prefix = "\n".join(filter(None, (text, subtitle)))
                 if prefix:
-                    prefix += "\n"
-                if len(prefix) + len(line) <= limit and len(entities) < 100:
+                    prefix += " ｜ " if column and (not columns or column % columns) else "\n"
+                if units(prefix) + units(line) <= limit and len(entities) < 100:
                     break
                 if not entities:
                     raise ValueError(tr('第 {0} 条和标题合计超过 {1} 字符，请缩短').format(index, limit))
                 pages.append(formatted(text, entities))
-                text, entities = heading, []
+                text, entities, column = heading, [], 0
+            column += 1
             entities.append(entity("TextUrl", units(prefix), units(line), url=row["link"]))
             text = prefix + line
     if entities:
@@ -89,7 +96,7 @@ class Change:
     new: dict
 
 
-def caption_change(group, options, limit):
+def caption_change(group, options, limit, index=0):
     """Return a change or an explicit reason not to offer one."""
     if group.media_kind != "视频":
         return None, tr("仅处理全视频组")
@@ -108,15 +115,24 @@ def caption_change(group, options, limit):
     text = expand(options["template"], values)
     if not text:
         return None, tr("模板结果为空")
-    entities = []
+    from ..core.caption_style import apply_styles
+    heading = options.get("prefix", "").strip()
+    if heading:
+        heading += f" {options.get('start', 1) + index}"
+        text = heading + "\n" + text
+    entities = list(apply_styles(text, heading, (), options))
     original = item.caption["text"]
     if original and options["policy"] == "追加":
         if original == text or original.endswith("\n" + text):
             return None, tr("已追加过")
         text = original + "\n\n" + text
-        entities = item.caption.get("entities", [])
-    if text == original:
+        entities = list(item.caption.get("entities", [])) + [
+            dict(e, offset=e["offset"] + units(original) + 2) for e in entities]
+    if len(entities) > 100:
+        from ..i18n import label
+        return None, label("格式标记超过 100 个", "Over 100 formatting entities")
+    if text == original and (not entities or entities == item.caption.get("entities", [])):
         return None, tr("无变化")
-    if len(text) > limit:
+    if units(text) > limit:
         return None, tr('超过 {0} 字符').format(limit)
     return Change(group, item, formatted(text, entities)), ""

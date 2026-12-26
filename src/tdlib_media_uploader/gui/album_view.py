@@ -15,6 +15,9 @@ class Rows(dict):
 
     def __missing__(self, key):
         row = self.create(self.plans[self.positions[key]])
+        if len(self) >= 1024:
+            for old in tuple(self)[:256]:
+                del self[old]
         self[key] = row
         return row
 

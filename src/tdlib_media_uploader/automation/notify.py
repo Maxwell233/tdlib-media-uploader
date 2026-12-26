@@ -14,6 +14,21 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def recipient(settings):
+    from hashlib import sha256
+    identity = [settings.get("provider"), os.getenv("TDLIB_UPLOADER_WEBHOOK", "")]
+    if settings.get("provider") == "Telegram Bot":
+        identity.append(os.getenv("TDLIB_UPLOADER_NOTIFY_CHAT", ""))
+    return sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def retry(settings):
+    with database().write() as db:
+        db.execute("UPDATE notification_events SET due=0, attempts=0 "
+                   "WHERE attempts>0 AND json_extract(payload,'$._recipient')=?", (recipient(settings),))
+
+
+
 def enqueue(task, sent, settings, *, drained=False, elapsed=0):
     mode = settings.get("notify")
     if not mode or task.outcome in ("WINDOW_CLOSED", "CANCELLED"):
@@ -23,7 +38,9 @@ def enqueue(task, sent, settings, *, drained=False, elapsed=0):
     # Deliberately omit titles, paths, account, destination and raw exception text.
     body = dict(
         status=task.outcome,
-        files=len(sent),
+        files=len(set(task.known_confirmed).union(sent)),
+        newly_confirmed=len(sent),
+        _recipient=recipient(settings),
         total=len(task.items),
         media=task.kind,
         bytes=sum(i.snapshot.size for i in task.items if stable_path(i.path) in sent),
@@ -50,11 +67,18 @@ def deliver(settings):
     key, provider, payload, attempts = row
     if settings.get("provider") != provider or not settings.get("notify"):
         return
+    body = json.loads(payload)
+    mode = settings.get("notify")
+    if (body.pop("_recipient", None) != recipient(settings)
+            or mode == "errors" and body["status"] in ("COMPLETED", "SKIPPED")
+            or mode == "drained" and not body.get("drained")):
+        with database().write() as db:
+            db.execute("UPDATE notification_events SET attempts=5 WHERE id=?", (key,))
+        return
     try:
         url = os.environ.get("TDLIB_UPLOADER_WEBHOOK", "")
         if urlsplit(url).scheme != "https" or not urlsplit(url).hostname:
             raise ValueError
-        body = json.loads(payload)
         title = "TDLib Media Uploader"
         text = (
             f"{title} · {body['status']} · {body['files']}/{body['total']} · {body['bytes'] / 2**20:.1f} MiB"
@@ -70,7 +94,7 @@ def deliver(settings):
         elif provider == "Bark":
             data = json.dumps({"title": title, "body": text}).encode()
         else:
-            data = payload.encode()
+            data = json.dumps(body).encode()
         request = Request(url, data, {"Content-Type": content_type})
         with build_opener(NoRedirect()).open(request, timeout=8) as response:
             if not 200 <= response.status < 300:

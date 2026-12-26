@@ -92,6 +92,75 @@ class TargetDirectory:
     def _supergroup(self, chat_type):
         return self.request({"@type": "getSupergroup", "supergroup_id": chat_type["supergroup_id"]})
 
+    @staticmethod
+    def _username(query):
+        text = str(query or "").strip()
+        if text.startswith("@"):
+            text = text[1:]
+        else:
+            lower = text.lower()
+            for prefix in ("https://t.me/", "http://t.me/", "t.me/"):
+                if lower.startswith(prefix):
+                    text = text[len(prefix):]
+                    break
+            else:
+                return ""
+        text = text.split("?", 1)[0].strip("/")
+        if 5 <= len(text) <= 32 and text.isascii() and all(c.isalnum() or c == "_" for c in text):
+            return text
+        return ""
+
+    @staticmethod
+    def _plain_username(query):
+        text = str(query or "").strip()
+        if " " in text or not text:
+            return ""
+        return text if 5 <= len(text) <= 32 and text.isascii() and all(c.isalnum() or c == "_" for c in text) else ""
+
+    @staticmethod
+    def _link_chat_id(query):
+        """Convert a pasted ``t.me/c/<id>/<message>`` link to a supergroup chat id."""
+
+        import re
+
+        text = str(query or "").strip()
+        match = re.search(r"(?:https?://)?t\.me/c/(\d{1,12})(?:/|$)", text, re.IGNORECASE)
+        if match is None:
+            return 0
+        supergroup_id = int(match.group(1))
+        if not 0 < supergroup_id < 10**12:
+            return 0
+        return -1000000000000 - supergroup_id
+
+    def _public_chat(self, username):
+        from .tdlib_common import TDLibError
+
+        try:
+            return self.request({"@type": "searchPublicChat", "username": username})
+        except TDLibError as exc:
+            if exc.code in {400, 404}:
+                return None
+            raise
+
+    def _public_chats(self, query):
+        """Search Telegram's public directory (username + title), best-effort.
+
+        ``searchChatsOnServer`` only knows chats the account already has in its
+        dialog list, so public channels that were never opened cannot be found
+        without ``searchPublicChats`` (which excludes chats already in the chat
+        list, complementing the local/server search).  Failures here must never
+        break the regular search.
+        """
+        from .tdlib_common import TDLibError
+
+        try:
+            response = self.request({"@type": "searchPublicChats", "query": query})
+        except TDLibError as exc:
+            if exc.code == 429:
+                raise
+            return {"chat_ids": ()}
+        return response if isinstance(response, dict) else {}
+
     def chats(self, query, *, target_mode):
         from .tdlib_common import TDLibError
 
@@ -99,14 +168,23 @@ class TargetDirectory:
             raise ValueError(tr('未知 Telegram 目标类型：{0}').format(target_mode))
         channels_only = target_mode == "channel"
         query = query.strip()
+        linked = self._link_chat_id(query)
+        if linked:
+            query = str(linked)
         by_id = query.startswith("-") and query.isascii() and query[1:].isdigit()
         if by_id:
             if len(query) > 20 or not -(2**63) <= int(query) < 0:
                 return []
             ids = [int(query)]
         elif query:
-            response = self.request({"@type": "searchChatsOnServer", "query": query, "limit": 50})
-            ids = response.get("chat_ids", ())
+            name = self._username(query) or self._plain_username(query)
+            exact = self._public_chat(name) if name else None
+            term = name or query
+            ids = [exact["id"]] if exact and exact.get("id") else []
+            ids.extend(self.request({"@type": "searchChatsOnServer", "query": term, "limit": 100}).get("chat_ids", ()))
+            if channels_only or not ids or name:
+                ids.extend(self.request({"@type": "searchChats", "query": term, "limit": 100}).get("chat_ids", ()))
+                ids.extend(self._public_chats(term).get("chat_ids", ()))
         else:
             ids = []
             for chat_list in ("chatListMain", "chatListArchive"):

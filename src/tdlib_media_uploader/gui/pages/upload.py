@@ -14,6 +14,7 @@ from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QTimer, Qt, Signa
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -89,6 +90,14 @@ class UploadPageServices:
     file_dialog_class: Any = QFileDialog
 
 
+class ProfileSelector(QComboBox):
+    opening = Signal()
+
+    def showPopup(self):
+        self.opening.emit()
+        super().showPopup()
+
+
 class UploadPage(QWidget):
     """Modern workbench for media scanning, preview filtering, captioning and upload dispatch."""
 
@@ -144,7 +153,11 @@ class UploadPage(QWidget):
         layout.setSpacing(SPACE["md"])
 
         # 1. Source & target
-        st_card = Panel(tr("来源与目标"))
+        from ...i18n import label as L
+        st_card = Panel(L("① 来源与目标   →   ② 扫描预览   →   ③ 确认入队", "① Source & target   →   ② Preview   →   ③ Queue"))
+        self.quick_profile = ProfileSelector()
+        self.quick_profile.setMaximumWidth(145)
+        self.quick_profile.setPlaceholderText(tr("参数方案"))
         source_row = QHBoxLayout()
         source_row.setContentsMargins(0, 0, 0, 0)
         source_row.setSpacing(SPACE["xs"])
@@ -197,6 +210,7 @@ class UploadPage(QWidget):
         target_row.addSpacing(SPACE["xs"])
         target_row.addWidget(self.topic_tag)
         target_row.addWidget(self.topic_label, 2)
+        target_row.addWidget(self.quick_profile)
         target_row.addWidget(edit_target)
         target_row.addWidget(self.edit_params_button)
         st_card.body.addLayout(target_row)

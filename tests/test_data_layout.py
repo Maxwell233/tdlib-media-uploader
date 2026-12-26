@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# Capture runtime paths before GUI fixtures redirect the data directory.
+from tdlib_media_uploader.core.self_test import run_self_test
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = PROJECT_ROOT / "src"
@@ -151,12 +154,11 @@ class DataLayoutTest(unittest.TestCase):
             self.assertEqual(_canonical_path(result["files"]), _canonical_path(data / "telegram" / "files"))
 
     def test_self_test_reports_tdlib_paths_under_data_dir(self):
-        from tdlib_media_uploader.core.self_test import run_self_test
-
         output = []
-        self.assertEqual(run_self_test(emit=output.append), 0)
+        self.assertEqual(run_self_test(emit=output.append), 0, output)
         self.assertTrue(any("TDLib 数据库目录" in line for line in output))
         self.assertTrue(any("TDLib 文件目录" in line for line in output))
+        self.assertTrue(any("tzdata " in line and "Asia/Shanghai" in line for line in output))
         self.assertEqual(output[-1], "SELF-TEST OK")
 
     def test_tdlib_parameter_payload_uses_data_telegram_paths(self):

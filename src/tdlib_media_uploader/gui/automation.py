@@ -44,6 +44,7 @@ class Automation(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        self.exit_pending = False
         self.job = None
         self.delivery = None
         self.resume = window.queue.store.was_running
@@ -73,9 +74,9 @@ class Automation(QObject):
     def before_close(self, event):
         for worker in (self.job, self.delivery):
             if worker:
-                worker.request_stop()
+                self.exit_pending = True
                 self.window.queue.closing = True
-                worker.finished.connect(self.window.request_exit, Qt.QueuedConnection)
+                worker.request_stop()
                 event.ignore()
                 return True
         return False
@@ -140,6 +141,8 @@ class Automation(QObject):
 
         def finish():
             self.delivery = None
+            if self.exit_pending:
+                QTimer.singleShot(0, self.window.request_exit)
             if worker.result is False or worker.error:
                 self.last = L("通知失败，检查 HTTPS 地址和连接", "Notification failed. Check HTTPS endpoint.")
             worker.deleteLater()
@@ -187,6 +190,10 @@ class Automation(QObject):
                 ):
                     q.set_paused(False)
                     return
+                if self.settings.get("resume") and q.store.paused:
+                    self.last = (q.store.blocked_reason or
+                        L("自动继续已跳过，请核对账号、队列变更和未确认发送。","Resume skipped. Check account, queue changes and unresolved sends."))
+                    w.statusBar().showMessage(self.last)
             self.catalog_tick(account)
             if w.messages_page.worker or not self.active or q.store.paused or q.store.blocked_reason:
                 return
@@ -206,6 +213,8 @@ class Automation(QObject):
         def finish():
             self.job = None
             worker.deleteLater()
+            if self.exit_pending:
+                QTimer.singleShot(0, self.window.request_exit)
             if w.queue.closing or w.queue.confirming_exit or worker.cancelled.is_set():
                 return
             try:
@@ -227,9 +236,20 @@ class Automation(QObject):
                     return
                 count = 0
                 if task:
-                    w.queue.store.enqueue(task)
+                    if len(task.items) >= 500 or len(task.plans) >= 500:
+                        from .task_builder import commit
+                        def saved():
+                            try:
+                                rules.outcome(key, f"+{len(task.items)} / {held}", rule["minutes"] * 60)
+                            except (OSError, RuntimeError) as error:
+                                self.last = str(error)
+                        if w._target_check_worker or w.worker:
+                            return
+                        rules.outcome(key, "…", rule["minutes"] * 60)
+                        commit(w, task, saved, watch_rule=key)
+                        return
+                    w.queue.store.enqueue(task, watch_rule=key)
                     w.queue.changed.emit()
-                    rules.acknowledge(key, task)
                     count = len(task.items)
                 self.retry.pop(key, None)
                 self.last = L("入队 / 待核对 ", "Queued / review ") + f"{count} / {held}"
@@ -272,6 +292,7 @@ class AutomationDialog(QDialog):
             (L("编辑", "Edit"), self.edit),
             (L("暂停 / 启用", "Pause / enable"), self.toggle),
             (L("立即扫描", "Scan now"), self.now),
+            (L("重新纳入已移除文件", "Rearm removed files"), self.rearm),
             (L("删除", "Delete"), self.remove),
         ]:
             button = QPushButton(text)
@@ -325,9 +346,23 @@ class AutomationDialog(QDialog):
             )
         )
         layout.addWidget(QLabel(manager.last[:140]))
+        retry = QPushButton(L("重试当前接收方的失败通知", "Retry failed notifications for this recipient"))
+        retry.clicked.connect(self.retry_notifications)
+        layout.addWidget(retry)
         save = QPushButton(L("保存设置", "Save settings"))
         save.clicked.connect(self.save)
         layout.addWidget(save)
+
+    def retry_notifications(self):
+        notify.retry(self.manager.settings)
+        self.manager.send()
+
+    def rearm(self):
+        key, rule = self.current()
+        if rule:
+            with database().write() as db:
+                db.execute("DELETE FROM watch_file_snapshots WHERE rule=? AND state='removed'", (key,))
+            self.now()
 
     def save(self):
         save_options(
@@ -349,12 +384,14 @@ class AutomationDialog(QDialog):
         self.items = rules.rules()
         self.list.clear()
         for key, r, due, result in self.items:
+            strategy = L("固定","Fixed") if r.get("snapshot") else L("全局","Global")
+            prefix = f"{r['account']} · {strategy} · "
             self.list.addItem(
-                f"{'▶' if r['enabled'] else 'Ⅱ'}  {r['kind']} · {r['root']} → {r['target']['chat_id']}"
+                prefix + f"{'▶' if r['enabled'] else 'Ⅱ'}  {r['kind']} · {r['root']} → {r['target']['chat_id']}"
                 f" / {r['target'].get('forum_topic_id', 0)} · {r['minutes']} min · "
                 f"{datetime.fromtimestamp(due):%m-%d %H:%M} · {result}"
                 if due
-                else f"{'▶' if r['enabled'] else 'Ⅱ'}  {r['root']} → {r['target']['chat_id']} · {r['minutes']} min"
+                else prefix + f"{'▶' if r['enabled'] else 'Ⅱ'}  {r['root']} → {r['target']['chat_id']} · {r['minutes']} min"
             )
 
     def current(self):
@@ -442,6 +479,12 @@ class AutomationDialog(QDialog):
         )
         changes.setChecked(r.get("allow_changes", False))
         form.addRow(changes)
+        sample = QCheckBox(L("本规则检查疑似重复", "Sample files for this rule"))
+        sample.setChecked(r.get("sample", self.sample.isChecked()))
+        form.addRow(sample)
+        fixed = QCheckBox(L("固定当前上传设置（不包含登录凭据）","Freeze upload settings without credentials"))
+        fixed.setChecked(bool(r.get("snapshot")))
+        form.addRow(fixed)
         schedule = QPushButton(L("设置时段与优先级", "Schedule and priority"))
 
         def choose():
@@ -466,7 +509,8 @@ class AutomationDialog(QDialog):
                     limit=limit.value(),
                     new_only=new.isChecked(),
                     allow_changes=changes.isChecked(),
-                    sample=self.sample.isChecked(),
+                    sample=sample.isChecked(),
+                    snapshot=(r.get("snapshot") or rules.freeze_settings(config_service.get_config())) if fixed.isChecked() else None,
                 ),
             )
             self.reload()

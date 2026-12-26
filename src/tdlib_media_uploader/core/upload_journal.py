@@ -617,7 +617,7 @@ class InflightJournal:
             finally:
                 self.invalidate()
 
-    def complete_album(self, state, items, ids, *, kind, album_key, target=None, queue_task_id=None, reconcile=False):
+    def complete_album(self, state, items, ids, *, kind, album_key, target=None, queue_task_id=None, reconcile=False, members=None, expected=None):
         """Atomically checkpoint and clear a confirmed Album with its queue receipt."""
         persist = getattr(state, "persist_album", None)
         state_database = getattr(state, "database", None)
@@ -629,11 +629,14 @@ class InflightJournal:
             path, record = self.get_entry(kind, album_key, target)
             if record is None or record["status"] == CORRUPT or (not reconcile and record["status"] != CONFIRMED):
                 raise RuntimeError(tr('无法结案未确认的上传记录：{0} / {1}').format(kind, album_key))
-            if record["status"] != CONFIRMED:
+            if expected is not None and record != expected:
+                raise RuntimeError(tr('无法结案未确认的上传记录：{0} / {1}').format(kind, album_key))
+            if record["status"] != CONFIRMED and members is None:
                 self.mark_confirmed(kind, album_key, ids, target=target)
             from .archive import record_delivery
             publish = persist(connection, items, ids)
-            record_delivery(connection, record, items, ids, queue_task_id)
+            queue_task_id = queue_task_id or record.get("task_id")
+            record_delivery(connection, record, items, ids, queue_task_id, members=members)
             if queue_task_id is not None:
                 self._save_queue_receipt(connection, queue_task_id, album_key, items)
             self._delete(path)
@@ -668,6 +671,9 @@ class InflightJournal:
             if _record and _record.get("status") in {CONFIRMED, CORRUPT}:
                 raise ValueError(tr("Telegram 已确认或记录损坏，不能标记为未发送"))
             if path is not None:
+                if self.database and _record and _record.get("attempt_id"):
+                    with self.database.write() as db:
+                        db.execute("UPDATE delivery_attempts SET status='FAILED' WHERE id=?", (_record["attempt_id"],))
                 self._delete(path)
 
     def list_unresolved(self, *, refresh=False) -> list[dict]:

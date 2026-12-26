@@ -53,12 +53,33 @@ def _migrate_history(db, legacy):
     db.migrate("history-v221", db.key(HISTORY_PATH), migrate)
 
 
+def has_completed():
+    from ..core.archive import database
+    try:
+        with database().read() as db:
+            return any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                       for table in ("checkpoint_items", "upload_file_history"))
+    except RuntimeError:
+        return False
+
+
+def _mirror(db):
+    try:
+        legacy = _read_legacy()
+    except (OSError, ValueError):
+        with db.read() as conn:
+            if conn.execute("SELECT 1 FROM upload_runs LIMIT 1").fetchone():
+                return False
+        raise
+    _migrate_history(db, legacy)
+    return True
+
+
 def load_history() -> list[dict[str, Any]]:
     from ..core.archive import database
-    legacy = _read_legacy()
     try:
         db = database()
-        _migrate_history(db, legacy)
+        _mirror(db)
         with db.read() as conn:
             return [json.loads(row[0]) for row in conn.execute(
                 "SELECT payload FROM upload_runs ORDER BY id DESC LIMIT 100")][::-1]
@@ -71,8 +92,9 @@ def save_history(records: list[dict[str, Any]]) -> None:
     from ..core.archive import database, archive_runs, clear
     try:
         db = database()
-        legacy = _read_legacy()
-        _migrate_history(db, legacy)
+        writable = _mirror(db)
+        if not writable and not records:
+            _read_legacy()
         with db.write() as conn:
             if records:
                 from ..core.archive import prune, options
@@ -80,8 +102,9 @@ def save_history(records: list[dict[str, Any]]) -> None:
                 prune(conn, options().get("retention",0))
             else:
                 clear(conn)
-            _write_legacy([json.loads(r[0]) for r in conn.execute(
-                "SELECT payload FROM upload_runs ORDER BY id DESC LIMIT 100")][::-1])
+            if writable:
+                _write_legacy([json.loads(r[0]) for r in conn.execute(
+                    "SELECT payload FROM upload_runs ORDER BY id DESC LIMIT 100")][::-1])
     except RuntimeError as error:
         raise OSError(str(error)) from error
 

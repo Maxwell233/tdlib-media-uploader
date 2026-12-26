@@ -36,6 +36,10 @@ class TelegramDirectory:
         self.queries.append(query)
         method = query["@type"]
         chat_id = query.get("chat_id")
+        if method in {"searchChats", "searchPublicChats"}:
+            return {"chat_ids": []}
+        if method == "searchPublicChat":
+            raise TDLibError(404, "USERNAME_NOT_OCCUPIED")
         if method in {"searchChatsOnServer", "getChats"}:
             return {"chat_ids": [GROUP, CHANNEL, PLAIN_GROUP, 1000, GROUP]}
         if method == "loadChats":

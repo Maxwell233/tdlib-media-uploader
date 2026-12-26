@@ -6,7 +6,7 @@ from __future__ import annotations
 from ...i18n import tr
 
 
-from PySide6.QtCore import QSize, Signal
+from PySide6.QtCore import QSize, Signal, Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -142,6 +142,10 @@ class SettingsPage(QWidget):
         self.btn_save.setObjectName("primaryButton")
         self.btn_save.setEnabled(False)
         self.btn_save.clicked.connect(self.save_changes)
+        from PySide6.QtGui import QKeySequence, QShortcut
+        self.save_shortcut = QShortcut(QKeySequence.StandardKey.Save, self)
+        self.save_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.save_shortcut.activated.connect(self.btn_save.click)
         actions_bar.addWidget(self.btn_save)
 
         right_layout.addLayout(actions_bar)
@@ -169,6 +173,9 @@ class SettingsPage(QWidget):
         has_dirty = any(p.is_dirty() for p in self.panels)
         self.btn_save.setEnabled(has_dirty)
         self.btn_revert.setEnabled(has_dirty)
+        if has_dirty:
+            from ...i18n import label
+            self._set_status(label("更改尚未保存 · Ctrl+S", "Unsaved changes · Ctrl+S"), "warning")
         if not has_dirty and self.save_status_label.property("status") == "warning":
             self.save_status_label.setText("")
 

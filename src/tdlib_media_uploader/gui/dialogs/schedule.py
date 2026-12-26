@@ -73,7 +73,7 @@ def edit_schedule(parent, value, *, seconds=None):
             if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d", part.strip()):
                 raise ValueError
             windows.append(tuple(int(t[:2]) * 60 + int(t[3:]) for t in part.strip().split("-")))
-        if len(windows) > 24:
+        if len(windows) > 24 or any(a == b for a, b in windows):
             raise ValueError
         return Schedule(
             max(0, date.dateTime().toSecsSinceEpoch() // 60 * 60) if enabled.isChecked() else 0,

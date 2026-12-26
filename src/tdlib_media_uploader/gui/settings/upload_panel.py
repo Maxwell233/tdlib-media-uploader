@@ -95,8 +95,21 @@ class UploadPanel(SettingsPanel):
         queue_form.addRow(tr("并行准备"), self.prefetch_enabled)
         queue_form.addRow(tr("准备槽位"), self.prefetch_slots)
         queue_form.addRow(tr("准备字节预算"), self.prefetch_budget)
+        from ...i18n import label as L
+        from ..components.caption_styles import CaptionStyleRow
+        self.monitor = QCheckBox(L("上传时显示悬浮窗", "Floating monitor"))
+        queue_form.addRow(self.monitor)
+        self.title_styles = CaptionStyleRow(L("组标题", "Heading"))
+        self.file_styles = CaptionStyleRow(L("文件名", "Files"))
+        queue_form.addRow(self.title_styles)
+        queue_form.addRow(self.file_styles)
         shared_layout.addLayout(queue_form)
-        main_layout.addWidget(shared)
+        shared_scroll = QScrollArea()
+        shared_scroll.setWidgetResizable(True)
+        shared_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        shared_scroll.setWidget(shared)
+        shared_scroll.setMaximumHeight(215)
+        main_layout.addWidget(shared_scroll)
 
         # 2. Stack of 3 media settings sub-panels
         self.stack = QStackedWidget()
@@ -117,6 +130,8 @@ class UploadPanel(SettingsPanel):
         self.prefetch_slots.valueChanged.connect(self._check_dirty)
         self.prefetch_budget.valueChanged.connect(self._check_dirty)
 
+        for event in (self.monitor.toggled, self.title_styles.changed, self.file_styles.changed):
+            event.connect(self._check_dirty)
         self.profile.activated.connect(self._apply_profile)
         self.save_profile.clicked.connect(self._save_profile)
         self.delete_profile.clicked.connect(self._delete_profile)
@@ -553,6 +568,9 @@ class UploadPanel(SettingsPanel):
     # ------------------ LOAD & DIRTY ------------------
     def load(self):
         self.blockSignals(True)
+        self.monitor.setChecked(bool(_cfg("UPLOAD_MONITOR", False)))
+        self.title_styles.set_styles(_cfg("CAPTION_GROUP_TITLE_STYLES", ""))
+        self.file_styles.set_styles(_cfg("CAPTION_FILENAME_STYLES", ""))
         self.prefetch_enabled.setChecked(bool(_cfg("PREFETCH_NEXT_ALBUM", True)))
         self.prefetch_slots.setValue(int(_cfg("PREFETCH_SLOTS", 3)))
         self._prefetch_budget_bytes = int(_cfg("PREFETCH_MAX_BYTES", 8 * 1024 ** 3))
@@ -636,6 +654,9 @@ class UploadPanel(SettingsPanel):
 
     def _current_values_dict(self) -> dict:
         return {
+            "monitor": self.monitor.isChecked(),
+            "title_styles": self.title_styles.styles(),
+            "file_styles": self.file_styles.styles(),
             "prefetch_enabled": self.prefetch_enabled.isChecked(),
             "prefetch_slots": self.prefetch_slots.value(),
             "prefetch_budget": self.prefetch_budget.value(),
@@ -701,6 +722,9 @@ class UploadPanel(SettingsPanel):
     def collect_values(self) -> dict:
         budget = self.prefetch_budget.value()
         values = {
+            ("upload", "monitor"): self.monitor.isChecked(),
+            ("upload", "title_styles"): ",".join(self.title_styles.styles()),
+            ("upload", "filename_styles"): ",".join(self.file_styles.styles()),
             ("upload", "prefetch_next_album"): self.prefetch_enabled.isChecked(),
             ("upload", "prefetch_slots"): self.prefetch_slots.value(),
             ("upload", "prefetch_max_bytes"): (

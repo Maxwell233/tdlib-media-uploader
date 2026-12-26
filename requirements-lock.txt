@@ -1,5 +1,6 @@
 # Runtime dependency closure for the supported Python 3.13 builds.
 tdjson==1.8.72
+tzdata==2026.6
 Pillow==13.0.0
 imageio-ffmpeg==0.8.1
 PySide6_Essentials==6.12.0

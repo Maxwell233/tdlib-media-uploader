@@ -95,14 +95,20 @@ class Records:
         rows = self._execute(
             "SELECT payload FROM records WHERE kind='catalog' ORDER BY rowid DESC", ()
         )
-        return [
-            self.recover(header)
-            for (raw,) in rows
-            if (header := json.loads(raw)).get("auto")
-            and not header["pending"]
-            and not header.get("operation")
-            and header["target"]["chat_id"] == target["chat_id"]
-        ]
+        plans = []
+        self.catalog_errors = []
+        for (raw,) in rows:
+            try:
+                header = json.loads(raw)
+                if (header.get("auto") and not header["pending"] and not header.get("operation")
+                        and header["target"]["chat_id"] == target["chat_id"]):
+                    plan = self.recover(header)
+                    if not isinstance(plan.get("source"), dict) or not plan.get("account"):
+                        raise ValueError(tr("记录不存在，请刷新"))
+                    plans.append(plan)
+            except (ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
+                self.catalog_errors.append(str(exc))
+        return plans
 
     def discard_pages(self, operation):
         if operation:

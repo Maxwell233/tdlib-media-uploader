@@ -27,7 +27,10 @@ def settle_one(client, account, journal=None):
         ):
             continue
         target = _record_target(rec)
-        rows = _item_delivery(rec)
+        try:
+            rows = _item_delivery(rec)
+        except (ValueError, KeyError, IndexError, TypeError, RuntimeError):
+            continue
         if len(rows) != len(rec.get("items", ())):
             continue
         matched = {}
@@ -56,7 +59,7 @@ def settle_one(client, account, journal=None):
                 other is not rec
                 and other.get("session_id") == client.receipt_session
                 and (_record_target(other) or {}).get("chat_id") in (None, key[0])
-                and any(r.get("old_message_id") == key[1] for r in other.get("item_results", ()))
+                and any(r.get("old_message_id") == key[1] for r in other.get("item_results") or () if isinstance(r, dict))
                 for other in records
             ):
                 continue
@@ -92,12 +95,27 @@ def settle_one(client, account, journal=None):
         return rec, len(rows) == len(ids)
 
 
+def match_reasons(rec, group):
+    from ..i18n import label
+    reasons = []
+    if rec.get("succeeded_ids"):
+        reasons.append(label("已知消息 ID","Known ID"))
+    if rec.get("caption") and rec["caption"] == group.title:
+        reasons.append(label("标题","Title"))
+    names = {Path(i["path"]).stem.casefold() for i in rec["items"]}
+    if names.intersection(n.casefold() for n in group.names):
+        reasons.append(label("文件名","Filename"))
+    return reasons or [label("类型、数量及时间接近","Type, count and time")]
+
+
 def candidates(client, records, stop, progress):
     account = client.request({"@type": "getMe"})["id"]
     groups, results = {}, []
     for rec in records:
         target = _record_target(rec)
         if not target or rec.get("account_id") not in (None, 0, account) or stop():
+            continue
+        if not rec.get("items") or not all(isinstance(i,dict) and i.get("path") for i in rec["items"]):
             continue
         key = target["chat_id"], target.get("forum_topic_id") or 0
         if key not in groups:
@@ -117,10 +135,16 @@ def candidates(client, records, stop, progress):
                 or not known.issubset({i.id for i in group.items})
             ):
                 continue
+            kinds = {"video": "messageVideo", "image": "messagePhoto"}
+            expected = [kinds.get(i.get("media_kind") or i.get("kind") or rec.get("kind"))
+                        for i in rec["items"]]
+            if any(k and k != m.kind for k, m in zip(expected, group.items)):
+                continue
             if (
                 names.intersection(name.casefold() for name in group.names)
                 or abs(created - group.first.date) < 1800
                 or known
             ):
                 results.append((rec, group, account))
+    results.sort(key=lambda result: (bool(result[0].get("succeeded_ids")),len(match_reasons(*result[:2]))),reverse=True)
     return results

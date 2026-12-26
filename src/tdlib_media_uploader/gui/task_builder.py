@@ -89,11 +89,14 @@ def build(host, page, draft, kind, cfg, revision):
     background(host, L("正在构建任务并核对历史…", "Building task and checking history…"), work, ready)
 
 
-def commit(host, task, done):
+def commit(host, task, done, *, watch_rule=None):
     def save(cancelled):
         if cancelled():
             return False
-        host.queue.store.enqueue(task)
+        if watch_rule:
+            host.queue.store.enqueue(task, watch_rule=watch_rule)
+        else:
+            host.queue.store.enqueue(task)
         return True
 
     background(

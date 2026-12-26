@@ -27,6 +27,19 @@ tdlib-media-uploader
 
 All packages support `--self-test` without signing in. On minimal Debian desktops, install `fonts-noto-cjk` to display Chinese. Optional ExifTool support is available through `libimage-exiftool-perl`. Removing the app with `sudo apt remove tdlib-media-uploader` keeps your personal data.
 
+### Downloads and forwarding in 2.2.2
+
+In Message management, select a source and switch to Download or Forward before scanning. Paste one Telegram link per line to fetch specific messages from that source. Scan by album and select the whole group to include all members.
+
+- **Download** supports photos, videos, animations, documents, audio, voice and video notes. Set an absolute folder and 1–8 concurrent workers. Verified files are matched by identity and checksum. Pause and resume from the queue. Partial downloads depend on TDLib retaining its file database and cache.
+- **Download recovery** retries a file at most twice per run, after 1 and 3 seconds, for temporary network failures or 120 seconds without progress. You can pause while waiting. Slow transfers continue while bytes increase. A changed file ID requires a fresh check of the source, stable identity and size. Only a complete file reported for the message by TDLib is eligible for cache reuse. TDLib tracks partial ranges. File events drive progress with polling as a fallback.
+- **Details** shows file names, captions, sizes and member status for a message or album. Adjust the selection there or hover over a failed row for the error. The source label shows the chat protection state.
+- **Protected chats** and protected messages are detected automatically for downloads and auto fallback. Only save or share material you have permission to use. The current account must be able to read the message and TDLib must supply a downloadable file. Inaccessible, ephemeral, expired and paid media are excluded.
+- **Auto fallback** tries direct forwarding, copies, then a new text message or local media re-upload when supported. Copies and uploads can lose attribution, formatting or media attributes. After a rate limit, the app honors the server delay and increases the interval between batches. Three successful batches in a row reduce the interval towards your selected pace. A send timeout or ambiguous result requires review in the destination. Never mark a message unsent without checking first.
+- **Routing and edits** stores rules by account, source and topic. Add rules in priority order for type, original text, filename, size in MiB, sender or topic. The first matching rule routes the entire selected album. Unmatched messages go to the default destination unless skipped.
+- Replace text and apply a template using `{text}`, `{id}`, `{sender}`, `{filename}` or `{date}`. Double-click for an individual override. Edits affect only outgoing copies. Check the original and outgoing text and the destination counts before confirming. The queue retains those decisions when rules change.
+- Back up the entire `data/` folder. Protect `transfers.sqlite3`, `messages.sqlite3` and cached media. Clearing upload history resets completed checkpoints for re-upload and pauses watch rules. It preserves unresolved sends, Telegram messages and transfer records. Expiration preserves completed checkpoints.
+
 ### Changes in 2.2.1
 
 The first import preserves nonempty history in `history.pre-2.2.1.json`. This backup survives clearing the archive. A manual pause also survives restarts, even with automatic recovery enabled.

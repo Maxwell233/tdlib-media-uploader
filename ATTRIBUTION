@@ -8,3 +8,7 @@ TDLib Media Uploader
 
 第三方组件不受本文件许可覆盖，仍分别遵循其各自的上游许可条款。
 第三方清单：THIRD_PARTY_LICENSES.md
+
+2.2.2 版本的标题样式、悬浮窗、元数据工具、来源搜索和部分媒体解析适配自项目提供的 TDLib Media Uploader v2.5.22 enhanced 源码包。
+下载与转发的交互设计参考 iyear/tdl 的公开使用文档（https://docs.iyear.me/tdl/）。本程序使用 TDLib 实现这些功能，未捆绑 tdl。
+下载恢复、失败提示、相册详情和限流后批次间隔调整的设计参考 TerryShelter 提交的 PR #55（https://github.com/Maxwell233/tdlib-media-uploader/pull/55）。

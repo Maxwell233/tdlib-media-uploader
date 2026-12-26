@@ -29,7 +29,7 @@ class Schedule:
             or not -1 <= self.priority <= 1
         ):
             raise ValueError(tr("无效的任务时间或优先级"))
-        object.__setattr__(self, "extra", tuple(tuple(p) for p in self.extra))
+        object.__setattr__(self, "extra", tuple(tuple(p) for p in self.extra if p[0] != p[1] and self.begin != self.end))
 
     @property
     def restricted(self):

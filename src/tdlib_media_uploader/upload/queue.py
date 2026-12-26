@@ -266,6 +266,8 @@ class UploadTask:
                         caption, (item.path for item in plan.pending_items),
                         include_filenames, include_numbers, account_limit=caption_limit,
                     )
+                    from ..core.caption_style import apply_styles
+                    entities = apply_styles(caption, rule[0] if rule else caption, entities, settings)
                 except CaptionLimitError as exc:
                     raise CaptionLimitError(tr('第 {0} 组：{1}').format(plan.number, exc)) from exc
             final_plans.append(replace(plan, caption=caption, caption_entities=entities, filename_rule=rule))

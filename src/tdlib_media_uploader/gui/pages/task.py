@@ -823,6 +823,8 @@ class TaskPage(QWidget):
         )
         self._settled_albums[key] = outcome
         if self._selected_task() == self._active_task_id:
+            if key not in self._album_rows:
+                return
             row = self._album_rows[key]
             self._apply_album_outcome(row, plan, outcome, self._active_confirmed)
             self.albums.changed(row)
@@ -962,7 +964,7 @@ class TaskPage(QWidget):
         )
         self.preliminary_metrics.show()
 
-    def finish_session(self, success: bool, message: str):
+    def finish_session(self, success: bool, message: str, *, paused=False):
         if success:
             self.progress.setValue(self.progress.maximum())
         self._has_transfer = False
@@ -976,7 +978,10 @@ class TaskPage(QWidget):
         ):
             widget.hide()
         self.task_status.setText(tr("已完成") if success else message)
-        self._append_log_line("success" if success else "warning", ("✓ " if success else "! ") + message)
+        if paused:
+            self._append_log_line("info", message)
+        else:
+            self._append_log_line("success" if success else "warning", ("✓ " if success else "! ") + message)
 
     def refresh_theme(self):
         """Re-apply dynamic theme styling."""
