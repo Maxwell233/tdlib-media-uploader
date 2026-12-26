@@ -204,6 +204,10 @@ class AlbumPreparation(UploadOperations):
                                 plan=plan, ambiguous=True, errors=[message],
                                 batch_result=UploadBatchResult(plan.key, BatchStatus.UNKNOWN, error=message),
                             )
+                        if unresolved.get("kind",kind) != kind:
+                            from ..i18n import label
+                            raise ValueError(label("其他上传模式的回执需要在原任务中核对",
+                                                   "Review this receipt in its original upload mode"))
                         if str(recorded_root) != stable_path(run_context.source_root):
                             raise ValueError(tr("已确认的记录属于其他来源目录，请先在原目录核对上传断点"))
                         saved = set(ReconciliationService._to_snapshots(
@@ -305,6 +309,14 @@ class AlbumPreparation(UploadOperations):
         )
         if _stop_after_current_requested(token) or _is_cancel_requested(token):
             return _PreparedBatch(plan=plan, cancelled=True)
+
+        retries = run_context.metadata.get("offline_retries",0)
+        if retries:
+            from .availability import wait_for_volume
+            if not wait_for_volume(run_context.source_root, retries,
+                                   lambda: _stop_after_current_requested(token) or _is_cancel_requested(token),
+                                   lambda message: self._log(sink,"WARNING",message)):
+                return _PreparedBatch(plan=plan, cancelled=True)
 
         selection = self._resolve_protection(plan, run_context, state, journal, sink, kind, recovered_items)
         if isinstance(selection, _PreparedBatch):

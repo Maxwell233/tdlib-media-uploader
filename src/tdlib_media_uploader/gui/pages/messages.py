@@ -150,6 +150,8 @@ class MessagesPage(QWidget):
         history = self._tab(tr("操作记录"), self.history)
         row(history, button(tr("刷新"), self._history), button(tr("增量更新"), self._increment),
             button(tr("关闭自动更新"), self._disable_auto), button(tr("核对并续发"), self._resume), None, button(tr("恢复原标题"), self._restore))
+        from ...i18n import label
+        row(history, button(label("批量更新自动目录", "Refresh auto catalogs"), self._batch), None)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -634,7 +636,7 @@ class MessagesPage(QWidget):
                 mid = record.get("first_id") or (record["sent"][0]["id"] if record.get("sent") else None)
                 if mid:
                     target += f" / {mid}"
-            rows.append((record["time"], record["account"], target, state))
+            rows.append((record.get("last_scan",record["time"]), record["account"], target, state))
         self.history.model().reset_rows(rows)
 
     def _selected_record(self, caption=False):
@@ -701,6 +703,11 @@ class MessagesPage(QWidget):
         self._run(lambda c, stop, report: actions.reconcile_page(c, self.records, plan, mid),
                   lambda updated: self._publish(updated, updated["pages"]))
 
+    def _batch(self):
+        plan = self._selected_record()
+        if plan:
+            self.after_upload(plan["target"])
+
     def _increment(self):
         plan = self._selected_record()
         if not plan:
@@ -708,11 +715,16 @@ class MessagesPage(QWidget):
         if plan["pending"] or plan.get("operation"):
             self.status.setText(tr("请先在 Telegram 核对上次结果，未确认目录不能自动续发"))
             return
-        self._run(lambda c, stop, report: actions.incremental(c, plan, stop, report),
+        def increment(c, stop, report):
+            new, pages = actions.incremental(c, plan, stop, report)
+            if not stop() and new["cursor"] > plan["cursor"] and len(new["entries"]) == len(plan["entries"]):
+                self.records.save("catalog", new)
+            return new, pages
+        self._run(increment,
                   lambda result: self._publish(*result) if len(result[0]["entries"]) > len(plan["entries"])
                   else self.status.setText(tr("没有符合条件的新条目")))
 
-    def after_upload(self, target):
+    def after_upload(self, target, job=None):
         try:
             plans = [p for p in self.records.auto_catalogs(target) if not p.get("operation")
                      and same_place(p["source"], target) and same_place(p["target"], target)]
@@ -720,20 +732,51 @@ class MessagesPage(QWidget):
             self.status.setText(str(exc))
             return
         if not plans:
+            if job:
+                from ...core.archive import database
+                with database().write() as db:
+                    db.execute("DELETE FROM catalog_jobs WHERE id=?", (job,))
             return
 
         def update(client, stopped, report):
             account = client.request({"@type": "getMe"})["id"]
-            count = 0
+            if job and not job.startswith(f"{account}|"):
+                raise ValueError(tr("请切换到上传时的账号"))
+            from ...i18n import label
+            count, errors, cache = 0, [], {}
             for plan in plans:
-                if account != plan["account"] or stopped():
+                if stopped():
+                    raise InterruptedError
+                if account != plan["account"]:
                     continue
-                new, pages = actions.incremental(client, plan, stopped, report)
-                if len(pages) > len(plan["sent"]):
-                    raise ValueError(tr("新增条目需要分页，请在操作记录中手动增量更新"))
-                if len(new["entries"]) > len(plan["entries"]):
+                actions.check_account(client, account)
+                try:
+                    new, pages = actions.incremental(client, plan, stopped, report, cache=cache)
+                    if stopped():
+                        raise InterruptedError
+                    from datetime import datetime
+                    new["last_scan"] = datetime.now().isoformat(timespec="seconds")
+                    if len(new["entries"]) == len(plan["entries"]):
+                        if new["cursor"] > plan["cursor"]:
+                            self.records.save("catalog", new)
+                        continue
+                    if len(pages) > len(plan["sent"]):
+                        raise ValueError(tr("新增条目需要分页，请在操作记录中手动增量更新") + f" (+{len(pages)-len(plan['sent'])})")
+                    new["published_cursor"] = new["cursor"]
                     actions.publish(client, self.records, new, pages, stopped)
                     count += 1
-            return tr('自动更新了 {0} 份目录').format(count)
+                except InterruptedError:
+                    raise
+                except (ValueError, RuntimeError, OSError) as exc:
+                    errors.append(f"{plan['id']} · {exc}")
+            if job:
+                from ...core.archive import database
+                with database().write() as db:
+                    if errors:
+                        db.execute("UPDATE catalog_jobs SET error=? WHERE id=?", (" / ".join(errors),job))
+                    else:
+                        db.execute("DELETE FROM catalog_jobs WHERE id=?", (job,))
+            return tr('自动更新了 {0} 份目录').format(count) + (
+                label("，需处理 ", ", review ") + str(len(errors)) + " · " + " / ".join(errors) if errors else "")
 
         self._run(update, self.status.setText)

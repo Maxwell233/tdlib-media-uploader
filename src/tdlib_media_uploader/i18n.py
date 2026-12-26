@@ -22,3 +22,7 @@ def tr(source: str) -> str:
 
         return ENGLISH.get(source, source)
     return source
+
+
+def label(zh: str, en: str) -> str:
+    return en if _language == "en" else zh

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from ...i18n import tr
+from ...i18n import tr, label as display
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
@@ -52,6 +52,7 @@ _fmt_size = format_size
 class HistoryPage(QWidget):
     """Modern upload session history viewer with aggregated metrics and filter controls."""
 
+    rescan_requested = Signal(object)
     message_requested = Signal(object, object, bool)
     snapshot_changed = Signal(object)  # chronological records, or None after a failed read
 
@@ -119,6 +120,9 @@ class HistoryPage(QWidget):
         self.status_filter.addItem(tr("未完成"), "failed")
         self.status_filter.currentIndexChanged.connect(self._apply_filter)
         filter_bar.addWidget(self.status_filter)
+        archive = QPushButton(display("历史库 / CSV", "Archive / CSV"))
+        archive.clicked.connect(self.open_archive)
+        filter_bar.addWidget(archive)
         panel.body.addLayout(filter_bar)
 
         # Main Table
@@ -148,6 +152,10 @@ class HistoryPage(QWidget):
         self._all_records: list[dict] = []
         self._read_error: str | None = None
         self.reload_records()
+
+    def open_archive(self):
+        from ..archive_dialog import ArchiveDialog
+        ArchiveDialog(self).exec()
 
     def reload_records(self):
         try:
@@ -194,7 +202,7 @@ class HistoryPage(QWidget):
             is_success = bool(r.get("success"))
             if status_mode == "success" and not is_success:
                 continue
-            if status_mode == "failed" and is_success:
+            if status_mode == "failed" and (is_success or r.get("outcome") in {"WINDOW_CLOSED","CANCELLED"}):
                 continue
             if query:
                 source = str(r.get("source_dir", "")).lower()
@@ -210,6 +218,10 @@ class HistoryPage(QWidget):
             is_success = bool(record.get("success"))
             raw_status = str(record.get("status", ""))
             status = tr("成功") if is_success else tr("停止/失败")
+            if record.get("outcome") == "WINDOW_CLOSED":
+                status = display("等待下一时段", "Waiting for next window")
+            elif record.get("outcome") == "CANCELLED":
+                status = display("已停止", "Stopped")
             if raw_status == "SKIPPED":
                 status = tr("已跳过")
             values = [
@@ -293,9 +305,14 @@ class HistoryPage(QWidget):
         status_label = tr("已跳过") if record.get("status") == "SKIPPED" else (
             tr("成功") if record.get("success") else tr("停止/失败")
         )
+        if record.get("outcome") == "WINDOW_CLOSED":
+            status_label = display("等待下一时段", "Waiting for next window")
         summary = QLabel(
             tr('媒体类型：{0}\n结果：{1}\n开始时间：{2}\n结束时间：{3}\n文件数：{4} · 总大小：{5}\n来源目录：{6}').format(_kind_label(record.get('kind', '')), status_label, record.get('started_at', '—'), record.get('finished_at', '—'), record.get('total_files', 0), _fmt_size(record.get('total_bytes', 0)), source_dir or '—')
         )
+        if type(record.get("bytes_per_second")) is int:
+            summary.setText(summary.text() + display("\n平均处理速度 ", "\nAverage throughput ") +
+                            _fmt_size(record["bytes_per_second"]) + "/s")
         summary.setWordWrap(True)
         summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(summary)

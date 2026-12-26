@@ -236,6 +236,8 @@ class TDJsonClient:
         self.pending: dict[str, queue.Queue] = {}
         self.pending_lock = threading.Lock()
         self.auth_queue: queue.Queue = queue.Queue()
+        from uuid import uuid4
+        self.receipt_session = str(uuid4())
         self.send_events: dict[tuple[int, int], dict] = {}
         self.send_condition = threading.Condition()
         # Keep close idempotent because a stop request can arrive while a

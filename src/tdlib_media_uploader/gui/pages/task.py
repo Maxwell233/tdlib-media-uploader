@@ -170,7 +170,7 @@ class TaskPage(QWidget):
         self.albums.setColumnWidth(1, 86 if compact else 104)
         self.albums.setColumnWidth(3, 58 if compact else 70)
         self.albums.setColumnWidth(4, 36 if compact else 62)
-        self.albums.headerItem().setText(4, "" if compact else tr("详情"))
+        self.albums.set_heading(4, "" if compact else tr("详情"))
 
     def _build_album_details(self) -> QWidget:
         page = QWidget()
@@ -178,7 +178,8 @@ class TaskPage(QWidget):
         layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(6)
 
-        self.albums = QTreeWidget()
+        from ..album_view import AlbumView
+        self.albums = AlbumView()
         self.albums.setObjectName("taskAlbumList")
         self.albums.setRootIsDecorated(False)
         self.albums.setHeaderLabels(["Album", tr("状态"), tr("文件"), tr("进度"), tr("详情")])
@@ -589,7 +590,7 @@ class TaskPage(QWidget):
             return
         if task is None:
             return
-        plan = next((entry for entry in task.plans if entry.key == album_key), None)
+        plan = task.by_key.get(album_key)
         if plan is None:
             return
         outcome = self._album_rows[plan.key].data(1, Qt.ItemDataRole.UserRole)
@@ -646,31 +647,28 @@ class TaskPage(QWidget):
             self.album_views.setCurrentWidget(self.albums)
         self._displayed_task = task
         self.albums.blockSignals(True)
-        self.albums.clear()
-        self._album_rows.clear()
-        if task is not None:
-            states = task.album_statuses()
-            active = task.task_id == self._active_task_id
-            if active:
-                states.update(self._settled_albums)
-            confirmed = self._active_confirmed if active else task.known_confirmed
-            for plan in task.plans:
-                outcome = states[plan.key]
-                names = [item.path.name for item in plan.items]
-                summary = "、".join(names[:3])
-                if len(names) > 3:
-                    summary += tr(' 等 {0} 个').format(len(names))
-                row = QTreeWidgetItem([
-                    f"{plan.group_label} · {plan.number}", "", summary, "", "›",
-                ])
-                row.setData(0, Qt.ItemDataRole.UserRole, plan.key)
-                row.setToolTip(2, "\n".join(names))
-                self._apply_album_outcome(row, plan, outcome, confirmed)
-                row.setTextAlignment(4, Qt.AlignmentFlag.AlignCenter)
-                self.albums.addTopLevelItem(row)
-                self._album_rows[plan.key] = row
-                if plan.key == selection:
-                    self.albums.setCurrentItem(row)
+        plans = task.plans if task else ()
+        active = task and task.task_id == self._active_task_id
+
+        confirmed = self._active_confirmed if active else task.known_confirmed if task else set()
+
+        def create(plan):
+            outcome = (self._settled_albums.get(plan.key) if active else None) or task.album_state(plan)
+            names = [item.path.name for item in plan.items]
+            summary = "、".join(names[:3])
+            if len(names) > 3:
+                summary += tr(' 等 {0} 个').format(len(names))
+            row = self.albums.create_row([f"{plan.group_label} · {plan.number}", "", summary, "", "›"])
+            row.setData(0, Qt.ItemDataRole.UserRole, plan.key)
+            row.setToolTip(2, "\n".join(names))
+            self._apply_album_outcome(row, plan, outcome, confirmed)
+            row.setTextAlignment(4, Qt.AlignmentFlag.AlignCenter)
+            return row
+
+        self.albums.reset_plans(plans, create)
+        self._album_rows = self.albums.source.rows
+        if selection and selection in self._album_rows.positions:
+            self.albums.setCurrentItem(self._album_rows[selection])
         self.albums.blockSignals(False)
         self._update_album_controls()
         self._render_album_files()
@@ -699,7 +697,7 @@ class TaskPage(QWidget):
         if active_id != self._active_task_id:
             self._settled_albums.clear()
             self._active_album_plans = {plan.key: plan for plan in active.plans} if active is not None else {}
-            self._active_confirmed = active.known_confirmed if active is not None else set()
+            self._active_confirmed = set(active.known_confirmed) if active is not None else set()
         self._active_task_id = active_id
         if selected not in self._queue_tasks and store.tasks:
             selected = self._active_task_id or store.tasks[0].task_id
@@ -775,6 +773,13 @@ class TaskPage(QWidget):
                 tr('{0} 个任务等待上传').format(len(self._queue_pending)) if self._queue_pending else
                 tr("没有等待上传的任务") if store.tasks else tr("暂无上传任务")
             ))
+        if not blocked and not recovering and not store.paused and not store.blocked_reason and not active:
+            from datetime import datetime
+            from ...i18n import label
+            now = datetime.now()
+            times = [t.schedule.next_time(now) for t in store.tasks if t.status is TaskStatus.PENDING]
+            if times and min(times) > now:
+                self.queue_notice.setText(label("下次运行 ", "Next run ") + str(min(times)))
         self._queue_selection_changed()
 
     def show_album_attempt(self, event):
@@ -794,6 +799,7 @@ class TaskPage(QWidget):
                 row.setText(1, status)
                 row.setForeground(1, QColor(status_color(status)))
                 row.setToolTip(4, event.last_error or "")
+                self.albums.changed(row)
                 if row is self.albums.currentItem():
                     self._update_album_reason()
 
@@ -819,6 +825,7 @@ class TaskPage(QWidget):
         if self._selected_task() == self._active_task_id:
             row = self._album_rows[key]
             self._apply_album_outcome(row, plan, outcome, self._active_confirmed)
+            self.albums.changed(row)
             if row is self.albums.currentItem():
                 self._update_album_controls()
                 self._render_album_files()
@@ -920,6 +927,7 @@ class TaskPage(QWidget):
             row = self._album_rows.get(key) if key not in self._settled_albums else None
             if row is not None and "album_ratio" in payload:
                 row.setText(3, f"{float(payload['album_ratio']):.0%}")
+                self.albums.changed(row)
 
     @Slot(int)
     def show_rate_limit(self, seconds: int):

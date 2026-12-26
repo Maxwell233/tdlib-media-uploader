@@ -235,13 +235,18 @@ def matches(group, settings):
             and settings["titles"] in {"全部标题", "有标题" if group.title else "无标题"})
 
 
-def incremental(client, plan, cancelled, progress):
+def incremental(client, plan, cancelled, progress, *, cache=None):
     check_account(client, plan["account"])
     opts = plan["settings"]
     single = opts["group"] == "单条消息"
     from .message_history import with_link
-    groups = read_groups(client, plan["source"], cancelled, after_id=plan["cursor"], links=False,
-                         single=single, progress=progress)
+    if cache is None:
+        cache = {}
+    key = (plan["source"]["chat_id"], plan["source"].get("forum_topic_id"), single, plan["cursor"])
+    if key not in cache:
+        cache[key] = read_groups(client, plan["source"], cancelled, after_id=plan["cursor"], links=False,
+                                 single=single, progress=progress)
+    groups = cache[key]
     rows = {r["key"]: r for r in plan["entries"]}
     for group in groups:
         label = group.label(opts["fallback"])

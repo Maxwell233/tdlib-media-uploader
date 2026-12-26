@@ -904,6 +904,14 @@ def _run_v2_upload(
     state = _new_state(legacy, target, state_dir, create=False)
     state_adapter = _ConfirmedStateAdapter(state, _cleanup_for(legacy))
     captured_scan, captured_plans = _confirmed_preview(preview_result, strategy, root, target, state_adapter)
+    settings = {}
+    if queue_task_id:
+        from ..core.archive import options
+        from ..upload.availability import wait_for_volume
+        settings = options()
+        if settings.get("offline_retries") and not wait_for_volume(
+                root, settings["offline_retries"], lambda: token.is_cancelled() or token.stop_after_current(), ui.warning):
+            return UploadRunResult("CANCELLED", cancelled=True)
     completed_paths = _verify_queued_sources(preview_result, captured_plans, captured_scan, token, state_adapter)
     if isinstance(completed_paths, UploadRunResult):
         return completed_paths
@@ -971,6 +979,9 @@ def _run_v2_upload(
 
         journal_root = getattr(runtime_paths, "UPLOAD_INFLIGHT_DIR", None) if runtime_paths is not None else None
         journal = InflightJournal(Path(journal_root) if journal_root is not None else None)
+        if queue_task_id and session_manager is not None and (preview_result or {}).get("verified_account"):
+            journal.delivery_context = dict(account_id=preview_result["verified_account"],
+                                            task_id=queue_task_id, session_id=getattr(client, "receipt_session", None))
         caption_limit = account_limit or DEFAULT_CAPTION_LIMIT
         sender = TDLibSender(
             client,
@@ -980,6 +991,11 @@ def _run_v2_upload(
             total_albums=int((preview_result or {}).get("album_count", 0) or 0),
         )
         session.callback(sender.close_preliminary)
+        stager = LocalStager(config)
+        budget = None
+        if queue_task_id and getattr(runtime_paths, "CACHE_DIR", None):
+            from ..upload.disk_budget import DiskBudget
+            budget = DiskBudget(stager, runtime_paths.CACHE_DIR, settings, ui.warning)
         context = UploadContext(
             queue_task_id=queue_task_id,
             scan_result=captured_scan,
@@ -992,9 +1008,11 @@ def _run_v2_upload(
             state=state_adapter,
             journal=journal,
             sender=sender,
-            stager=LocalStager(config),
+            stager=stager,
             preflight=_premium_checker(strategy, client),
             metadata={
+                "disk_budget": budget,
+                "offline_retries": settings.get("offline_retries",0),
                 "is_premium": getattr(client, "is_premium", None),
                 "album_retry": AlbumRetryPolicy.from_config(config),
                 "queue_send_policy": QueueSendPolicy.from_config(config),

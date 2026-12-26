@@ -428,7 +428,10 @@ def prepare_video_for_telegram(
 
         validate_snapshots(source_snapshots)
         source_size, source_mtime = original_snapshot[1:]
-        cache_key = get_video_process_cache_key(orig_path, source_size, source_mtime, _REMUX_POLICY)
+        from ..core.filesystem import file_snapshot
+        tool = find_ffmpeg()
+        signature = f"{_REMUX_POLICY}|{tool}|{file_snapshot(tool) if tool else None}"
+        cache_key = get_video_process_cache_key(orig_path, source_size, source_mtime, signature)
         safe_group = safe_group_key(group_key)
         group_dir = VIDEO_PROCESSED_CACHE_DIR / safe_group
         group_dir.mkdir(parents=True, exist_ok=True)
@@ -438,6 +441,7 @@ def prepare_video_for_telegram(
             "size": source_size,
             "mtime_ns": source_mtime,
             "policy": _REMUX_POLICY,
+            "ffmpeg": signature,
         }
         manifest = _load_group_manifest(group_dir)
         filename = resolve_processed_filename(orig_path, group_dir, manifest, expected_entry=entry)

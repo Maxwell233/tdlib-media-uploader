@@ -82,10 +82,16 @@ class HomePage(QWidget):
         self.task_open_button.setIcon(get_svg_icon("task", size=16))
         self.task_open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.task_open_button.clicked.connect(self.open_task_center)
+        from ...i18n import label
+        self.automation = QPushButton(label("自动上传", "Automation"))
+        header.actions.addWidget(self.automation)
         header.actions.addWidget(self.task_open_button)
         layout.addWidget(header)
         layout.addWidget(self._build_launch_section())
         layout.addWidget(self._build_status_row())
+        self.trends = QLabel()
+        self.trends.setWordWrap(True)
+        layout.addWidget(self.trends)
         layout.addWidget(self._build_recent_panel(), 1)
 
         self.set_connection(tr("未连接"), False)
@@ -186,6 +192,19 @@ class HomePage(QWidget):
             self.recent_empty.set_text(tr("上传记录不可用"), tr("可在历史记录页刷新并查看读取状态。"))
         else:
             self.recent_empty.set_text(tr("还没有上传记录"), tr("上传完成后，最近的任务会显示在这里。"))
+        from datetime import date, timedelta
+        from ...core.archive import stats
+        from ...i18n import label
+        try:
+            rows = stats() if records else []
+            parts = []
+            for days in (1, 7, 30):
+                counts = [(n, size or 0) for d,n,size in rows if d >= str(date.today() - timedelta(days=days-1))]
+                parts.append(f"{days}d · {sum(n for n,_ in counts)} / {sum(s for _,s in counts)/2**30:.2f} GiB")
+            self.trends.setText(label("已确认文件   ", "Confirmed files   ") + "    ".join(parts) if rows else "")
+        except (OSError, RuntimeError):
+            self.trends.clear()
+        self.trends.setVisible(bool(self.trends.text()))
         recent = list(reversed(records or []))[:4]
 
         while self._recent_layout.count():
@@ -206,6 +225,9 @@ class HomePage(QWidget):
         tone = "neutral" if skipped else ("success" if success else "warning")
         label = tr("已跳过") if skipped else (tr("成功") if success else tr("未完成"))
 
+        if record.get("outcome") == "WINDOW_CLOSED":
+            from ...i18n import label as text
+            label, tone = text("等待下一时段", "Next window"), "neutral"
         row = QFrame()
         row.setObjectName("recentEntry")
         layout = QHBoxLayout(row)

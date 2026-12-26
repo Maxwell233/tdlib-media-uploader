@@ -133,6 +133,11 @@ def cache_status_text(cancel_event=None) -> str:
             continue
         count, total = cache_usage(path, cancel_event=cancel_event)
         rows.append(tr('{0} {1} 项 · {2}').format(label, count, format_size(total)))
+    from ..core.uploader_database import cache_metrics
+    from ..i18n import label
+    hits, total = cache_metrics()
+    if total:
+        rows.append(label("元数据命中 ", "Metadata hits ") + f"{hits}/{total} ({hits/total:.0%})")
     return tr("当前应用缓存：") + (" · ".join(rows) if rows else tr("无"))
 
 
@@ -143,6 +148,10 @@ def remove_cache_path(path: Path, *, key=None, cancel_event=None, progress=None)
 
     if is_link_or_junction(path):
         raise RuntimeError(tr('不清理链接目录 {0}').format(path))
+    if key == "gui_history" and path == HISTORY_PATH:
+        from ..core.archive import database, clear
+        with database().write() as db:
+            clear(db)
     if key == "gui_history" or key in {
         "video_album_captions", "image_album_captions", "mixed_album_captions"
     }:

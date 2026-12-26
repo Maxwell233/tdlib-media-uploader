@@ -27,6 +27,18 @@ tdlib-media-uploader
 
 All packages support `--self-test` without signing in. On minimal Debian desktops, install `fonts-noto-cjk` to display Chinese. Optional ExifTool support is available through `libimage-exiftool-perl`. Removing the app with `sudo apt remove tdlib-media-uploader` keeps your personal data.
 
+### Changes in 2.2.1
+
+The first import preserves nonempty history in `history.pre-2.2.1.json`. This backup survives clearing the archive. A manual pause also survives restarts, even with automatic recovery enabled.
+
+The queue confirmation estimates temporary space and transfer size. With previous runs of the same media type, it also estimates throughput and duration. The scheduling dialog estimates the finish time and number of windows, excluding queue delays, rate limits and outages.
+
+Exit the app and back up the entire `data/` directory before upgrading. Existing queues and checkpoints remain readable. The app adds SQLite tables and imports the legacy history. Restore the original backup before downgrading. **Archive / CSV** searches all runs, attempts and file receipts. The overview keeps the most recent 100 runs.
+
+Open **Overview → Automation** after signing in and configuring the source and destination on the upload page. Confirm the account, chat and topic before adding a rule. The first complete scan establishes a baseline by default. To include existing files, clear that option before activation. A file must be stable across two scans for at least the specified interval. Keep the matching account connected, the computer awake and the queue running. Restart recovery and external notifications are opt-in. Overnight windows belong to the day they start. Disk reservations use the greater of 5 GiB or 5% per volume by default.
+
+Set `TDLIB_UPLOADER_WEBHOOK` to a private HTTPS endpoint for JSON, Synology Chat, Bark or the Telegram Bot sendMessage method. For Telegram also set `TDLIB_UPLOADER_NOTIFY_CHAT`. Notifications contain summary counts and omit paths, credentials and source chat IDs. Protect endpoint tokens. Online review lists candidates only. Missing results cannot authorize a resend.
+
 ### Language in 2.2.0
 
 The interface defaults to Simplified Chinese on Chinese-language systems and English elsewhere. Use the language menu at the bottom right to choose **English**, **简体中文** or the system default. Select **Exit app** and reopen the app to apply your choice. Hiding the window to the tray keeps the current session running.

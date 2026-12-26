@@ -6,7 +6,7 @@ from ..i18n import tr
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from hashlib import sha256
@@ -212,8 +212,25 @@ class UploadTask:
     account_id: int = 0
     schedule: Schedule = Schedule()
 
+    _index: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def indexed(self, key, build):
+        if key not in self._index:
+            self._index[key] = build()
+        return self._index[key]
+
+    @property
+    def by_key(self):
+        return self.indexed("plans", lambda: MappingProxyType({p.key: p for p in self.plans}))
+
+    @property
+    def pending_paths(self):
+        return self.indexed("pending", lambda: frozenset(
+            stable_path(i.path) for p in self.plans if p.key not in self.skipped_albums
+            for i in p.pending_items) - self.known_confirmed)
+
     @classmethod
-    def from_preview(cls, kind, preview, config, *, caption_limit=None):
+    def from_preview(cls, kind, preview, config, *, caption_limit=None, cancelled=lambda: False):
         if preview.get("cancelled") or not preview.get("plans"):
             raise ValueError(tr("请先完成扫描"))
         captions = {
@@ -231,6 +248,8 @@ class UploadTask:
         include_filenames = bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAMES", False))
         include_numbers = bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAME_NUMBERS", True))
         for plan in preview["plans"]:
+            if cancelled():
+                raise InterruptedError
             if plan.key in skipped:
                 continue
             draft = captions.get(plan.key, {})
@@ -260,31 +279,45 @@ class UploadTask:
 
     @property
     def items(self):
-        return tuple(item for plan in self.plans for item in plan.items)
+        return self.indexed("items", lambda: tuple(item for plan in self.plans for item in plan.items))
 
     @property
-    def known_confirmed(self) -> set[str]:
+    def known_confirmed(self) -> frozenset[str]:
+        return self.indexed("known", self._known)
+
+    def _known(self):
         known = set(self.confirmed_paths)
         for plan in self.plans:
             pending = {stable_path(item.path) for item in plan.pending_items}
             known.update(stable_path(item.path) for item in plan.items if stable_path(item.path) not in pending)
-        return known
+        return frozenset(known)
 
     @property
     def total_bytes(self):
-        return sum(item.snapshot.size for item in self.items)
+        return self.indexed("size", lambda: sum(item.snapshot.size for item in self.items))
 
     def overlaps(self, other) -> bool:
-        return (
-            self.kind == other.kind
-            and stable_path(self.source_root) == stable_path(other.source_root)
-            and self.target == other.target
-            and not {
-                stable_path(item.path) for plan in self.plans for item in plan.pending_items
-            }.isdisjoint(
-                stable_path(item.path) for plan in other.plans for item in plan.pending_items
-            )
-        )
+        return (self.target == other.target
+                and (not self.account_id or not other.account_id or self.account_id == other.account_id)
+                and not self.pending_paths.isdisjoint(other.pending_paths))
+
+    def with_runtime(self, **changes):
+        """Share indexes only across lifecycle changes that cannot change membership."""
+        if changes.keys() - {"status","schedule","account_id","started_at","target_verified"}:
+            raise ValueError("Invalid runtime fields")
+        task = replace(self, **changes)
+        task._index.update(self._index)
+        return task
+
+    def album_state(self, plan):
+        if plan.key in self.skipped_albums:
+            return AlbumOutcome(plan.key, AlbumStatus.SKIPPED)
+        observed = self.indexed("observed", lambda: {o.album_key:o for o in self.album_outcomes}).get(plan.key)
+        if observed and observed.status is AlbumStatus.UNKNOWN:
+            return observed
+        if all(stable_path(i.path) in self.known_confirmed for i in plan.items):
+            return AlbumOutcome(plan.key, AlbumStatus.COMPLETED)
+        return observed or AlbumOutcome(plan.key, AlbumStatus.PENDING)
 
     def execution_config(self, application_config):
         runtime = {
@@ -300,11 +333,11 @@ class UploadTask:
         """Return ``(scope, target_paths)`` for retrying ``album_key`` manually."""
         if album_key in self.skipped_albums:
             return "none", ()
-        plan = next((entry for entry in self.plans if entry.key == album_key), None)
+        plan = self.by_key.get(album_key)
         if plan is None:
             return "none", ()
         known = self.known_confirmed if confirmed is None else (set(confirmed) | self.known_confirmed)
-        outcome = self._album_statuses(known).get(album_key)
+        outcome = self.indexed("observed", lambda: {o.album_key: o for o in self.album_outcomes}).get(album_key)
         if outcome is None:
             return "none", ()
         if outcome.status is AlbumStatus.UNKNOWN or outcome.failure_stage in {"unknown", "persistence"}:
@@ -371,7 +404,7 @@ class UploadTask:
 
     def album_statuses(self) -> dict[str, AlbumOutcome]:
         confirmed = self.known_confirmed
-        return self._album_statuses(confirmed)
+        return self.indexed("statuses", lambda: self._album_statuses(confirmed)).copy()
 
     def _album_statuses(self, confirmed):
         observed = {outcome.album_key: outcome for outcome in self.album_outcomes}
@@ -407,7 +440,7 @@ class UploadTask:
 
     def state_record(self) -> dict:
         return {
-            "account_id": self.account_id, "schedule": asdict(self.schedule),
+            "account_id": self.account_id, "schedule": {**asdict(self.schedule), "extra": [list(w) for w in self.schedule.extra]},
             "started_at": self.started_at, "finished_at": self.finished_at,
             "status": self.status.value, "outcome": self.outcome, "error": self.error,
             "confirmed_paths": list(self.confirmed_paths),
@@ -496,7 +529,12 @@ class UploadTask:
         digest = cls._digest(task._manifest())
         if "manifest_digest" in raw and raw["manifest_digest"] != digest:
             raise ValueError(tr("原始任务清单已变化，Album 成员、顺序、目标与配置必须保持一致"))
-        return replace(task, manifest_digest=digest)
+        task = replace(task, manifest_digest=digest)
+        pending = set().union(*pending_by_album.values())
+        task._index.update(known=frozenset(paths).difference(pending).union(task.confirmed_paths),
+                           plans=MappingProxyType({p.key:p for p in plans}),
+                           observed={o.album_key:o for o in task.album_outcomes})
+        return task
 
 
 def skip_album(task, album_key, confirmed_paths):

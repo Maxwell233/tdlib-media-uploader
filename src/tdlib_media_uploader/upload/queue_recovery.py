@@ -24,9 +24,11 @@ def _snapshots(task):
 
 
 def review_matches_task(record, task):
-    if record.get("kind") != task.kind or not _target_matches(record, dict(task.target)):
+    if task.kind != "mixed" and record.get("kind") not in {task.kind, "mixed"}:
         return False
-    if any(plan.key == record.get("album_key") for plan in task.plans):
+    if not _target_matches(record, dict(task.target)):
+        return False
+    if record.get("kind") == task.kind and any(plan.key == record.get("album_key") for plan in task.plans):
         return True
     paths = {stable_path(item["path"]) for item in _record_items(record)}
     return any(stable_path(item.path) in paths for item in task.items)

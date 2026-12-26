@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Qt, Signal, QTimer
 
 from ..core.models import UploadRunResult
 from ..core.filesystem import stable_path
-from ..upload.queue import ACTION_REQUIRED, TaskStatus
+from ..upload.queue import TaskStatus
 from ..upload.queue_store import UploadQueue
 from .workers import QueueRecoveryResult, QueueRecoveryWorker
 
@@ -38,6 +38,11 @@ class QueueController(QObject):
         self.recovery_worker = None
         self.task = None
         self.closing = False
+        self.committing = False
+        self.confirming_exit = False
+        self.pending_ready = None
+        self.user_stop = False
+        self.next_start = 0.0
         self.write_blocked = False
         self._resume_after_recovery = False
 
@@ -46,7 +51,7 @@ class QueueController(QObject):
         return self.recovery_worker is not None
 
     def _change(self, action, *args):
-        if self.recovery_busy:
+        if self.recovery_busy or self.committing:
             return False
         try:
             action(*args)
@@ -80,7 +85,7 @@ class QueueController(QObject):
             self.set_paused(False)
             return
         tasks = self.store.tasks
-        head = next((task for task in tasks if task.status in ACTION_REQUIRED | {TaskStatus.PENDING}), None)
+        head = self.store._head()
         resumable = head is not None and (
             head.status is TaskStatus.INTERRUPTED
             or head.status is TaskStatus.FAILED and head.paused_by_policy
@@ -126,7 +131,7 @@ class QueueController(QObject):
     def _start_recovery(self, action, subject):
         if self.recovery_busy:
             return False
-        if self.write_blocked or self.store.error or self.closing or self.worker is not None:
+        if self.committing or self.write_blocked or self.store.error or self.closing or self.worker is not None:
             self.error.emit(tr("当前无法安全修改任务，请等待上传结束或检查队列文件。"))
             return False
 
@@ -176,12 +181,26 @@ class QueueController(QObject):
         if auto_resume and not result.error and not result.cancelled and not self.closing:
             self.set_paused(False)
 
+    def resolve_exit(self, exiting):
+        self.confirming_exit = False
+        self.closing = exiting
+        pending, self.pending_ready = self.pending_ready, None
+        if pending is not None and pending is self.worker and not exiting:
+            self._ready(pending)
+        if not exiting:
+            self.schedule()
+
+    def stop_current(self):
+        self.user_stop = True
+        self.worker.request_safe_stop()
+
+
     def _tick(self):
         from datetime import datetime
         if self.worker is None:
             self.schedule()
             return
-        if (self.task and self.task.schedule.begin != self.task.schedule.end
+        if (self.task and (self.task.schedule.begin != self.task.schedule.end or getattr(self.task.schedule, "days",127) != 127)
                 and not self.task.schedule.ready(datetime.now())
                 and not self._timed_stop and not self.closing):
             ui = self.worker.ui
@@ -190,7 +209,9 @@ class QueueController(QObject):
                 self.worker.request_safe_stop()
 
     def schedule(self):
-        if self.recovery_busy or self.worker is not None or self.closing or self.write_blocked:
+        from time import monotonic
+        if (self.recovery_busy or self.worker is not None or self.closing or self.confirming_exit or self.committing
+                or self.write_blocked or monotonic() < self.next_start):
             return
         task = self.store.next_pending()
         if task is None:
@@ -218,7 +239,16 @@ class QueueController(QObject):
             self._finish(UploadRunResult("FAILED", error=tr('无法启动上传任务：{0}').format(exc)))
 
     def _ready(self, worker):
-        if self.worker is not worker or self.closing:
+        if self.committing:
+            QTimer.singleShot(50, lambda: self._ready(worker))
+            return
+        if self.worker is not worker or worker.prepared.is_set():
+            return
+        if self.confirming_exit:
+            self.pending_ready = worker
+            return
+        if self.closing:
+            worker.request_safe_stop()
             return
         try:
             account = getattr(worker, "preview_result", {}).get("verified_account", 0)
@@ -232,6 +262,9 @@ class QueueController(QObject):
         worker.prepared.set()
 
     def _finished(self, worker):
+        if self.committing:
+            QTimer.singleShot(50, lambda: self._finished(worker))
+            return
         if self.worker is not worker or worker.isRunning():
             return
         self._finish(worker.result or UploadRunResult("UNKNOWN", error=tr("上传线程没有返回结果")))
@@ -239,9 +272,14 @@ class QueueController(QObject):
 
     def _finish(self, result):
         task = self.task
-        timed = (self._timed_stop and not self.closing and self.worker is not None
+        timed = (self._timed_stop and not self.user_stop and not self.closing and self.worker is not None
                  and not self.worker.ui.cancel_event.is_set())
         self._timed_stop = False
+        self.user_stop = False
+        self.pending_ready = None
+        if task.schedule.gap:
+            from time import monotonic
+            self.next_start = monotonic() + task.schedule.gap
         self.last_result = result
         self.worker = self.task = None
         try:

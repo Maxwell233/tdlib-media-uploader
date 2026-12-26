@@ -108,6 +108,8 @@ class UploaderDatabase:
                 if mode != "wal":
                     raise RuntimeError(tr('无法启用 SQLite WAL：{0}').format(self.path))
                 connection.executescript(_SCHEMA)
+                from .archive import SCHEMA
+                connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nCOMMIT;")
         except sqlite3.Error as exc:
             raise RuntimeError(tr('无法初始化上传数据库 {0}：{1}').format(self.path, exc)) from exc
 
@@ -230,6 +232,18 @@ def prune_media_metadata(config):
         pass
 
 
+from collections import Counter
+from threading import Lock
+
+_probe_counts = Counter()
+_probe_lock = Lock()
+
+
+def cache_metrics():
+    with _probe_lock:
+        return _probe_counts["hits"], _probe_counts["lookups"]
+
+
 def load_media_metadata(probe, snapshots, *, config=None):
     """Load available probe results for source snapshots, keyed by stable path."""
     from ..config.paths import DATA_DIR
@@ -251,6 +265,8 @@ def load_media_metadata(probe, snapshots, *, config=None):
                 ).fetchone()
                 if row is not None:
                     found[key[0]] = json.loads(row[0])
+            with _probe_lock:
+                _probe_counts.update(hits=len(found), lookups=len(keys))
             return found
     except (OSError, RuntimeError, ValueError):
         return {}

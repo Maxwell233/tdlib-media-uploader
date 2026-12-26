@@ -185,6 +185,8 @@ class InflightJournal:
         )
         connection.execute("DELETE FROM inflight_items WHERE journal_root=? AND filename=?", identity)
         self._index_items(connection, path.name, record)
+        from .archive import record_attempt
+        record_attempt(connection, record)
 
     def _index_items(self, connection, name, record):
         connection.executemany(
@@ -406,13 +408,13 @@ class InflightJournal:
                         rows.update(conn.execute(
                             "SELECT i.filename, i.metadata FROM inflight_items s INNER JOIN inflight i "
                             f"USING (journal_root, filename) WHERE s.journal_root=? AND s.stable_path IN ({placeholders}) "
-                            "AND i.kind=? AND i.status<>?",
-                            (self._root_key, *chunk, kind, FAILED),
+                            "AND i.status<>?",
+                            (self._root_key, *chunk, FAILED),
                         ))
                 candidates = ((name, json.loads(value)) for name, value in rows.items())
             for _path, record in candidates:
-                if (record.get("kind") == kind and record.get("status") in UNRESOLVED
-                        and _target_matches(record, target)):
+                if ((kind == "mixed" or record.get("kind") in {kind, "mixed"})
+                        and record.get("status") in UNRESOLVED and _target_matches(record, target)):
                     for item in _record_items(record):
                         item_ident = identity(item)
                         matches = requested_by_path.get(item_ident[0], ())
@@ -493,6 +495,7 @@ class InflightJournal:
         }
         if attempt_id is not None:
             record.update(attempt_id=attempt_id, attempt_number=attempt_number)
+        record.update(getattr(self, "delivery_context", {}))
         self._with_target(record, target)
         with self._mutation():
             path = self.path_for(kind, album_key, target)
@@ -628,7 +631,9 @@ class InflightJournal:
                 raise RuntimeError(tr('无法结案未确认的上传记录：{0} / {1}').format(kind, album_key))
             if record["status"] != CONFIRMED:
                 self.mark_confirmed(kind, album_key, ids, target=target)
+            from .archive import record_delivery
             publish = persist(connection, items, ids)
+            record_delivery(connection, record, items, ids, queue_task_id)
             if queue_task_id is not None:
                 self._save_queue_receipt(connection, queue_task_id, album_key, items)
             self._delete(path)

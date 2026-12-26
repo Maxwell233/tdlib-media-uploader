@@ -98,6 +98,8 @@ class AlbumPrefetch:
         self.io_executor = UploadPreparationExecutor(workers, "tdlib-media-io")
         self.context = replace(context, metadata={**context.metadata, "io_executor": self.io_executor})
         self.executor = UploadPreparationExecutor(self.slots if enabled else 1, "tdlib-prepare")
+        self.budget = context.metadata.get("disk_budget")
+        self.depth = self.slots
         self.pending = {}
         self.reserved_bytes = 0
         self.next_index = 0
@@ -123,6 +125,8 @@ class AlbumPrefetch:
             amount = self.sizes[index]
             if self.reserved_bytes + amount > self.byte_limit:
                 return
+            if self.budget and (len(self.pending) >= self.depth or not self.budget.reserve(index, self.plans[index])):
+                return
             self._schedule(index, self.plans[index], amount, show_progress=index == 0)
             self.next_index += 1
 
@@ -134,9 +138,25 @@ class AlbumPrefetch:
             # Oversized Albums prepare only when active, outside the speculative buffer.
             if not tail_retry:
                 self.next_index = index + 1
+            if self.budget:
+                from ..i18n import label
+                from time import sleep
+                while not self.budget.reserve(index, plan):
+                    self.budget.report(label("可用空间不足，30 秒后重试，可安全停止",
+                                             "Low disk space. Retrying in 30 s. Safe stop is available."))
+                    for _ in range(120):
+                        if self._stopped():
+                            return None
+                        sleep(0.25)
             future = self._schedule(index, plan, 0, show_progress=True)
         else:
             future = slot[0]
+            if self.budget:
+                # A ready backlog indicates that preparation is outrunning transmission.
+                if future.done() and len(self.pending) > 1:
+                    self.depth = max(2, self.depth - 1)
+                else:
+                    self.depth = min(self.slots, self.depth + 1)
         while not future.done() and not self._stopped():
             wait((future,), timeout=0.05)
         if self._stopped():
@@ -146,6 +166,8 @@ class AlbumPrefetch:
 
     def release(self):
         if self.consumed_index is not None:
+            if self.budget:
+                self.budget.release(self.consumed_index)
             self.reserved_bytes -= self.pending.pop(self.consumed_index)[2]
             self.consumed_index = None
 
@@ -158,5 +180,8 @@ class AlbumPrefetch:
                     unfinished.append(future)
         if unfinished and not _is_cancel_requested(self.token):
             wait(unfinished, timeout=1.0)
+        if self.budget:
+            for index, (future, _, _) in self.pending.items():
+                future.add_done_callback(lambda _, key=index: self.budget.release(key))
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.io_executor.shutdown(wait=False, cancel_futures=True)

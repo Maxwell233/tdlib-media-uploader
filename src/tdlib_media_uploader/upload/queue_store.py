@@ -47,6 +47,7 @@ class UploadQueue:
         self.runtime_paths = runtime_paths
         self.tasks: tuple[UploadTask, ...] = ()
         self.paused = False
+        self.was_running = False
         self.error = None
         self._writer = Lock()
         self._revision = 0
@@ -60,6 +61,8 @@ class UploadQueue:
                 if self.database is None:
                     self.database = database_for(paths.DATA_DIR / "uploader.db")
                 migrate_checkpoints(self.database, paths.STATE_DIR)
+                from ..core.archive import index_legacy_checkpoints
+                index_legacy_checkpoints(self.database)
                 InflightJournal(paths.UPLOAD_INFLIGHT_DIR, database=self.database)
             if self.database is not None:
                 self._queue_key = self.database.key(self.path)
@@ -76,6 +79,7 @@ class UploadQueue:
             if raw is None:
                 return
             self.tasks, self.paused = tasks, raw["paused"]
+            self.was_running = not self.paused
             if any(task.status in ACTIVE for task in tasks) or not raw["paused"]:
                 if recover is None:
                     recover = lambda task: recover_task(task, runtime_paths=runtime_paths, database=self.database)
@@ -221,7 +225,8 @@ class UploadQueue:
     @_queue_write
     def enqueue(self, task):
         if any(entry.status in ACTIVE | {TaskStatus.PENDING} and entry.overlaps(task) for entry in self.tasks):
-            raise ValueError(tr("队列已有同类型、同目录、同目标且文件范围重叠的任务"))
+            from ..i18n import label
+            raise ValueError(label("同一目标已有文件范围重叠的任务", "A task for this destination already contains these files"))
         if task.status is not TaskStatus.PENDING or any(entry.task_id == task.task_id for entry in self.tasks):
             raise ValueError(tr("任务状态或 ID 无效"))
         self._commit((*self.tasks, task), self.paused)
@@ -240,8 +245,10 @@ class UploadQueue:
         return None
 
     def _head(self):
-        waiting = RECOVERABLE | {TaskStatus.PENDING}
-        return next((task for task in self.tasks if task.status in waiting), None)
+        from datetime import datetime
+        instant = datetime.now()
+        return next((task for task in self.tasks if task.status in RECOVERABLE or
+                     task.status is TaskStatus.PENDING and task.schedule.ready(instant)), None)
 
     @_queue_write
     def set_paused(self, paused):
@@ -264,7 +271,7 @@ class UploadQueue:
         task = next((t for t in self.tasks if t.task_id == task_id and t.status is TaskStatus.PENDING), None)
         if task is None:
             raise ValueError(tr("只能调整等待中的任务"))
-        return self._replace(replace(task, schedule=schedule), paused=self.paused)
+        return self._replace(task.with_runtime(schedule=schedule), paused=self.paused)
 
     def _action_task(self, task_id, allowed):
         if any(task.status in ACTIVE for task in self.tasks):
@@ -526,13 +533,13 @@ class UploadQueue:
     def prepare(self, task):
         if self.next_pending() != task:
             raise ValueError(tr("任务当前不能启动"))
-        return self._replace(replace(task, status=TaskStatus.PREPARING, started_at=now()), paused=self.paused)
+        return self._replace(task.with_runtime(status=TaskStatus.PREPARING, started_at=now()), paused=self.paused)
 
     @_queue_write
     def start(self, task, *, account=0):
         if task.status is not TaskStatus.PREPARING or task not in self.tasks or self._review_task() is not None:
             raise ValueError(tr("任务尚未进入准备状态"))
-        return self._replace(replace(task, status=TaskStatus.RUNNING, account_id=account or task.account_id), paused=self.paused)
+        return self._replace(task.with_runtime(status=TaskStatus.RUNNING, account_id=account or task.account_id), paused=self.paused)
 
     @_queue_write
     def finish(self, task, result, *, timed=False):

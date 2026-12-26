@@ -111,6 +111,10 @@ a = Analysis(
     noarchive=False,
 )
 
+# A PyInstaller hook can re-add files independently of collect_all().
+for toc in (a.datas, a.binaries):
+    toc[:] = [entry for entry in toc if not is_embedded_ffmpeg((entry[1],))]
+
 if os.name == "nt":
     # The tools run as separate processes and carry their complete DLL set.
     # Add them after Analysis so its PE dependency scan cannot duplicate DLLs

@@ -14,7 +14,7 @@ from typing import Any
 from ..config.paths import HISTORY_PATH
 
 
-def load_history() -> list[dict[str, Any]]:
+def _read_legacy() -> list[dict[str, Any]]:
     """Read history. A missing file is the only implicit empty history."""
     try:
         value = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
@@ -40,7 +40,53 @@ def load_history() -> list[dict[str, Any]]:
     return value
 
 
+def _migrate_history(db, legacy):
+    from ..core.archive import archive_runs
+    from ..core.persistence import atomic_write_text
+
+    def migrate(conn):
+        backup = HISTORY_PATH.with_name("history.pre-2.2.1.json")
+        if legacy and not backup.exists():
+            atomic_write_text(backup, HISTORY_PATH.read_bytes().decode("utf-8"))
+        archive_runs(conn, legacy)
+
+    db.migrate("history-v221", db.key(HISTORY_PATH), migrate)
+
+
+def load_history() -> list[dict[str, Any]]:
+    from ..core.archive import database
+    legacy = _read_legacy()
+    try:
+        db = database()
+        _migrate_history(db, legacy)
+        with db.read() as conn:
+            return [json.loads(row[0]) for row in conn.execute(
+                "SELECT payload FROM upload_runs ORDER BY id DESC LIMIT 100")][::-1]
+    except RuntimeError as error:
+        raise OSError(str(error)) from error
+
+
 def save_history(records: list[dict[str, Any]]) -> None:
+    """Archive runs in SQLite and keep the last 100 readable by older versions."""
+    from ..core.archive import database, archive_runs, clear
+    try:
+        db = database()
+        legacy = _read_legacy()
+        _migrate_history(db, legacy)
+        with db.write() as conn:
+            if records:
+                from ..core.archive import prune, options
+                archive_runs(conn, records)
+                prune(conn, options().get("retention",0))
+            else:
+                clear(conn)
+            _write_legacy([json.loads(r[0]) for r in conn.execute(
+                "SELECT payload FROM upload_runs ORDER BY id DESC LIMIT 100")][::-1])
+    except RuntimeError as error:
+        raise OSError(str(error)) from error
+
+
+def _write_legacy(records):
     """Replace history atomically and report a failed write to the caller."""
     temporary = None
     try:
