@@ -114,11 +114,6 @@ class AdvancedPanel(SettingsPanel):
         self.queue_error_policy.addItem("遇错暂停，保持顺序", "pause_on_error")
         self.queue_error_policy.addItem("继续后续 Album，再重试失败项", "skip_and_retry")
         self.pause_on_unknown = QCheckBox("遇到待核对的 Album 时暂停")
-        self.auto_reconcile = QCheckBox("上传待核对时自动只读核对")
-        self.auto_reconcile.setToolTip(
-            "开启后通过 Telegram 只读核实待核对记录是否送达；关闭后跳过核对，"
-            "待核对记录默认按未送达结案并允许重发（可能产生重复消息）。"
-        )
         self.min_send_interval = self._dec_spin(0.0, 3600.0, 3, " 秒")
         self.flood_jitter = self._dec_spin(0.0, 10.0, 3, " 秒")
         self.flood_max_retries = self._int_spin(0, 10, " 次")
@@ -127,7 +122,6 @@ class AdvancedPanel(SettingsPanel):
         album_form.addRow("重试间隔", self.album_retry_delay)
         album_form.addRow("队列错误策略", self.queue_error_policy)
         album_form.addRow(self.pause_on_unknown)
-        album_form.addRow(self.auto_reconcile)
         album_form.addRow("发送最小间隔", self.min_send_interval)
         album_form.addRow("限流附加随机等待", self.flood_jitter)
         album_form.addRow("仅限流重试次数", self.flood_max_retries)
@@ -244,7 +238,6 @@ class AdvancedPanel(SettingsPanel):
         self.queue_error_policy.currentIndexChanged.connect(self._sync_queue_policy_controls)
         self.queue_error_policy.currentIndexChanged.connect(self._check_dirty)
         self.pause_on_unknown.toggled.connect(self._check_dirty)
-        self.auto_reconcile.toggled.connect(self._check_dirty)
         self.min_send_interval.valueChanged.connect(self._check_dirty)
         self.flood_jitter.valueChanged.connect(self._check_dirty)
         self.flood_max_retries.valueChanged.connect(self._check_dirty)
@@ -322,7 +315,6 @@ class AdvancedPanel(SettingsPanel):
         queue_policy = self.queue_error_policy.findData(_cfg("UPLOAD_QUEUE_ERROR_POLICY", "pause_on_error"))
         self.queue_error_policy.setCurrentIndex(max(0, queue_policy))
         self.pause_on_unknown.setChecked(bool(_cfg("UPLOAD_PAUSE_ON_UNKNOWN", True)))
-        self.auto_reconcile.setChecked(bool(_cfg("UPLOAD_AUTO_RECONCILE", True)))
         self.min_send_interval.setValue(float(_cfg("UPLOAD_MIN_SEND_INTERVAL", 0)))
         self.flood_jitter.setValue(float(_cfg("UPLOAD_FLOOD_JITTER", 0.25)))
         self.flood_max_retries.setValue(int(_cfg("UPLOAD_FLOOD_MAX_RETRIES", 1)))
@@ -345,7 +337,6 @@ class AdvancedPanel(SettingsPanel):
             "retry_delay": self.album_retry_delay.value(),
             "queue_error_policy": self.queue_error_policy.currentData(),
             "pause_on_unknown": self.pause_on_unknown.isChecked(),
-            "auto_reconcile": self.auto_reconcile.isChecked(),
             "min_send_interval_seconds": self.min_send_interval.value(),
             "flood_jitter_seconds": self.flood_jitter.value(),
             "flood_max_retries": self.flood_max_retries.value(),
@@ -397,7 +388,6 @@ class AdvancedPanel(SettingsPanel):
             ("upload_retry", "retry_delay_seconds"): c["retry_delay"],
             ("upload_retry", "queue_error_policy"): c["queue_error_policy"],
             ("upload_retry", "pause_on_unknown"): c["pause_on_unknown"],
-            ("upload_retry", "auto_reconcile"): c["auto_reconcile"],
             ("upload_retry", "min_send_interval_seconds"): c["min_send_interval_seconds"],
             ("upload_retry", "flood_jitter_seconds"): c["flood_jitter_seconds"],
             ("upload_retry", "flood_max_retries"): c["flood_max_retries"],

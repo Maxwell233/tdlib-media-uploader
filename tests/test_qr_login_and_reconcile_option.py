@@ -134,6 +134,5 @@ def test_settings_panels_expose_new_options(qt_app):
 
     advanced_panel = AdvancedPanel()
     advanced_panel.load()
-    assert advanced_panel.collect_values()[("upload_retry", "auto_reconcile")] is True
-    advanced_panel.auto_reconcile.setChecked(False)
-    assert advanced_panel.collect_values()[("upload_retry", "auto_reconcile")] is False
+    assert not hasattr(advanced_panel, "auto_reconcile")
+    assert ("upload_retry", "auto_reconcile") not in advanced_panel.collect_values()

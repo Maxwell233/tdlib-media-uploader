@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...upload.auto_resend import AUTO_RESEND_LIMIT, load_history
 from ..components.primitives import EmptyState, PageHeader, Panel
 from ..icons import get_svg_icon
 from ..theme import SPACE, THEME, status_color
@@ -46,9 +48,11 @@ class InflightPage(QWidget):
     reconciliation_requested = Signal(object, bool)
     auto_reconcile_requested = Signal(object)  # list[dict] of records to verify read-only
     records_changed = Signal(object)  # int after a successful read, None when unknown
+    resend_policy_changed = Signal(bool)
 
-    def __init__(self, parent=None, *, load_on_init=True):
+    def __init__(self, parent=None, *, load_on_init=True, preferences=None):
         super().__init__(parent)
+        self.preferences = preferences
         layout = QVBoxLayout(self)
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["md"])
@@ -58,20 +62,40 @@ class InflightPage(QWidget):
         self.record_count: int | None = None
         layout.addWidget(self.header)
 
+        # Policy option lives on this page, not in the advanced settings.
+        policy_bar = QFrame()
+        policy_bar.setObjectName("bannerFrame")
+        policy_bar.setProperty("tone", "info")
+        policy_layout = QHBoxLayout(policy_bar)
+        policy_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
+        policy_layout.setSpacing(SPACE["md"])
+        saved_options = preferences.get_inflight_options() if preferences is not None else {}
+        self.auto_resend_check = QCheckBox("未确认结果按未发送处理，自动重发")
+        self.auto_resend_check.setChecked(bool(saved_options.get("auto_resend", False)))
+        self.auto_resend_check.setToolTip(
+            "勾选后跳过 Telegram 只读核对：系统不确定是否送达时统一按未发送处理，"
+            "不弹核对提示并自动重新发送（可能产生重复消息）；同一范围最多自动重发 "
+            f"{AUTO_RESEND_LIMIT} 次以防死循环。"
+        )
+        self.history_button = QPushButton("自动处理记录")
+        self.history_button.setObjectName("secondaryButton")
+        self.history_button.clicked.connect(self._show_history_dialog)
+        policy_layout.addWidget(self.auto_resend_check)
+        policy_layout.addStretch(1)
+        policy_layout.addWidget(self.history_button)
+        layout.addWidget(policy_bar)
+        self.auto_resend_check.toggled.connect(self._on_policy_toggled)
+
         # Explanation banner
         banner = QFrame()
         banner.setObjectName("bannerFrame")
         banner.setProperty("tone", "warning")
         banner_layout = QVBoxLayout(banner)
         banner_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
-        banner_text = QLabel(
-            "未收到确认的媒体组可能已经送达。为避免重复发送，可先点「自动核对」由 Telegram 只读核实；\n"
-            "核实不出结果时再人工核对整组文件，选择「标记为已发送」或「允许重新上传」。\n"
-            "如需跳过只读核对并默认重发，可在「设置 → 高级选项」关闭“上传待核对时自动只读核对”。"
-        )
-        banner_text.setWordWrap(True)
-        banner_text.setObjectName("mutedLabel")
-        banner_layout.addWidget(banner_text)
+        self.banner_text = QLabel("")
+        self.banner_text.setWordWrap(True)
+        self.banner_text.setObjectName("mutedLabel")
+        banner_layout.addWidget(self.banner_text)
         layout.addWidget(banner)
         self.banner = banner
         # The warning is only meaningful when there really are records to review.
@@ -166,9 +190,83 @@ class InflightPage(QWidget):
         self._auto_busy = False
 
         self.table.itemSelectionChanged.connect(self._update_actions)
-        self._update_actions()
+        self._apply_policy_ui()
         if load_on_init:
             self.reload_records()
+
+    def is_auto_resend(self) -> bool:
+        return self.auto_resend_check.isChecked()
+
+    def _on_policy_toggled(self, checked: bool):
+        if self.preferences is not None:
+            from ...upload.auto_resend import reset_all_counts
+
+            options = self.preferences.get_inflight_options()
+            options["auto_resend"] = bool(checked)
+            self.preferences.save_inflight_options(options)
+            # Switching policy starts a fresh automatic-resend budget.
+            reset_all_counts()
+        self._apply_policy_ui()
+        self.resend_policy_changed.emit(bool(checked))
+
+    def _apply_policy_ui(self):
+        auto_resend = self.is_auto_resend()
+        self.banner.setProperty("tone", "danger" if auto_resend else "warning")
+        self.banner_text.setText(
+            "已开启「未确认结果按未发送处理，自动重发」：系统不确定是否送达时直接按未发送处理，"
+            "不弹出核对提示，并由系统自动重新发送，可能收到重复消息。\n"
+            f"同一上传范围最多自动重发 {AUTO_RESEND_LIMIT} 次；达到上限后保留保护记录。"
+            if auto_resend else
+            "未收到确认的媒体组可能已经送达。为避免重复发送，可先点「自动核对」由 Telegram 只读核实；\n"
+            "核实不出结果时再人工核对整组文件，选择「标记为已发送」或「允许重新上传」。"
+        )
+        for button in (self.auto_button, self.auto_all_button):
+            button.setEnabled(not auto_resend and button.isEnabled())
+            button.setToolTip(
+                "自动重发模式下不执行只读核对；取消上方勾选后可手动核对。"
+                if auto_resend else ""
+            )
+        self._update_actions()
+
+    def _show_history_dialog(self):
+        """Show the log of system-handled automatic resends."""
+        entries = list(reversed(load_history()))
+        dialog = QDialog(self)
+        dialog.setWindowTitle("系统自动处理记录")
+        dialog.setMinimumSize(720, 380)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+        if not entries:
+            layout.addWidget(QLabel("暂无系统自动重发记录。"))
+        else:
+            table = QTableWidget(len(entries), 6)
+            table.setHorizontalHeaderLabels(
+                ["时间", "媒体类型", "文件/Album", "Telegram 目标", "系统处理", "次数/说明"]
+            )
+            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            table.setAlternatingRowColors(True)
+            for row, entry in enumerate(entries):
+                values = [
+                    entry.get("time", ""),
+                    entry.get("kind", ""),
+                    entry.get("album", ""),
+                    entry.get("target", ""),
+                    entry.get("action", ""),
+                    f"第 {entry.get('attempt', '—')} 次" if entry.get("attempt") else str(entry.get("detail", "")),
+                ]
+                for column, value in enumerate(values):
+                    cell = QTableWidgetItem(str(value))
+                    cell.setToolTip(str(value))
+                    table.setItem(row, column, cell)
+            table.horizontalHeader().setStretchLastSection(True)
+            apply_capped_column_widths(table, max_widths={0: 140, 1: 80, 2: 200, 3: 180, 4: 160, 5: 220})
+            layout.addWidget(table, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -276,8 +374,9 @@ class InflightPage(QWidget):
         self.sent_button.setEnabled(record is not None and status != "CORRUPT")
         self.not_sent_button.setEnabled(status in {"PREPARED", "SUBMITTED", "UNKNOWN"})
         if hasattr(self, "auto_button"):
-            self.auto_button.setEnabled(record is not None and status != "CORRUPT")
-            self.auto_all_button.setEnabled(not blocked and bool(self.record_count))
+            auto_resend = self.is_auto_resend()
+            self.auto_button.setEnabled(not auto_resend and record is not None and status != "CORRUPT")
+            self.auto_all_button.setEnabled(not auto_resend and not blocked and bool(self.record_count))
 
     def _request_auto_reconcile(self):
         record = None if getattr(self, "_review_blocked", False) else self._selected_record()
@@ -483,7 +582,11 @@ class InflightPage(QWidget):
         self._update_actions()
         self.record_count = len(records)
         self.header.set_subtitle(
-            f"当前有 {len(records)} 条未确认记录。处理“已发送”前必须先核对 Telegram。"
+            (
+                f"当前有 {len(records)} 条未确认记录，系统将按未发送自动重发。"
+                if self.is_auto_resend() else
+                f"当前有 {len(records)} 条未确认记录。处理“已发送”前必须先核对 Telegram。"
+            )
             if records else "没有未确认上传记录。"
         )
         self.records_changed.emit(self.record_count)

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.5.56-workbuddy
+
+- 核对策略迁移：`gui/pages/inflight.py` 新增「未确认结果按未发送处理，自动重发」复选框与策略横幅、自动处理记录查看对话框；`gui/preferences.py` 新增 `inflight_options` / `get_inflight_options` / `save_inflight_options`；`gui/settings/advanced_panel.py` 移除自动只读核对复选框；`resources/default_config.toml` 保留 `auto_reconcile` 作为旧配置迁移回退。
+- 静默自动重发：`upload/auto_resend.py` 新增 `resend_key` / `record_attempt` / `reset_key` / `reset_all_counts` / `load_history` / `append_history`（上限 2 次、历史 200 条，持久化 `data/state/auto_resend_state.json`）；`gui/main_window.py` 用 `_auto_resend_unresolved` 替换仅结案的 `_resend_unresolved_by_default`，结案后自动 `refresh_reviews` + `sync_reconciled_album` + `restore` + `set_paused(False)` 恢复队列，全程无对话框。
+- 测试：`tests/test_auto_resend.py` 新增 6 项回归（key 稳定性、次数上限、历史容量、页面选项持久化、静默结案与恢复、超限保留保护）；更新 `tests/test_qr_login_and_reconcile_option.py` 中高级面板断言。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`、`source-release/make_source_zip.py`：升级至 `2.5.56-workbuddy`。
+
 ## 2.5.55-workbuddy
 
 - 扫码登录：`config/loader.py` 新增 `LOGIN_QR_ENABLED`（`[login] qr_enabled`）；`telegram/tdlib_common.py` 的 `login()` 支持 `requestQrCodeAuthentication`、二维码链接回调、过期自动刷新、切换手机号与取消；`gui/dialogs/qr_login_dialog.py` 新增本地二维码渲染（`qrcode` + Pillow，离线）与登录链接对话框；`gui/events.py` 的 `AuthBridge` / `GuiConsoleUI` 增加 `qr_requested` / `qr_hidden` / `qr_mode`，`gui/main_window.py` 与 `gui/dialogs/target_picker.py` 接入扫码对话框；`gui/settings/telegram_panel.py` 新增登录方式单选；`requirements.txt` / `requirements-lock.txt` 增加 `qrcode`。

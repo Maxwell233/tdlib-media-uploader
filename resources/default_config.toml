@@ -329,9 +329,8 @@ retry_delay_seconds = 1.0
 queue_error_policy = "pause_on_error"
 pause_on_unknown = true
 
-# 上传待核对记录是否自动通过 Telegram 只读核实。
-# true：只读核对已送达/未送达，仅在无法确认时保留保护。
-# false：跳过只读核对，待核对记录默认按未送达结案并允许重发（可能产生重复消息）。
+# 兼容旧配置：自 v2.5.56 起，该策略由「核对与记录 → 未确认上传」页的选项控制。
+# 仅当界面偏好中尚未保存该选项时，这里的 false 才会启用「按未发送自动重发」。
 auto_reconcile = true
 min_send_interval_seconds = 0.0
 flood_jitter_seconds = 0.25

@@ -351,8 +351,8 @@ class MainWindow(QMainWindow):
     def _window_title() -> str:
         if APP_VERSION == "2.5.51-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.51"
-        if APP_VERSION == "2.5.55-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.55"
+        if APP_VERSION == "2.5.56-workbuddy":
+            return "TDLib Media Uploader · WorkBuddy版 v2.5.56"
         if APP_VERSION == "2.5.54-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.54"
         if APP_VERSION == "2.5.52-workbuddy":
@@ -524,7 +524,7 @@ class MainWindow(QMainWindow):
         self.mixed_page = MixedPage(preferences=prefs)
         self.upload_hub = UploadHubPage(self.video_page, self.image_page, self.mixed_page)
         self.task_page = TaskPage()
-        self.inflight_page = InflightPage(load_on_init=False)
+        self.inflight_page = InflightPage(load_on_init=False, preferences=prefs)
         self.history_page = HistoryPage()
         self.toc_page = TocPage(preferences=prefs)
         self.title_page = TitlePage(preferences=prefs)
@@ -662,6 +662,7 @@ class MainWindow(QMainWindow):
         self.task_page.safe_stop_requested.connect(self._safe_stop_upload)
         self.task_page.immediate_stop_requested.connect(self._immediate_stop_upload)
         self.inflight_page.records_changed.connect(self._update_inflight_badge)
+        self.inflight_page.resend_policy_changed.connect(self._on_resend_policy_changed)
         self.history_page.snapshot_changed.connect(self.home.set_recent)
         self.inflight_page.reconciliation_requested.connect(self._reconcile_inflight)
         self.inflight_page.auto_reconcile_requested.connect(self._auto_reconcile_inflight)
@@ -1327,6 +1328,25 @@ class MainWindow(QMainWindow):
         except TimeoutError:
             self.statusBar().showMessage("正在关闭 Telegram 会话")
 
+    def _auto_resend_enabled(self) -> bool:
+        """Whether uncertain uploads are silently treated as not-sent and resent."""
+
+        prefs = getattr(self, "nav_sidebar", None)
+        prefs = getattr(prefs, "preferences", None) if prefs is not None else None
+        if prefs is not None:
+            options = prefs.get_inflight_options()
+            if "auto_resend" in options:
+                return bool(options["auto_resend"])
+        # Legacy config.toml fallback for users who turned off auto-reconcile earlier.
+        return not bool(config_service.get_cfg("UPLOAD_AUTO_RECONCILE", True))
+
+    def _on_resend_policy_changed(self, enabled: bool):
+        self.statusBar().showMessage(
+            "已开启自动重发：未确认结果按未发送处理并自动重发，不弹核对提示。"
+            if enabled else "已开启只读自动核对：未确认结果先通过 Telegram 核实。"
+        )
+        self.inflight_page.reload_records()
+
     def _queue_recovery_allowed(self):
         if self.queue.recovery_busy:
             self.statusBar().showMessage("请等待当前队列检查结束")
@@ -1345,6 +1365,43 @@ class MainWindow(QMainWindow):
             self.queue.recheck(task_id)
 
     def _queue_recovery_finished(self, result):
+        # Silent auto-resend: once all refresh_reviews recoveries settle, restore
+        # the interrupted task and resume the queue without any confirmation prompt.
+        if getattr(self, "_auto_resend_resume", False):
+            if self.queue.recovery_busy:
+                return
+            self._auto_resend_resume = False
+            if result.error is None and not result.cancelled and self._auto_resend_enabled():
+                head = next(
+                    (task for task in self.queue.store.tasks if task.status is TaskStatus.INTERRUPTED),
+                    None,
+                )
+                if head is not None and not any(
+                    task.status is TaskStatus.NEEDS_REVIEW for task in self.queue.store.tasks
+                ):
+                    self._auto_resend_restoring = True
+                    if self.queue.restore(head.task_id):
+                        return
+                    self._auto_resend_restoring = False
+                try:
+                    self.queue.set_paused(False)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.statusBar().showMessage(f"自动重发恢复队列失败：{exc}")
+                    return
+                self.task_page.queue_notice.setText("未确认结果已按未发送自动重发。")
+                self.statusBar().showMessage("未确认结果已按未发送自动重发，正在继续上传。")
+                return
+        if getattr(self, "_auto_resend_restoring", False):
+            self._auto_resend_restoring = False
+            if result.error is None and not result.cancelled:
+                try:
+                    self.queue.set_paused(False)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.statusBar().showMessage(f"自动重发恢复队列失败：{exc}")
+                    return
+                self.task_page.queue_notice.setText("未确认结果已按未发送自动重发。")
+                self.statusBar().showMessage("未确认结果已按未发送自动重发，正在继续上传。")
+                return
         if result.cancelled:
             self.task_page.queue_notice.setText("已取消队列检查。")
             self.statusBar().showMessage("已取消队列检查。")
@@ -1688,11 +1745,11 @@ class MainWindow(QMainWindow):
     def _immediate_stop_upload(self):
         worker = self.worker
         if worker is not None and worker.isRunning():
-            auto_reconcile = bool(config_service.get_cfg("UPLOAD_AUTO_RECONCILE", True))
+            auto_resend = self._auto_resend_enabled()
             review_hint = (
+                "已开启自动重发：未确认结果将按未发送处理并自动重新发送，不会弹出核对提示（可能产生重复消息）。"
+                if auto_resend else
                 "程序会先尝试通过 Telegram 只读自动核对，只有核不出结果时才需要人工核对。"
-                if auto_reconcile else
-                "自动核对已关闭：待核对记录将默认按未送达结案并允许重发（可能产生重复消息）。"
             )
             answer = QMessageBox.warning(
                 self,
@@ -1713,9 +1770,13 @@ class MainWindow(QMainWindow):
         if self.queue.write_blocked:
             message = "任务结果未写入队列，已停止调度。请检查数据目录后重启。"
         else:
+            auto_resend = self._auto_resend_enabled() and task.status is TaskStatus.NEEDS_REVIEW
             message = {
                 TaskStatus.COMPLETED: "上传任务完成。",
-                TaskStatus.NEEDS_REVIEW: "请在“未确认上传”核对发送记录。",
+                TaskStatus.NEEDS_REVIEW: (
+                    "结果未确认，已按未发送自动重发（可能重复）。"
+                    if auto_resend else "请在“未确认上传”核对发送记录。"
+                ),
                 TaskStatus.INTERRUPTED: "任务已停止。可在任务中心重新验证并恢复。",
                 TaskStatus.FAILED: "任务部分完成。" if task.outcome == "PARTIAL" else "任务未完成。",
             }[task.status]
@@ -1743,13 +1804,20 @@ class MainWindow(QMainWindow):
                 if str(record.get("status", "")).upper() in UNRESOLVED
             ]
             if pending:
-                if bool(config_service.get_cfg("UPLOAD_AUTO_RECONCILE", True)):
-                    self._auto_reconcile_inflight(pending, automatic=True)
+                if self._auto_resend_enabled():
+                    self._auto_resend_unresolved(pending)
                 else:
-                    self._resend_unresolved_by_default(pending, automatic=True)
+                    self._auto_reconcile_inflight(pending, automatic=True)
+        if success:
+            from ..upload.auto_resend import resend_key, reset_key
+
+            reset_key(resend_key(task.kind, getattr(task, "target", None), getattr(task, "source_root", "")))
         if self._close_after_upload:
             self._close_after_upload = False
-            QTimer.singleShot(0, self.close)
+            if getattr(self, "_auto_resend_resume", False):
+                self.statusBar().showMessage("自动重发进行中，已取消上传后自动关闭。")
+            else:
+                QTimer.singleShot(0, self.close)
 
     @Slot(object, bool)
     def _reconcile_inflight(self, record: object, sent: bool):
@@ -1823,60 +1891,101 @@ class MainWindow(QMainWindow):
             if page.result is not None and not page.result.get("cancelled"):
                 page.status_label.setText(sync_message)
 
-    def _resend_unresolved_by_default(self, records: object, *, automatic: bool = False):
-        """Settle uncertain journals as not-sent when read-only verification is off."""
+    def _auto_resend_unresolved(self, records: object):
+        """Silently treat uncertain journals as not-sent and actually resend them."""
 
+        if not self._auto_resend_enabled() or not self._queue_recovery_allowed():
+            return
+        if self.worker is not None or any(scanner.isRunning() for scanner in self.scanners.values()):
+            return
+        if getattr(self, "_auto_reconcile_worker", None) is not None:
+            return
+        if not isinstance(records, list) or not records:
+            return
         from ..core.upload_journal import CONFIRMED, UNRESOLVED, _record_target
-        from ..upload.reconciliation import ReconciliationService
+        from ..upload.auto_resend import append_history, record_attempt, resend_key
+        from ..upload.reconciliation import ReconciliationService, ReconciledAlbum
 
         service = ReconciliationService()
         settled = 0
-        failures: list[str] = []
-        for record in records or ():
+        blocked = 0
+        failures = 0
+        for record in records:
             if not isinstance(record, Mapping):
                 continue
             status = str(record.get("status", "")).upper()
             if status == CONFIRMED or status not in UNRESOLVED:
                 continue
             album_key = str(record.get("album_key") or "")
+            kind = str(record.get("kind") or "").strip().lower()
+            target = _record_target(dict(record)) or {}
+            items = record.get("items", []) if isinstance(record.get("items"), list) else []
+            first_path = ""
+            if items:
+                raw = items[0]
+                first_path = str(raw.get("path", "") if isinstance(raw, Mapping) else raw or "")
+            source_root = str(Path(first_path).parent) if first_path else ""
+            history_row = {
+                "kind": kind or "未知",
+                "album": str(self.inflight_page._summary(record))[:200],
+                "target": f"Chat {target.get('chat_id', '?')}" + (
+                    f" / Topic {target.get('forum_topic_id')}" if target.get("forum_topic_id") else ""
+                ),
+            }
+            allowed, attempt_no = record_attempt(resend_key(kind, target, source_root))
+            if not allowed:
+                blocked += 1
+                append_history({
+                    **history_row,
+                    "action": "达到上限，保留保护",
+                    "attempt": attempt_no,
+                    "detail": "已停止自动重发，请人工核对",
+                })
+                continue
             try:
-                service.reconcile_inflight(
+                confirmation = service.reconcile_inflight(
                     album_key,
                     sent=False,
-                    kind=str(record.get("kind") or "").strip().lower() or None,
-                    target=_record_target(dict(record)) or None,
+                    kind=kind or None,
+                    target=target or None,
                 )
-                settled += 1
             except Exception as exc:
-                failures.append(f"{album_key or '(未命名)'}：{exc}")
+                failures += 1
+                append_history({
+                    **history_row,
+                    "action": "结案失败，保留保护",
+                    "attempt": attempt_no,
+                    "detail": str(exc)[:200],
+                })
+                continue
+            settled += 1
+            append_history({
+                **history_row,
+                "action": "按未发送自动重发",
+                "attempt": attempt_no,
+                "detail": "静默结案并恢复队列",
+            })
+            self.queue.refresh_reviews(record)
+            if isinstance(confirmation, ReconciledAlbum) and confirmation.kind in MEDIA_KINDS:
+                self._upload_page(confirmation.kind).sync_reconciled_album(confirmation)
+        if settled:
+            # Let all refresh_reviews recovery workers finish, then restore and
+            # schedule the queued task automatically without asking the user.
+            self._auto_resend_resume = True
         self.inflight_page.reload_records()
+        parts = [f"已按未发送自动重发 {settled} 条"]
+        if blocked:
+            parts.append(f"{blocked} 条达到自动重发上限并保留保护")
         if failures:
-            message = (
-                f"自动核对已关闭：已按未送达结案 {settled} 条；"
-                f"{len(failures)} 条无法结案并保留保护。"
-            )
-            if automatic:
-                self.statusBar().showMessage(message)
-            else:
-                QMessageBox.warning(self, "默认重发处理未完成", message + "\n" + "\n".join(failures[:5]))
-        else:
-            message = f"自动核对已关闭：{settled} 条待核对记录已按未送达结案，可直接重发。"
-            if automatic:
-                self.statusBar().showMessage(message)
-            else:
-                QMessageBox.information(self, "已按未送达处理", message)
+            parts.append(f"{failures} 条结案失败并保留保护")
+        self.statusBar().showMessage("；".join(parts) + "。")
 
     def _auto_reconcile_inflight(self, records: object, *, automatic: bool = False):
         """Read-only Telegram verification for unconfirmed upload journals."""
 
-        if not bool(config_service.get_cfg("UPLOAD_AUTO_RECONCILE", True)):
+        if self._auto_resend_enabled():
             if not automatic:
-                QMessageBox.information(
-                    self,
-                    "自动核对已关闭",
-                    "当前已在设置中关闭“上传待核对时自动只读核对”。"
-                    "如需只读核实请重新开启；关闭状态下可直接使用「未送达，允许重发」。",
-                )
+                self.statusBar().showMessage("当前为自动重发模式，不执行只读核对。")
             return
         self._auto_reconcile_automatic = bool(automatic)
         if not self._queue_recovery_allowed():

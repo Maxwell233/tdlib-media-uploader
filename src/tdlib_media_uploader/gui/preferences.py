@@ -53,6 +53,8 @@ class UiPreferences:
         self.download_options: dict[str, Any] = {}
         # Message forward page options ("mode", "remove_caption", "target").
         self.forward_options: dict[str, Any] = {}
+        # Unconfirmed upload page options ("auto_resend": bool).
+        self.inflight_options: dict[str, Any] = {}
         # Last updated directory message IDs per Telegram target.
         self.toc_update_ids: dict[str, str] = {}
         try:
@@ -157,6 +159,12 @@ class UiPreferences:
                     str(key): item for key, item in forwards.items()
                     if isinstance(key, str) and isinstance(item, (bool, int, float, str))
                 }
+            inflight = value.get("inflight_options")
+            if isinstance(inflight, dict):
+                self.inflight_options = {
+                    str(key): item for key, item in inflight.items()
+                    if isinstance(key, str) and isinstance(item, (bool, int, float, str))
+                }
             update_ids = value.get("toc_update_ids")
             if isinstance(update_ids, dict):
                 self.toc_update_ids = {
@@ -195,6 +203,8 @@ class UiPreferences:
             payload["download_options"] = self.download_options
         if self.forward_options:
             payload["forward_options"] = self.forward_options
+        if self.inflight_options:
+            payload["inflight_options"] = self.inflight_options
         if self.toc_update_ids:
             payload["toc_update_ids"] = self.toc_update_ids
         return payload
@@ -383,6 +393,23 @@ class UiPreferences:
         previous = self.forward_options
         self.forward_options = cleaned
         return self._atomic_save(lambda: self.__dict__.__setitem__("forward_options", previous))
+
+    def get_inflight_options(self) -> dict[str, Any]:
+        return dict(self.inflight_options)
+
+    def save_inflight_options(self, values: Mapping[str, Any]) -> bool:
+        """Persist unconfirmed-upload page options such as silent auto-resend."""
+        if self.error:
+            return False
+        cleaned = {
+            str(key): item for key, item in dict(values or {}).items()
+            if isinstance(key, str) and isinstance(item, (bool, int, float, str))
+        }
+        if cleaned == self.inflight_options:
+            return True
+        previous = self.inflight_options
+        self.inflight_options = cleaned
+        return self._atomic_save(lambda: self.__dict__.__setitem__("inflight_options", previous))
 
     def get_toc_update_ids(self, key: str) -> str:
         return str(self.toc_update_ids.get(str(key), "") or "")
