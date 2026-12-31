@@ -188,6 +188,8 @@ class TaskPage(QWidget):
         self.albums.setToolTip(tr("点击 Album 查看文件和处理原因"))
         self.albums.setMinimumHeight(66)
         header = self.albums.header()
+        # Allow the stretch column to fit beside the compact status, progress and detail columns.
+        header.setMinimumSectionSize(24)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         for column in (0, 2):
@@ -404,7 +406,9 @@ class TaskPage(QWidget):
 
         self.queue_notice = ElidedLabel()
         self.queue_notice.setObjectName("mutedLabel")
-        layout.addWidget(self.queue_notice)
+        notice_row = QHBoxLayout()
+        notice_row.addWidget(self.queue_notice, 1)
+        layout.addLayout(notice_row)
         actions = QHBoxLayout()
         actions.setSpacing(6)
         actions.addStretch(1)
@@ -412,11 +416,13 @@ class TaskPage(QWidget):
         from ...i18n import label
         self.queue_skip = QPushButton(tr("跳过此任务"))
         self.queue_isolate = QPushButton(label("隔离此任务", "Isolate task"))
+        self.queue_isolate.setObjectName("secondaryButton")
+        notice_row.addWidget(self.queue_isolate)
         self.queue_isolate.clicked.connect(lambda: self.queue_skip_requested.emit(self._selected_task()))
         self.queue_recheck = QPushButton(tr("重新核对状态"))
         self.queue_inflight = QPushButton(tr("前往未确认上传"))
         self.queue_cancel = QPushButton(tr("取消检查"))
-        for button in (self.queue_restore, self.queue_skip, self.queue_isolate, self.queue_recheck,
+        for button in (self.queue_restore, self.queue_skip, self.queue_recheck,
                        self.queue_inflight, self.queue_cancel):
             button.setObjectName("secondaryButton")
             actions.addWidget(button)
