@@ -49,6 +49,13 @@ channel_chat_id = 0
 # forum_topic_id = 12345
 
 
+[login]
+
+# 登录方式：true 使用扫码登录（在已登录 Telegram 的设备上扫码确认），
+# false 使用手机号 + 验证码登录。扫码登录窗口中也可随时切换为手机号登录。
+qr_enabled = true
+
+
 [proxy]
 
 # 独立的 Telegram 网络代理设置。默认关闭，关闭时使用直连。
@@ -144,8 +151,7 @@ generate_thumbnail = true
 # 视频缩略图截图时间，单位秒，GUI 支持 0.01 秒精度。
 # 封面缓存按截图设置区分，修改后会在下次准备视频时生效。
 thumbnail_timestamp_seconds = 1.00
-# 视频封面样式：single=单帧截图；grid4=4 宫格（2×2 取 4 帧）；grid9=9 宫格（3×3 取 9 帧）。
-# 宫格模式从 screenshot 时间起到视频结尾均匀抽帧，再拼成一张封面，不改变原视频。
+# 视频封面样式：single=单帧截图（按截图时间取一帧，不改变原视频）。
 thumbnail_style = "single"
 thumb_max_edge = 320
 thumb_target_kib = 80
@@ -175,7 +181,7 @@ album_caption_separator = " · "
 generate_thumbnail = true
 # 混合上传中的视频使用该截图时间，单位秒，支持 0.01 秒精度；未配置时继承 [video]。
 thumbnail_timestamp_seconds = 1.00
-# 混合上传中的视频封面样式：single / grid4 / grid9；未配置时继承 [video]。
+# 混合上传中的视频封面样式：single=单帧截图；未配置时继承 [video]。
 thumbnail_style = "single"
 verify_media_before_upload = false
 
@@ -282,10 +288,10 @@ log_verbosity = 1
 request_timeout_seconds = 120
 message_send_timeout_seconds = 86400
 # 主动限速：连续请求之间的最小间隔（秒），降低扫描/写回触发 Telegram 限流的概率。
-# 0 表示不主动限速；命中限流时会自动等待 Telegram 要求的 retry after 并从断点继续。
+# 0 表示不主动限速；命中限流时会自动等待 Telegram 要求的 retry after、自动退避并从断点继续扫描。
 title_edit_interval_seconds = 0.6
-history_scan_interval_seconds = 0.2
-rate_limit_max_wait_seconds = 600
+history_scan_interval_seconds = 0.5
+rate_limit_max_wait_seconds = 1800
 
 database_encryption_key = ""
 
@@ -313,9 +319,6 @@ filename_styles = []
 prefetch_next_album = true
 prefetch_slots = 3
 prefetch_max_bytes = 8589934592
-# 平均上传限速（KiB/s）；0 表示不限速。启用后 TDLib 并发上传数自动降为 1。
-# 通过控制相册提交节奏实现平均限速；单个已开始的大文件瞬时速率由 TDLib 决定。
-speed_limit_kbps = 0
 
 
 [upload_retry]
@@ -325,19 +328,18 @@ max_retries = 2
 retry_delay_seconds = 1.0
 queue_error_policy = "pause_on_error"
 pause_on_unknown = true
+
+# 上传待核对记录是否自动通过 Telegram 只读核实。
+# true：只读核对已送达/未送达，仅在无法确认时保留保护。
+# false：跳过只读核对，待核对记录默认按未送达结案并允许重发（可能产生重复消息）。
+auto_reconcile = true
 min_send_interval_seconds = 0.0
 flood_jitter_seconds = 0.25
 flood_max_retries = 1
 
 
 [download]
-# 消息管理「媒体下载」默认参数；保存目录可在页面中选择并记忆。
-max_concurrent = 2          # 同时下载的文件数（1~8）
-by_album = true             # 同一 Album 的消息下载到同一子目录
-skip_existing = true        # 已存在且大小一致的文件自动跳过
-
-
-[forward]
-# 消息管理「消息转发」默认参数；目标与转发方式可在页面中选择并记忆。
-batch_size = 10             # 每次转发请求的消息条数（1~100）
-interval_seconds = 0.0      # 相邻转发请求的最小间隔秒数（0 不主动限速）
+# 消息管理「媒体下载」同时下载的文件数（1~8）。
+# 目录、按来源建子目录、跳过已存在文件等偏好保存在 data/ui_preferences.json，
+# 在「设置 → 下载」或下载页中修改后即时生效。
+max_concurrent = 2

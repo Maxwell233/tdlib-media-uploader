@@ -237,9 +237,26 @@ if UPLOAD_QUEUE_ERROR_POLICY not in ("pause_on_error", "skip_and_retry"):
 UPLOAD_PAUSE_ON_UNKNOWN = upload_retry.get("pause_on_unknown", True)
 if type(UPLOAD_PAUSE_ON_UNKNOWN) is not bool:
     raise RuntimeError("config.toml 中的 upload_retry.pause_on_unknown 必须是布尔值。")
+UPLOAD_AUTO_RECONCILE = upload_retry.get("auto_reconcile", True)
+if type(UPLOAD_AUTO_RECONCILE) is not bool:
+    raise RuntimeError("config.toml 中的 upload_retry.auto_reconcile 必须是布尔值。")
+LOGIN_QR_ENABLED = _optional_section("login").get("qr_enabled", True)
+if type(LOGIN_QR_ENABLED) is not bool:
+    raise RuntimeError("config.toml 中的 login.qr_enabled 必须是布尔值。")
 UPLOAD_MIN_SEND_INTERVAL = _bounded_float(upload_retry, "min_send_interval_seconds", 0, 0, 3600)
 UPLOAD_FLOOD_JITTER = _bounded_float(upload_retry, "flood_jitter_seconds", 0.25, 0, 10)
 UPLOAD_FLOOD_MAX_RETRIES = _bounded_int(upload_retry, "flood_max_retries", 1, 0, 10)
+
+
+def _caption_prefix(section, key: str = "caption_prefix") -> str:
+    return " ".join(str(section.get(key, "Album") or "").split()).strip()[:24] or "Album"
+
+
+def _caption_number_start(section, key: str = "caption_number_start") -> int:
+    start = _integer(key, section.get(key, 1))
+    if start < 1:
+        raise RuntimeError(f"config.toml 中的 {key} 必须大于等于 1。")
+    return min(9999, start)
 
 
 def _thumbnail_timestamp_seconds(section, key: str, default: float = 1.0) -> float:
@@ -272,7 +289,6 @@ scan = _optional_section("scan")
 process = _optional_section("process")
 upload = _optional_section("upload")
 download = _optional_section("download")
-forward = _optional_section("forward")
 
 
 # Telegram
@@ -493,8 +509,9 @@ VIDEO_THUMBNAIL_TIMESTAMP_SECONDS = _thumbnail_timestamp_seconds(
 VIDEO_THUMBNAIL_STYLE = str(
     video.get("thumbnail_style", "single")
 ).strip().lower()
-if VIDEO_THUMBNAIL_STYLE not in {"single", "grid4", "grid9"}:
-    raise RuntimeError('[video].thumbnail_style 只能是 "single"、"grid4" 或 "grid9"。')
+if VIDEO_THUMBNAIL_STYLE != "single":
+    # Grid collages were removed; keep older configs loadable by falling back.
+    VIDEO_THUMBNAIL_STYLE = "single"
 
 VIDEO_THUMB_MAX_EDGE = _integer("VIDEO_THUMB_MAX_EDGE",
     video.get(
@@ -518,7 +535,6 @@ VIDEO_VERIFY_ALL_METADATA = _boolean("video.verify_all_metadata_before_upload", 
 PREFETCH_NEXT_ALBUM = _boolean("upload.prefetch_next_album", upload.get("prefetch_next_album", video.get("prefetch_next_album", True)))
 PREFETCH_SLOTS = _bounded_int(upload, "prefetch_slots", 3, 1, 16)
 PREFETCH_MAX_BYTES = _bounded_int(upload, "prefetch_max_bytes", 8 * 1024 ** 3, 1, 1024 ** 4)
-UPLOAD_SPEED_LIMIT_KBPS = _bounded_int(upload, "speed_limit_kbps", 0, 0, 1_000_000)
 VIDEO_PREFETCH_NEXT_ALBUM = PREFETCH_NEXT_ALBUM
 
 VIDEO_COMPATIBILITY_POLICY = str(
@@ -565,6 +581,10 @@ IMAGE_ALBUM_NUMBERING = _boolean("image.album_numbering", image.get("album_numbe
 IMAGE_ALBUM_NUMBER_START = _integer("IMAGE_ALBUM_NUMBER_START", image.get("album_number_start", 1))
 if IMAGE_ALBUM_NUMBER_START < 1:
     raise RuntimeError("[image].album_number_start 必须大于等于 1。")
+IMAGE_CAPTION_NUMBERING_ENABLED = _boolean(
+    "image.caption_numbering_enabled", image.get("caption_numbering_enabled", False)
+)
+IMAGE_CAPTION_PREFIX = _caption_prefix(image)
 IMAGE_ALBUM_CAPTION_SEPARATOR = str(
     image.get("album_caption_separator", " · ")
 )
@@ -578,6 +598,11 @@ VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS = _boolean("video.caption_include_filenam
 )
 VIDEO_CAPTION_INCLUDE_GROUP_TITLE = _boolean("video.caption_include_group_title", video.get("caption_include_group_title", True)
 )
+VIDEO_CAPTION_NUMBERING_ENABLED = _boolean(
+    "video.caption_numbering_enabled", video.get("caption_numbering_enabled", False)
+)
+VIDEO_CAPTION_PREFIX = _caption_prefix(video)
+VIDEO_CAPTION_NUMBER_START = _caption_number_start(video)
 _caption = _optional_section("caption")
 CAPTION_GROUP_TITLE_STYLES = normalize_styles(_caption.get("group_title_styles", ()))
 CAPTION_FILENAME_STYLES = normalize_styles(_caption.get("filename_styles", ()))
@@ -698,6 +723,11 @@ if MIXED_SORT_MODE not in {"name", "mtime"}:
     raise RuntimeError('[mixed].sort_mode 只能是 "name" 或 "mtime"。')
 MIXED_CAPTION_INCLUDE_GROUP_TITLE = _boolean("mixed.caption_include_group_title", mixed.get("caption_include_group_title", True)
 )
+MIXED_CAPTION_NUMBERING_ENABLED = _boolean(
+    "mixed.caption_numbering_enabled", mixed.get("caption_numbering_enabled", False)
+)
+MIXED_CAPTION_PREFIX = _caption_prefix(mixed)
+MIXED_CAPTION_NUMBER_START = _caption_number_start(mixed)
 MIXED_CAPTION_INCLUDE_FILENAMES = _boolean("mixed.caption_include_filenames", mixed.get("caption_include_filenames", False)
 )
 MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS = _boolean("mixed.caption_include_filename_numbers", mixed.get("caption_include_filename_numbers", True)
@@ -715,8 +745,8 @@ MIXED_THUMBNAIL_TIMESTAMP_SECONDS = _thumbnail_timestamp_seconds(
 MIXED_THUMBNAIL_STYLE = str(
     mixed.get("thumbnail_style", VIDEO_THUMBNAIL_STYLE)
 ).strip().lower()
-if MIXED_THUMBNAIL_STYLE not in {"single", "grid4", "grid9"}:
-    raise RuntimeError('[mixed].thumbnail_style 只能是 "single"、"grid4" 或 "grid9"。')
+if MIXED_THUMBNAIL_STYLE != "single":
+    MIXED_THUMBNAIL_STYLE = "single"
 MIXED_VERIFY_MEDIA = _boolean("mixed.verify_media_before_upload", mixed.get("verify_media_before_upload", mixed.get("validate_media", False))
 )
 
@@ -833,10 +863,10 @@ TITLE_EDIT_INTERVAL_SECONDS = _bounded_float(
     tdlib, "title_edit_interval_seconds", 0.6, 0.0, 10.0,
 )
 HISTORY_SCAN_INTERVAL_SECONDS = _bounded_float(
-    tdlib, "history_scan_interval_seconds", 0.2, 0.0, 10.0,
+    tdlib, "history_scan_interval_seconds", 0.5, 0.0, 10.0,
 )
 RATE_LIMIT_MAX_WAIT_SECONDS = _bounded_int(
-    tdlib, "rate_limit_max_wait_seconds", 600, 0, 3600,
+    tdlib, "rate_limit_max_wait_seconds", 1800, 0, 3600,
 )
 
 TDLIB_MESSAGE_SEND_TIMEOUT = _integer("TDLIB_MESSAGE_SEND_TIMEOUT",
@@ -850,11 +880,6 @@ TDLIB_ENABLE_PRELIMINARY_UPLOAD = tdlib.get("enable_preliminary_upload", False)
 if type(TDLIB_ENABLE_PRELIMINARY_UPLOAD) is not bool:
     raise RuntimeError("config.toml 中的 tdlib.enable_preliminary_upload 必须是布尔值。")
 TDLIB_MAX_CONCURRENT_FILE_UPLOADS = _bounded_int(tdlib, "max_concurrent_file_uploads", 4, 1, 16)
-if UPLOAD_SPEED_LIMIT_KBPS > 0:
-    # Multiple concurrent TDLib streams or preliminary uploads would defeat
-    # the average rate cap; keep a single submission path when limiting.
-    TDLIB_MAX_CONCURRENT_FILE_UPLOADS = 1
-    TDLIB_ENABLE_PRELIMINARY_UPLOAD = False
 TDLIB_PRELIMINARY_WAIT_SECONDS = _bounded_int(tdlib, "preliminary_wait_seconds", 30, 1, 600)
 
 TDLIB_DATABASE_ENCRYPTION_KEY = str(
@@ -880,11 +905,5 @@ TDLIB_USE_MESSAGE_DATABASE = _boolean("tdlib.use_message_database", tdlib.get("u
 )
 
 
-# 媒体下载（消息管理 → 媒体下载）
+# 媒体下载（消息管理 → 媒体下载）；目录与跳过选项保存在 ui_preferences.json
 DOWNLOAD_MAX_CONCURRENT = _bounded_int(download, "max_concurrent", 2, 1, 8)
-DOWNLOAD_BY_ALBUM = _boolean("download.by_album", download.get("by_album", True))
-DOWNLOAD_SKIP_EXISTING = _boolean("download.skip_existing", download.get("skip_existing", True))
-
-# 消息转发（消息管理 → 消息转发）
-FORWARD_BATCH_SIZE = _bounded_int(forward, "batch_size", 10, 1, 100)
-FORWARD_INTERVAL_SECONDS = max(0.0, min(10.0, float(forward.get("interval_seconds", 0.0) or 0.0)))
