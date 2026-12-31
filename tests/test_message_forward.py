@@ -18,7 +18,8 @@ from tdlib_media_uploader.gui.pages.toc import TocPage
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram.message_forward import (
     COPY_MODE, DEFAULT_PACING, FORWARD_MODE, ForwardCancelled, ForwardItem, ForwardOptions,
-    ForwardResult, fetch_raw_messages, forward_items, forward_messages, pacing_values,
+    ForwardResult, fetch_raw_messages, forward_batches, forward_items, forward_messages,
+    pacing_values,
 )
 from tdlib_media_uploader.telegram.scan_scope import COUNT_MODE, GROUP_UNIT, MESSAGE_UNIT, ScanScope
 from tdlib_media_uploader.telegram.tdlib_common import TDLibError
@@ -55,11 +56,140 @@ class ForwardBackendTests(unittest.TestCase):
         self.assertEqual(items[0].summary, "a photo")
         self.assertEqual(items[1].label, "文字")
 
+    def test_forward_items_excludes_service_messages(self):
+        raw = [
+            _raw_msg(4112, content_type="messageForumTopicCreated"),
+            _raw_msg(4113, content_type="messageChatChangeTitle"),
+            _raw_msg(4114, content_type="messageInvoice"),
+            _raw_msg(4115, content_type="messagePhoto", text="keep"),
+        ]
+        items = forward_items(raw)
+        self.assertEqual([item.message_id for item in items], [4115])
+        self.assertEqual(forward_items([_raw_msg(1, content_type="messageForumTopicCreated")]), [])
+
+    def test_forward_batches_keeps_album_intact_and_never_splits_or_mixes(self):
+        album = [ForwardItem(message_id=10 + i, album_id=77) for i in range(6)]
+        singles = [ForwardItem(message_id=100 + i) for i in range(48)]
+        batches = forward_batches(album + singles[:2] + singles[2:], 50)
+        self.assertEqual(len(batches), 2)
+        self.assertEqual(batches[0], album)
+        self.assertEqual(batches[1], singles)
+        self.assertTrue(all(len(batch) <= 50 for batch in batches))
+        self.assertEqual(sum(len(batch) for batch in batches), 54)
+        # Even conservative pacing (2 条/批) must never split an Album.
+        self.assertEqual(forward_batches(album, 2), [album])
+        before = ForwardItem(message_id=1)
+        after = ForwardItem(message_id=20)
+        self.assertEqual(forward_batches([before, *album, after], 2), [[before], album, [after]])
+        self.assertEqual(forward_batches(singles, 2), [singles[i:i + 2] for i in range(0, 48, 2)])
+
+    def test_forward_items_drops_album_with_non_copyable_member(self):
+        raw = [
+            _raw_msg(1, content_type="messagePhoto", album=77),
+            _raw_msg(2, content_type="messagePhoto", album=77),
+            {"@type": "message", "id": 3, "media_album_id": 77,
+             "content": {"@type": "messageService"}},
+            _raw_msg(4, content_type="messagePhoto", album=78),
+            _raw_msg(5, content_type="messagePhoto", album=78),
+        ]
+        items = forward_items(raw)
+        self.assertEqual([item.message_id for item in items], [4, 5])
+
+    def test_fetch_raw_messages_does_not_cut_album_by_count(self):
+        def request(_query):
+            return {"messages": [
+                _raw_msg(6, album=77), _raw_msg(5, album=77),
+                _raw_msg(4, album=77), _raw_msg(3),
+            ]}
+
+        raw, _scanned = fetch_raw_messages(
+            request, -100123,
+            scope=ScanScope(mode=COUNT_MODE, unit=MESSAGE_UNIT, count=2),
+        )
+        self.assertEqual([m["id"] for m in raw], [4, 5, 6])
+
+    def test_forward_messages_album_batch_never_retries_itemwise(self):
+        queries = []
+
+        def request(query):
+            queries.append(query["message_ids"])
+            raise RuntimeError("ALBUM_REJECTED")
+
+        items = [ForwardItem(message_id=10 + i, album_id=77) for i in range(5)]
+        result = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            options=ForwardOptions(batch_size=2),
+        )
+        self.assertEqual(queries, [[10, 11, 12, 13, 14]])
+        self.assertEqual(result.forwarded, [])
+        self.assertEqual([f["message_id"] for f in result.failed], [10, 11, 12, 13, 14])
+
+    def test_forward_messages_album_protected_member_skips_whole_group(self):
+        queries = []
+        items = [
+            ForwardItem(message_id=10, album_id=77),
+            ForwardItem(message_id=11, album_id=77, protected=True),
+            ForwardItem(message_id=12, album_id=77),
+            ForwardItem(message_id=20),
+        ]
+
+        def request(query):
+            queries.append(query["message_ids"])
+            return {"@type": "messages", "messages": [
+                {"@type": "message", "id": 900 + idx} for idx in range(len(query["message_ids"]))
+            ]}
+
+        result = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            options=ForwardOptions(batch_size=2),
+        )
+        self.assertEqual(queries, [[20]])
+        self.assertEqual(result.forwarded, [20])
+        self.assertEqual([f["message_id"] for f in result.failed], [10, 11, 12])
+        self.assertIn("整组", result.failed[0]["error"])
+
+    def test_forward_messages_album_partial_response_fails_whole_group(self):
+        def request(query):
+            ids = query["message_ids"]
+            return {"@type": "messages", "messages": [
+                {"@type": "message", "id": 900 + idx} if mid != ids[1] else None
+                for idx, mid in enumerate(ids)
+            ]}
+
+        items = [ForwardItem(message_id=10 + i, album_id=77) for i in range(4)]
+        result = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            options=ForwardOptions(batch_size=2),
+        )
+        self.assertEqual(result.forwarded, [])
+        self.assertEqual([f["message_id"] for f in result.failed], [10, 11, 12, 13])
+        self.assertIn("整组未完整转发", result.failed[0]["error"])
+
+    def test_forward_messages_album_copy_keeps_caption(self):
+        queries = []
+
+        def request(query):
+            queries.append(query)
+            return {"@type": "messages", "messages": [
+                {"@type": "message", "id": 900 + idx} for idx, _ in enumerate(query["message_ids"])
+            ]}
+
+        items = [ForwardItem(message_id=10 + i, album_id=77) for i in range(4)]
+        result = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            options=ForwardOptions(mode=COPY_MODE, remove_caption=True, batch_size=2),
+        )
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(queries[0]["message_ids"], [10, 11, 12, 13])
+        self.assertTrue(queries[0]["send_copy"])
+        self.assertFalse(queries[0]["remove_caption"])
+        self.assertEqual(result.forwarded, [10, 11, 12, 13])
+
     def test_options_normalized(self):
         opts = ForwardOptions(mode="unknown", remove_caption=True, batch_size=999, interval=-1).normalized()
         self.assertEqual(opts.mode, FORWARD_MODE)
         self.assertFalse(opts.remove_caption)
-        self.assertEqual(opts.batch_size, 100)
+        self.assertEqual(opts.batch_size, 50)
         self.assertEqual(opts.interval, 0.0)
         copy = ForwardOptions(mode=COPY_MODE, remove_caption=True, batch_size=3).normalized()
         self.assertEqual(copy.mode, COPY_MODE)
@@ -166,10 +296,13 @@ class ForwardBackendTests(unittest.TestCase):
         self.assertEqual([f["message_id"] for f in result.failed], [1, 2])
 
     def test_forward_messages_retries_failed_batch_itemwise(self):
+        calls = []
+
         def request(query):
+            calls.append(query)
             ids = query["message_ids"]
             if len(ids) > 1:
-                raise RuntimeError("BATCH_REJECTED")
+                raise TimeoutError("TDLib 请求超时：forwardMessages")
             return {"@type": "messages", "messages": [
                 {"@type": "message", "id": 900} if ids[0] != 2 else None
             ]}
@@ -180,6 +313,22 @@ class ForwardBackendTests(unittest.TestCase):
         )
         self.assertEqual(result.forwarded, [1, 3])
         self.assertEqual([f["message_id"] for f in result.failed], [2])
+        self.assertEqual(len(calls), 4)
+
+    def test_forward_messages_does_not_retry_definitive_batch_error(self):
+        calls = []
+
+        def request(query):
+            calls.append(query)
+            raise RuntimeError("CHAT_FORWARDS_RESTRICTED")
+
+        result = forward_messages(
+            request, [ForwardItem(message_id=i) for i in (1, 2, 3)],
+            from_chat_id=-1001, to_chat_id=-1002, options=ForwardOptions(batch_size=3),
+        )
+        self.assertEqual(result.forwarded, [])
+        self.assertEqual([f["message_id"] for f in result.failed], [1, 2, 3])
+        self.assertEqual(len(calls), 1)
 
     def test_forward_messages_backs_off_after_flood_wait(self):
         notes = []
@@ -200,6 +349,32 @@ class ForwardBackendTests(unittest.TestCase):
         )
         self.assertEqual(result.forwarded, [1, 2, 3, 4])
         self.assertTrue(any("自动放缓转发节奏" in text for text in notes))
+
+    def test_forward_messages_custom_pacing_and_50_cap(self):
+        queries = []
+
+        def request(query):
+            queries.append(query)
+            return {"@type": "messages", "messages": [
+                {"@type": "message", "id": 6000 + idx}
+                for idx in range(len(query["message_ids"]))
+            ]}
+
+        opts = ForwardOptions(
+            mode=COPY_MODE, pacing="custom", custom_batch_size=80, custom_interval=0.0,
+            batch_size=500,
+        ).normalized()
+        self.assertEqual(opts.batch_size, 50)
+        self.assertEqual(opts.pacing, "custom")
+        items = [ForwardItem(message_id=i, album_id=7 if i <= 6 else 0) for i in range(1, 56)]
+        result = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002, options=opts,
+        )
+        self.assertEqual(len(result.forwarded), 55)
+        self.assertEqual(len(queries), 2)
+        self.assertEqual(queries[0]["message_ids"][:6], [1, 2, 3, 4, 5, 6])
+        self.assertTrue(all(len(query["message_ids"]) <= 50 for query in queries))
+        self.assertTrue(all(query["send_copy"] for query in queries))
 
     def test_forward_messages_retries_flood_wait(self):
         calls = []
@@ -225,6 +400,29 @@ class ForwardBackendTests(unittest.TestCase):
                 request, [ForwardItem(message_id=1)], from_chat_id=-1001, to_chat_id=-1002,
                 cancelled=lambda: True,
             )
+
+    def test_forward_items_detects_chat_and_message_protection(self):
+        raw = [
+            _raw_msg(1, text="source protected"),
+            {**_raw_msg(2, text="message protected"), "has_protected_content": True},
+        ]
+        items = forward_items(raw, protected=True)
+        self.assertTrue(all(item.protected for item in items))
+        plain = forward_items(raw)
+        self.assertFalse(plain[0].protected)
+        self.assertTrue(plain[1].protected)
+
+    def test_protected_rejection_error_is_explicit(self):
+        def request(_query):
+            return {"@type": "messages", "messages": [None]}
+
+        result = forward_messages(
+            request, [ForwardItem(message_id=7, protected=True)],
+            from_chat_id=-1001, to_chat_id=-1002,
+        )
+        self.assertEqual(result.forwarded, [])
+        self.assertEqual(len(result.failed), 1)
+        self.assertIn("受保护内容", result.failed[0]["error"])
 
 
 class ForwardPageTests(unittest.TestCase):
@@ -268,8 +466,33 @@ class ForwardPageTests(unittest.TestCase):
             pacing_values("conservative"),
         )
         options.pacing_combo.setCurrentIndex(1)
+        self.assertEqual(options.pacing_combo.count(), 4)
+        self.assertFalse(options.custom_batch_spin.isEnabled())
+        self.assertFalse(options.custom_interval_spin.isEnabled())
+        self.assertTrue(options.custom_batch_spin.isHidden())
+        self.assertFalse(options.custom_effective_label.isHidden())
+        self.assertIn("5 条/批", options.custom_effective_label.text())
+        options.pacing_combo.setCurrentIndex(3)
+        self.assertEqual(options.pacing(), "custom")
+        self.assertTrue(options.custom_batch_spin.isEnabled())
+        self.assertTrue(options.custom_interval_spin.isEnabled())
+        self.assertFalse(options.custom_batch_spin.isHidden())
+        options.custom_batch_spin.setValue(25)
+        options.custom_interval_spin.setValue(2.5)
+        self.assertEqual(
+            (page.forward_options().batch_size, page.forward_options().interval),
+            (25, 2.5),
+        )
+        reloaded_custom = MessageForwardPage(preferences=UiPreferences(self.root / "prefs.json"))
+        self.assertEqual(reloaded_custom.forward_options().pacing, "custom")
+        self.assertEqual(
+            (reloaded_custom.forward_options().batch_size, reloaded_custom.forward_options().interval),
+            (25, 2.5),
+        )
+        options.pacing_combo.setCurrentIndex(1)
 
-        options.copy_radio.setChecked(True)
+        page.set_send_mode("copy")
+        options.load()
         self.assertTrue(options.remove_caption_check.isEnabled())
         options.remove_caption_check.setChecked(True)
         self.assertEqual(page.mode(), COPY_MODE)
@@ -283,6 +506,9 @@ class ForwardPageTests(unittest.TestCase):
         items = [ForwardItem(message_id=1, content_type="messageText", text="hello",
                              date=1700000000)]
         reloaded.set_items(items, scanned=3)
+        self.assertEqual(reloaded.selected_items(), [])
+        self.assertFalse(reloaded.forward_button.isEnabled())
+        reloaded._set_all_checked(True)
         self.assertEqual(reloaded.selected_items(), items)
         self.assertTrue(reloaded.forward_button.isEnabled())
         self.assertEqual(reloaded.tree.topLevelItem(0).text(3), "hello")
@@ -317,23 +543,39 @@ class ForwardPageTests(unittest.TestCase):
         self.assertEqual(group.childCount(), 2)
         self.assertIn("Album 1", group.text(2))
         self.assertIn("Album 2", page.tree.topLevelItem(2).text(2))
+        self.assertFalse(group.isExpanded())
+        self.assertTrue(group.text(2).startswith("▸ "))
+        self.assertEqual(page.selected_items(), [])
+        self.assertEqual(page.chip_selected.value.text(), "0")
+        page._expand_all_groups()
+        self.assertTrue(group.isExpanded())
+        self.assertTrue(group.text(2).startswith("▾ "))
+        page._collapse_all_groups()
+        self.assertFalse(group.isExpanded())
+        self.assertTrue(group.text(2).startswith("▸ "))
+        page._set_all_checked(True)
         self.assertEqual([item.message_id for item in page.selected_items()], [1, 2, 5, 8])
 
+        # Album children are not individually checkable: the group is atomic.
+        self.assertFalse(bool(group.child(0).flags() & Qt.ItemFlag.ItemIsUserCheckable))
+        self.assertTrue(bool(page.tree.topLevelItem(1).flags() & Qt.ItemFlag.ItemIsUserCheckable))
         group.child(1).setCheckState(0, Qt.CheckState.Unchecked)
-        self.assertEqual(group.checkState(0), Qt.CheckState.PartiallyChecked)
-        self.assertEqual([item.message_id for item in page.selected_items()], [1, 5, 8])
+        self.assertEqual(group.checkState(0), Qt.CheckState.Checked)
+        self.assertEqual([item.message_id for item in page.selected_items()], [1, 2, 5, 8])
+        group.setCheckState(0, Qt.CheckState.Unchecked)
+        self.assertEqual([item.message_id for item in page.selected_items()], [5, 8])
         group.setCheckState(0, Qt.CheckState.Checked)
         self.assertEqual([item.message_id for item in page.selected_items()], [1, 2, 5, 8])
 
         class TestDialog(ForwardDetailDialog):
             def exec(self):
-                self._boxes[2].setChecked(False)
+                assert self._boxes[1].isEnabled() is False
                 return ForwardDetailDialog.DialogCode.Accepted
 
         with patch("tdlib_media_uploader.gui.pages.message_forward.ForwardDetailDialog", TestDialog):
             page._on_double_clicked(group, 0)
         self.assertTrue(group.isExpanded())
-        self.assertEqual([item.message_id for item in page.selected_items()], [1, 5, 8])
+        self.assertEqual([item.message_id for item in page.selected_items()], [1, 2, 5, 8])
 
         result = ForwardResult(total=4, forwarded=[1, 2, 5, 8], failed=[])
         page.set_result(result)
@@ -360,7 +602,8 @@ class ForwardPageTests(unittest.TestCase):
         self.assertIn(page.select_all_button, list_host.findChildren(QPushButton))
         self.assertIn(page.select_none_button, list_host.findChildren(QPushButton))
         from tdlib_media_uploader.gui.components.primitives import Panel
-        self.assertNotIsInstance(page.info_splitter.widget(0), Panel)
+        # The preview area is a single surfaceCard matching title management.
+        self.assertIsInstance(page.info_splitter.widget(0), Panel)
         self.assertEqual(page.info_splitter.objectName(), "contentSplitter")
         self.assertIsInstance(page.info_bar, Panel)
         self.assertIs(page.info_bar.parent(), page.info_splitter.widget(1))
@@ -370,11 +613,11 @@ class ForwardPageTests(unittest.TestCase):
         self.assertLess(sel_y, bar_y)
         self.assertGreater(page.forward_button.mapTo(page, QPoint(0, 0)).y(), sel_y)
         self.assertGreater(page.select_none_button.mapTo(page, QPoint(0, 0)).x(), page.width() // 2)
-        self.assertLess(
+        self.assertIn(page.step1_status, page.info_bar.findChildren(QLabel))
+        self.assertGreater(
             page.step1_status.mapTo(page, QPoint(0, 0)).y(),
             page.forward_button.mapTo(page, QPoint(0, 0)).y(),
         )
-        self.assertIn(page.step1_status, page.info_splitter.widget(0).findChildren(QLabel))
         self.assertGreater(page.forward_button.mapTo(page, QPoint(0, 0)).x(), page.width() // 2)
         # Inline forward-target shortcut stays ahead of the primary button.
         self.assertIn(page.target_label, page.info_bar.findChildren(QLabel))
@@ -388,6 +631,109 @@ class ForwardPageTests(unittest.TestCase):
         page.set_status("已扫描 823 条消息，823 条可转发消息")
         self.assertNotIn("按组排列", page.step1_status.text())
         page.close()
+
+    def test_target_row_segments_quick_menu_and_send_mode(self):
+        import json
+        from PySide6.QtWidgets import QApplication, QPushButton
+
+        prefs = UiPreferences(self.root / "prefs_segments.json")
+        target = {"chat_id": -1001234567003, "target_mode": "forum_topic", "forum_topic_id": 0}
+        prefs.save_forward_options({
+            "target": json.dumps(target),
+            "target_label": "示例群组 · 群组 · 最近目标",
+        })
+        page = MessageForwardPage(preferences=prefs)
+        page.resize(1080, 760)
+        page.show()
+        QApplication.processEvents()
+        self.assertEqual(page.target_label.text(), "示例群组 · 群组")
+        self.assertNotIn("最近目标", page.target_label.text())
+        self.assertIn("请核对", page.target_label.toolTip())
+        self.assertTrue(page.target_id_label.isVisible())
+        self.assertIn("-1001234567003", page.target_id_label.text())
+        buttons = page.info_bar.findChildren(QPushButton)
+        self.assertIn(page.pick_target_button, buttons)
+        self.assertIn(page.send_mode_button, buttons)
+        self.assertNotIn("快捷", [b.text() for b in buttons])
+        self.assertEqual(page.send_mode_button.text(), "普通转发（含来源） ▾")
+        self.assertNotIn("发送方式", page.send_mode_button.text())
+        self.assertEqual(page.forward_button.text(), "开始转发（含来源）")
+        self.assertTrue(page.album_size_combo.isHidden())
+        from PySide6.QtCore import QPoint
+        xs = [
+            page.target_label.mapTo(page, QPoint(0, 0)).x(),
+            page.target_id_label.mapTo(page, QPoint(0, 0)).x(),
+            page.pick_target_button.mapTo(page, QPoint(0, 0)).x(),
+            page.send_mode_button.mapTo(page, QPoint(0, 0)).x(),
+            page.forward_button.mapTo(page, QPoint(0, 0)).x(),
+        ]
+        self.assertEqual(xs, sorted(xs))
+
+        raw = [
+            _raw_msg(1, content_type="messagePhoto"),
+            _raw_msg(2, content_type="messagePhoto"),
+        ]
+        for msg in raw:
+            msg["content"]["photo"] = {"sizes": [{"@type": "photoSize", "photo": {"id": 10 + msg["id"]}}]}
+        page.set_raw_messages(raw)
+        page.set_items([ForwardItem(message_id=1, content_type="messagePhoto"),
+                        ForwardItem(message_id=2, content_type="messagePhoto")], scanned=2)
+        page._set_all_checked(True)
+        page.set_send_mode("copy")
+        self.assertEqual(page.send_mode(), "copy")
+        self.assertEqual(page.mode(), COPY_MODE)
+        self.assertIn("普通转发（去引用）", page.send_mode_button.text())
+        self.assertEqual(page.forward_button.text(), "开始转发（去引用）")
+        self.assertTrue(page.album_size_combo.isHidden())
+        self.assertEqual(prefs.get_forward_options()["mode"], "copy")
+
+        page.set_send_mode("merge")
+        self.assertEqual(page.send_mode(), "merge")
+        self.assertFalse(page.album_size_combo.isHidden())
+        self.assertIn("合并转发", page.send_mode_button.text())
+        self.assertEqual(page.forward_button.text(), "合并转发（每条 10 条）")
+        sizes = []
+        page.merge_size_changed.connect(sizes.append)
+        page.album_size_combo.setCurrentIndex(0)  # 2 条
+        self.assertEqual(sizes, [2])
+        self.assertEqual(page.forward_button.text(), "合并转发（每条 2 条）")
+        self.assertEqual(page.merge_options().album_size, 2)
+        merges, forwards = [], []
+        page.merge_requested.connect(lambda: merges.append(1))
+        page.forward_requested.connect(lambda: forwards.append(1))
+        page.forward_button.click()
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(forwards, [])
+        page.set_send_mode("forward")
+        self.assertEqual(page.forward_button.text(), "开始转发（含来源）")
+        self.assertTrue(page.album_size_combo.isHidden())
+        page.forward_button.click()
+        self.assertEqual(len(forwards), 1)
+        page.set_target(None, "")
+        self.assertIsNone(page.target())
+        self.assertTrue(page.target_id_label.isHidden())
+        self.assertFalse(page.forward_button.isEnabled())
+        page.close()
+
+    def test_protected_source_pill_and_row_flags(self):
+        prefs = UiPreferences(self.root / "prefs_protected.json")
+        page = MessageForwardPage(preferences=prefs)
+        self.assertTrue(page.protected_hint.isHidden())
+        page.set_source_info(protected=True, source_label="受保护频道")
+        self.assertFalse(page.protected_hint.isHidden())
+        self.assertEqual(page.protected_hint.property("status"), "warning")
+        self.assertIn("受保护内容", page.protected_hint.text())
+        page.set_items([ForwardItem(message_id=1, protected=True, text="secret")], scanned=1)
+        self.assertEqual(page.tree.topLevelItem(0).text(4), "受保护")
+        self.assertIn("受保护", page.tree.topLevelItem(0).toolTip(4))
+        page.set_source_info(protected=False, source_label="普通频道")
+        self.assertEqual(page.protected_hint.property("status"), "success")
+        self.assertIn("普通内容", page.protected_hint.text())
+        page.set_items([ForwardItem(message_id=2, protected=False, text="hello")], scanned=1)
+        self.assertEqual(page.tree.topLevelItem(0).text(4), "待转发")
+        page.reset_source_info()
+        self.assertTrue(page.protected_hint.isHidden())
+        self.assertFalse(page._protected)
 
     def test_message_manager_forward_tab(self):
         prefs = UiPreferences(self.root / "prefs.json")

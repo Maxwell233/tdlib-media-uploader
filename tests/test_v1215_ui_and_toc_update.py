@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from PIL import Image
 from PySide6.QtWidgets import QLabel, QSpinBox
 
 from tdlib_media_uploader.gui.components.primitives import RoundedSpinBox
@@ -14,9 +13,7 @@ from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.gui.settings.directory_title_panel import DirectoryTitlePanel
 from tdlib_media_uploader.gui.settings.upload_panel import UploadPanel
 from tdlib_media_uploader.gui.theme import build_stylesheet
-from tdlib_media_uploader.media.video_pipeline import (
-    _grid_sample_times, _normalize_thumbnail_style, compose_thumbnail_grid,
-)
+from tdlib_media_uploader.media.video_pipeline import _normalize_thumbnail_style
 from tdlib_media_uploader.telegram.toc import (
     TocDocument, TocGroup, TocPage as TocPageModel, edit_toc_message_query,
     parse_toc_message_ids, update_toc_document,
@@ -76,31 +73,16 @@ def test_floating_monitor_hint_has_no_pause_option(qt_app):
     settings.close()
 
 
-def test_thumbnail_style_combos_and_grid_composition(qt_app, tmp_path):
+def test_thumbnail_style_only_single_frame(qt_app):
     panel = UploadPanel()
     for combo in (panel.video_thumbnail_style, panel.mixed_thumbnail_style):
-        assert [combo.itemData(index) for index in range(combo.count())] == [
-            "single", "grid4", "grid9",
-        ]
-    panel.video_thumbnail_style.setCurrentIndex(panel.video_thumbnail_style.findData("grid9"))
-    panel.mixed_thumbnail_style.setCurrentIndex(panel.mixed_thumbnail_style.findData("grid4"))
+        assert [combo.itemData(index) for index in range(combo.count())] == ["single"]
     values = panel.collect_values()
-    assert values[("video", "thumbnail_style")] == "grid9"
-    assert values[("mixed", "thumbnail_style")] == "grid4"
-    assert _normalize_thumbnail_style("GRID4") == "grid4"
+    assert values[("video", "thumbnail_style")] == "single"
+    assert values[("mixed", "thumbnail_style")] == "single"
+    assert _normalize_thumbnail_style("GRID4") == "single"
+    assert _normalize_thumbnail_style("grid9") == "single"
     assert _normalize_thumbnail_style("unknown") == "single"
-    times = _grid_sample_times(1.0, 10.0, 4)
-    assert times[0] == 1.0 and abs(times[-1] - 9.95) < 0.01
-    assert times == sorted(times)
-
-    frames = [Image.new("RGB", (120, 80), (20 * index, 40, 60)) for index in range(9)]
-    dest = tmp_path / "grid.jpg"
-    width, height = compose_thumbnail_grid(
-        frames, grid=3, max_edge=320, target_bytes=80 * 1024, dest_path=dest,
-    )
-    assert width == height and width <= 320
-    with Image.open(dest) as image:
-        assert image.size == (width, height)
     panel.close()
 
 
@@ -169,4 +151,33 @@ def test_toc_page_update_mode_ui_and_preferences(qt_app, tmp_path):
     page.update_ids_edit.clear()
     page.set_dest_target(target)
     assert page.update_ids_edit.text() == "555"
+    page.close()
+
+
+def test_toc_publish_mode_switch_keeps_footer_height_and_does_not_auto_fetch(qt_app, tmp_path):
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    target = {"chat_id": -100123456789, "target_mode": "channel", "forum_topic_id": 0}
+    page = TocPage(preferences=prefs)
+    page.resize(1080, 900)
+    page.set_dest_target(target)
+    page.show()
+    qt_app.processEvents()
+    fetches = []
+    page.fetch_existing_requested.connect(lambda: fetches.append(1))
+    height_new = page._send_footer.height()
+    page.publish_mode_combo.setCurrentIndex(page.publish_mode_combo.findData("update"))
+    qt_app.processEvents()
+    assert page._send_footer.height() == height_new
+    assert fetches == []
+    assert not page.update_ids_edit.isHidden()
+    assert "获取已有目录" in page.update_status_label.text()
+    page.set_send_notice("已选择 2 条已有目录消息用于更新")
+    assert page.update_status_label.text() == "已选择 2 条已有目录消息用于更新"
+    page.fetch_existing_button.click()
+    assert fetches == [1]
+    page.publish_mode_combo.setCurrentIndex(page.publish_mode_combo.findData("new"))
+    qt_app.processEvents()
+    assert page._send_footer.height() == height_new
+    assert fetches == [1]
+    assert page.update_ids_edit.isHidden()
     page.close()

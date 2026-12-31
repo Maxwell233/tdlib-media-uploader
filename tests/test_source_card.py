@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 import unittest
 
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication
 
 from tdlib_media_uploader.gui.pages.message_manager import MessageManagerPage
@@ -14,14 +15,14 @@ from tdlib_media_uploader.gui.source_names import (
 )
 from tdlib_media_uploader.telegram.tdlib_common import TDLibError
 
-CHANNEL = -1004438410804
+CHANNEL = -1001234567006
 CHANNEL_TARGET = {
     "target_mode": "channel", "chat_id": CHANNEL,
     "channel_chat_id": CHANNEL, "forum_topic_id": 0,
 }
 FORUM_TARGET = {
-    "target_mode": "forum_topic", "chat_id": -1003495638417,
-    "channel_chat_id": 0, "forum_topic_id": 62857,
+    "target_mode": "forum_topic", "chat_id": -1001234567002,
+    "channel_chat_id": 0, "forum_topic_id": 12345,
 }
 
 
@@ -35,16 +36,16 @@ def _tmp_prefs():
 class SourceNameTests(unittest.TestCase):
     def test_display_prefers_names_and_keeps_ids_small(self):
         self.assertEqual(
-            source_display_name(CHANNEL_TARGET, {"chat_title": "MyEdging [Fansone]"}),
-            "频道 · MyEdging [Fansone]",
+            source_display_name(CHANNEL_TARGET, {"chat_title": "示例频道 [Demo]"}),
+            "频道 · 示例频道 [Demo]",
         )
         self.assertEqual(
             source_display_name(FORUM_TARGET, {"chat_title": "群组A", "topic_name": "话题B"}),
             "群组 · 群组A / 话题B",
         )
-        self.assertIn("Chat ID -1003495638417", source_display_name(FORUM_TARGET, {}))
-        self.assertEqual(source_display_ids(FORUM_TARGET), "Chat ID -1003495638417 · Topic ID 62857")
-        self.assertEqual(source_display_ids(CHANNEL_TARGET), "Chat ID -1004438410804")
+        self.assertIn("Chat ID -1001234567002", source_display_name(FORUM_TARGET, {}))
+        self.assertEqual(source_display_ids(FORUM_TARGET), "Chat ID -1001234567002 · Topic ID 12345")
+        self.assertEqual(source_display_ids(CHANNEL_TARGET), "Chat ID -1001234567006")
 
     def test_resolve_uses_cache_without_online(self):
         prefs = _tmp_prefs()
@@ -63,7 +64,7 @@ class SourceNameTests(unittest.TestCase):
             calls.append(query["@type"])
             if query == {"@type": "getChat", "chat_id": FORUM_TARGET["chat_id"]}:
                 return {"@type": "chat", "id": FORUM_TARGET["chat_id"], "title": "群组A",
-                        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 3495638417,
+                        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 1234567002,
                                  "is_channel": False}}
             if query["@type"] == "getSupergroup":
                 return {"@type": "supergroup", "is_forum": True}
@@ -115,7 +116,12 @@ class SourceCardTests(unittest.TestCase):
             self.assertEqual(manager.pick_source_button.text(), "选择来源…")
             title_page.set_source_target(FORUM_TARGET)
             self.assertEqual(manager.source_name_label.text(), "群组 · 群组A / 话题B")
-            self.assertEqual(manager.source_ids_label.text(), "Chat ID -1003495638417 · Topic ID 62857")
+            self.assertEqual(manager.source_ids_label.text(), "· -1001234567002")
+            self.assertEqual(manager.source_ids_label.toolTip(), "Chat ID -1001234567002 · Topic ID 12345")
+            self.assertEqual(
+                manager.source_name_label.mapTo(manager, QPoint(0, 0)).y(),
+                manager.source_ids_label.mapTo(manager, QPoint(0, 0)).y(),
+            )
             self.assertEqual(calls, [FORUM_TARGET["chat_id"]])
             # Switching tab must keep the same card state without extra online calls.
             manager.set_current_tab("title")
@@ -137,8 +143,8 @@ class SourceCardTests(unittest.TestCase):
         )
         try:
             manager.toc_page.set_source_target(CHANNEL_TARGET)
-            self.assertEqual(manager.source_name_label.text(), "频道 · Chat ID -1004438410804")
-            self.assertEqual(manager.source_ids_label.text(), "Chat ID -1004438410804")
+            self.assertEqual(manager.source_name_label.text(), "频道 · Chat ID -1001234567006")
+            self.assertEqual(manager.source_ids_label.text(), "· -1001234567006")
         finally:
             manager.close()
 

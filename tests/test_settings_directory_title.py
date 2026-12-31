@@ -60,6 +60,7 @@ def test_settings_directory_title_panel_persists_and_applies_defaults(qt_app, tm
     panel.toc_layout_combo.setCurrentIndex(panel.toc_layout_combo.findData("three"))
     title_panel.title_prefix_edit.setText("相册")
     title_panel.title_start_spin.setValue(7)
+    title_panel.title_keep_original_check.setChecked(True)
     title_panel.title_filenames_check.setChecked(False)
     assert settings.btn_save.isEnabled()
     settings.save_changes()
@@ -72,7 +73,8 @@ def test_settings_directory_title_panel_persists_and_applies_defaults(qt_app, tm
     }
     assert stored.get_page_options("title") == {
         "include_title": True, "include_filenames": False, "numbered": True,
-        "numbering_enabled": True, "prefix": "相册", "start": 7,
+        "numbering_enabled": True, "keep_original_caption": True,
+        "prefix": "相册", "start": 7,
     }
     assert not settings.btn_save.isEnabled()
 
@@ -87,7 +89,8 @@ def test_settings_directory_title_panel_persists_and_applies_defaults(qt_app, tm
         time_mode="date", layout="three",
     )
     assert title_page.title_options() == TitleOptions(
-        include_title=True, include_filenames=False, numbered=True, prefix="相册", start=7,
+        include_title=True, include_filenames=False, numbered=True,
+        keep_original_caption=True, prefix="相册", start=7,
     )
     assert title_page.current_limit() == 300
 

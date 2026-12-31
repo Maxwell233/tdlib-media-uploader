@@ -907,3 +907,72 @@ def test_qt_picker_and_dialog_allow_plain_group_source(qt_app, pump, tmp_path, m
     upload_dialog.chat_id.setText(str(PLAIN_GROUP))
     upload_dialog.topic_id.clear()
     assert upload_dialog.target_editor.validate(active_only=True)[0] is False
+
+
+def test_mixed_target_mode_allows_channel_group_and_topic_destinations(qt_app, pump, tmp_path):
+    from tdlib_media_uploader.core.identity import canonical_target
+
+    client = TelegramDirectory()
+    directory = TargetDirectory(client.request_target_info)
+    mixed = directory.mixed_chats("")
+    assert (CHANNEL, "照片频道", False, True) in mixed
+    assert (GROUP, "摄影交流群", True, False) in mixed
+    assert (PLAIN_GROUP, "普通超级群组", False, False) in mixed
+    assert directory.resolve_mixed(str(CHANNEL)) == [(CHANNEL, "照片频道", False, True)]
+    assert directory.resolve_mixed(str(PLAIN_GROUP)) == [(PLAIN_GROUP, "普通超级群组", False, False)]
+
+    session = SimpleNamespace(target_client=lambda _config: client)
+    prefs = UiPreferences(tmp_path / "ui_all.json")
+
+    # A channel source can forward to a channel.
+    picker = TargetPicker(session, None, prefs, lambda: False, target_mode="all")
+    pump(lambda: picker._worker is None)
+    def select_named(dialog, name):
+        rows = [i for i in range(dialog.results.count()) if name in dialog.results.item(i).text()]
+        assert rows, f"{name} not found in {[dialog.results.item(i).text() for i in range(dialog.results.count())]}"
+        dialog.results.setCurrentRow(rows[0])
+
+    picker.query.setText("照片")
+    picker.search.click()
+    pump(lambda: picker._worker is None)
+    select_named(picker, "照片频道")
+    assert picker.choose.text() == "使用此频道"
+    picker.choose.click()
+    assert picker.selection == (
+        canonical_target(CHANNEL_TARGET),
+        {"chat_title": "照片频道", "topic_name": ""},
+    )
+
+    # A channel source can also forward to a plain group.
+    plain = TargetPicker(session, None, prefs, lambda: False, target_mode="all")
+    pump(lambda: plain._worker is None)
+    plain.query.setText("普通")
+    plain.search.click()
+    pump(lambda: plain._worker is None)
+    select_named(plain, "普通超级群组")
+    assert plain.choose.text() == "使用此群组"
+    plain.choose.click()
+    assert plain.selection == (
+        canonical_target({"target_mode": "forum_topic", "chat_id": PLAIN_GROUP, "forum_topic_id": 0}),
+        {"chat_title": "普通超级群组", "topic_name": ""},
+    )
+
+    # A group source can forward to a forum topic in another group.
+    forum = TargetPicker(session, None, prefs, lambda: False, target_mode="all")
+    pump(lambda: forum._worker is None)
+    forum.query.setText("摄影")
+    forum.search.click()
+    pump(lambda: forum._worker is None)
+    select_named(forum, "摄影交流群")
+    assert forum.choose.text() == "打开话题列表"
+    forum.choose.click()
+    pump(lambda: forum._worker is None)
+    forum.query.setText("柏林讨论")
+    forum.search.click()
+    pump(lambda: forum._worker is None)
+    forum.results.setCurrentRow(0)
+    forum.choose.click()
+    assert forum.selection == (
+        canonical_target({"target_mode": "forum_topic", "chat_id": GROUP, "forum_topic_id": 40}),
+        {"chat_title": "摄影交流群", "topic_name": "柏林讨论"},
+    )

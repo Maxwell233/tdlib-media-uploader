@@ -1152,11 +1152,20 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
         src_idx = model.index(row.parent.children.index(row), 0)
         page.tree.setCurrentIndex(proxy.mapFromSource(src_idx))
 
+    def toggle_album_checkbox(target_page, key: str):
+        row = target_page._album_rows[key]
+        src_idx = target_page._preview_model.index(row.parent.children.index(row), 4)
+        proxy_idx = target_page._preview_filter.mapFromSource(src_idx)
+        current = proxy_idx.data(Qt.ItemDataRole.CheckStateRole)
+        next_state = (
+            Qt.CheckState.Unchecked if current == Qt.CheckState.Checked else Qt.CheckState.Checked
+        )
+        assert proxy_idx.model().setData(proxy_idx, next_state, Qt.ItemDataRole.CheckStateRole)
+        target_page.tree.setCurrentIndex(proxy_idx)
+
     # Skip all four non-completed Albums (including 部分完成 & 待核对).
     for key in ("alb_fail", "alb_defer", "alb_review", "alb_partial"):
-        select_album(key)
-        assert page.toggle_skip_button.isEnabled()
-        page.toggle_skip_button.click()
+        toggle_album_checkbox(page, key)
 
     assert page._album_rows["alb_fail"].values[0] == "失败 · 已排除"
     assert page._album_rows["alb_defer"].values[0] == "暂缓 · 已排除"
@@ -1179,8 +1188,10 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
     assert page.result["album_count"] == 0
     assert page.result["completed_files"] == 2
     assert not page.start_button.isEnabled()
-    select_album("alb_review")
-    assert page.toggle_skip_button.isEnabled() and page.toggle_skip_button.text() == "恢复该组"
+    row_review = page._album_rows["alb_review"]
+    assert page._preview_filter.mapFromSource(
+        model.index(row_review.parent.children.index(row_review), 4)
+    ).data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Unchecked
 
     # Search + pending_only share unified PreviewRow state.
     page.pending_only.setChecked(True)
@@ -1189,8 +1200,7 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
 
     # Restore all 4 Albums and verify exact original delivery statuses + tooltips return cleanly.
     for key in ("alb_fail", "alb_defer", "alb_review", "alb_partial"):
-        select_album(key)
-        page.toggle_skip_button.click()
+        toggle_album_checkbox(page, key)
 
     assert page._album_rows["alb_fail"].values[0] == "失败"
     assert page._album_rows["alb_defer"].values[0] == "暂缓"
@@ -1201,24 +1211,15 @@ def test_preview_skip_restore_preserves_statuses_filters_and_five_summary_scenar
 
     # Verify remaining preview summary scenes cleanly:
     # A) Partial skip summary
-    select_album("alb_fail")
-    page.toggle_skip_button.click()
+    toggle_album_checkbox(page, "alb_fail")
     # Clear 待核对 by completing review on page via standalone empty page for the clean 5-scenario check.
     page2 = _make_upload_page("image", lambda _k: dict(TARGET))
     p_a = _make_plan("pa", root, (items[0],), number=1)
     p_b = _make_plan("pb", root, (items[1],), number=2)
     page2.set_result(_preview_result_for(root, TARGET, (p_a, p_b)))
-    idx_pa = page2._preview_filter.mapFromSource(
-        page2._preview_model.index(page2._album_rows["pa"].parent.children.index(page2._album_rows["pa"]), 0)
-    )
-    page2.tree.setCurrentIndex(idx_pa)
-    page2.toggle_skip_button.click()
+    toggle_album_checkbox(page2, "pa")
     assert page2.status_label.text().startswith("待上传 1 个") and "已跳过 1 个" in page2.status_label.text()
-    idx_pb = page2._preview_filter.mapFromSource(
-        page2._preview_model.index(page2._album_rows["pb"].parent.children.index(page2._album_rows["pb"]), 0)
-    )
-    page2.tree.setCurrentIndex(idx_pb)
-    page2.toggle_skip_button.click()
+    toggle_album_checkbox(page2, "pb")
     assert page2.status_label.text() == "所有待上传 Album 已跳过"
     assert not page2.start_button.isEnabled()
 
@@ -1278,14 +1279,16 @@ def test_three_button_enqueue_dialog_and_frozen_task_plan(isolated_window, tmp_p
     win._start_upload("image")
     assert len(win.queue.store.tasks) == 2
     assert win.sidebar.currentRow() == win.sidebar_rows["task"]
-    assert win.task_page.queue_list.currentItem().data(0, Qt.ItemDataRole.UserRole) == win.queue.store.tasks[1].task_id
+    assert win.task_page._selected_task() == win.queue.store.tasks[1].task_id
 
     # Skipping an Album in preview afterwards must NOT mutate already-enqueued tasks.
     frozen_snapshot = [t.to_record() for t in win.queue.store.tasks]
     row = page._album_rows["alb_b"]
-    src_idx = page._preview_model.index(row.parent.children.index(row), 0)
-    page.tree.setCurrentIndex(page._preview_filter.mapFromSource(src_idx))
-    page.toggle_skip_button.click()
+    src_idx = page._preview_model.index(row.parent.children.index(row), 4)
+    check_idx = page._preview_filter.mapFromSource(src_idx)
+    assert check_idx.model().setData(
+        check_idx, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole
+    )
     assert page.result["skipped_album_keys"] == ("alb_b",)
     assert [t.to_record() for t in win.queue.store.tasks] == frozen_snapshot
 
@@ -1479,7 +1482,7 @@ def test_target_label_cache_rollback_retry_theme_and_cross_page_refresh(
     assert win.video_page.topic_label.text() == "Confirmed Topic"
     assert win.mixed_page.topic_label.text() == "Confirmed Topic"
     assert "Confirmed Group A" not in win.image_page.chat_label.text()
-    row_text = win.task_page.queue_list.topLevelItem(0).text(4)
+    row_text = win.task_page._queue_rows[win.queue.store.tasks[0].task_id].text(4)
     assert "Confirmed Group A" in row_text and "Confirmed Topic" in row_text
     reloaded = UiPreferences(prefs.path)
     assert reloaded.theme_mode == "light"

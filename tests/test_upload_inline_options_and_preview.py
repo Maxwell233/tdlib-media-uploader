@@ -149,3 +149,84 @@ def test_upload_page_compact_layout(qt_app, tmp_path):
     assert page.tree.minimumHeight() >= 130
     assert "双击" in page.edit_caption_button.toolTip()
     page.close()
+
+
+def test_legacy_upload_profile_with_retired_fields_stays_selectable(qt_app, tmp_path, monkeypatch):
+    """Profiles saved by older versions must still match, select and apply."""
+    monkeypatch.setattr("tdlib_media_uploader.gui.main_window._write_config_values", lambda values: "")
+    from tdlib_media_uploader.gui.main_window import MainWindow
+    from tdlib_media_uploader.gui.preferences import UiPreferences
+    from tdlib_media_uploader.upload.queue_store import UploadQueue
+
+    prefs = UiPreferences(tmp_path / "ui.json")
+    window = MainWindow(queue_store=UploadQueue(tmp_path / "q.json"), preferences=prefs)
+    page = window.video_page
+    # Simulate a successful config write: keep the applied values in place when
+    # the page reloads its option panel after emitting options_saved.
+    monkeypatch.setattr(page.options_panel, "load", lambda: None)
+    fields = page.options_panel._profile_fields()
+    legacy = dict(fields)
+    legacy["video_group_title_font"] = ""
+    legacy["video_group_title_font_size"] = 0
+    legacy["video_filenames"] = False
+    legacy["video_album"] = 6 if fields.get("video_album") != 6 else 7
+    expected_album = legacy["video_album"]
+    prefs.set_upload_profile("video", "旧版方案", legacy)
+
+    page._refresh_profile_combo()
+    assert page.profile_combo.findText("旧版方案") >= 0
+    assert page.profile_combo.currentText() == "当前自定义参数"
+    saved = []
+    applied = []
+    page.options_saved.connect(lambda kind, changes: saved.append((kind, changes)))
+    page.profile_applied.connect(applied.append)
+
+    page.profile_combo.setCurrentIndex(page.profile_combo.findText("旧版方案"))
+    assert applied == ["旧版方案"]
+    assert saved and saved[0][1].get(("video", "album_size")) == expected_album
+    assert page.options_panel.video_album.value() == expected_album
+    assert not page.options_panel.video_filenames.isChecked()
+    assert page.profile_combo.currentText() == "旧版方案"
+    window.close()
+
+
+def test_preview_path_column_keeps_filename_visible(qt_app):
+    """Long relative paths must elide leading folders, never the filename."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QStyleOptionViewItem
+
+    from tdlib_media_uploader.gui.preview_tree import (
+        PATH_COLUMN, PathColumnDelegate, PreviewRow, PreviewTreeModel,
+        elide_path_keep_filename,
+    )
+
+    path = (
+        "2026/12/30/Fansone/milkerfun/kk(犀牛1版)/"
+        "公厕暴露 在隔间泄欲 最后喷得一塌糊涂 - 2026年12月01日.mp4"
+    )
+    metrics = QFontMetrics(qt_app.font())
+    elided = elide_path_keep_filename(path, metrics, 300)
+    assert elided.startswith("…/")
+    assert "公厕暴露" in elided
+    assert elided.endswith("12月01日.mp4")
+    assert metrics.horizontalAdvance(elided) <= 300
+    assert elide_path_keep_filename(path, metrics, 10000) == path
+
+    root = PreviewRow()
+    album = PreviewRow(["分组", "全部视频", "1 个文件", ""], root)
+    album.file_keys = ["key"]
+    model = PreviewTreeModel(lambda _a: PreviewRow(["待上传", "12-01", "10 MB", path], album))
+    model.set_root(root)
+    album_index = model.index(0, 0)
+    model.fetchMore(album_index)
+    delegate = PathColumnDelegate()
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 300, 24)
+    option.font = qt_app.font()
+    index = model.index(0, PATH_COLUMN, album_index)
+    delegate.initStyleOption(option, index)
+    assert option.text.startswith("…/")
+    assert "公厕暴露" in option.text
+    assert option.text.endswith(".mp4")
+    assert metrics.horizontalAdvance(option.text) <= 300

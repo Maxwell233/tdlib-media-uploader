@@ -242,6 +242,8 @@ class UploadConsistencyTest(unittest.TestCase):
         client.cancel_event = threading.Event()
         client.request = lambda *args, **kwargs: {}
         client.auth_queue = queue.Queue()
+        # QR login allows a longer confirmation window; phone login keeps the 120s deadline.
+        client._config = SimpleNamespace(LOGIN_QR_ENABLED=False)
         with patch.object(td.time, 'monotonic', side_effect=[0, 121]):
             with self.assertRaisesRegex(TimeoutError, '授权状态超时'):
                 client.login()

@@ -104,21 +104,69 @@ class MediaDownloadBackendTests(unittest.TestCase):
             message_id=3, content_type="messageVideo", file_id=7,
             file_name="clip.mp4", size=10, album_id=42,
         )
-        dest, skip = resolve_destination(root, item, source_label="Myke New")
-        self.assertEqual(dest, root / "Myke New" / "clip.mp4")
+        dest, skip = resolve_destination(root, item, source_label="示例群组")
+        self.assertEqual(dest, root / "示例群组" / "clip.mp4")
         self.assertFalse(skip)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(b"0123456789")
-        again, skip = resolve_destination(root, item, source_label="Myke New")
+        again, skip = resolve_destination(root, item, source_label="示例群组")
         self.assertEqual(again, dest)
         self.assertTrue(skip)
         changed = DownloadItem(
             message_id=4, content_type="messageVideo", file_id=8,
             file_name="clip.mp4", size=999, album_id=42,
         )
-        alt, skip = resolve_destination(root, changed, source_label="Myke New")
+        alt, skip = resolve_destination(root, changed, source_label="示例群组")
         self.assertFalse(skip)
         self.assertEqual(alt.name, "clip_2.mp4")
+
+    def test_resolve_destination_recognizes_collision_suffix_complete_copy(self):
+        root = Path(self._tmp())
+        (root / "clip.mp4").write_bytes(b"x" * 400)
+        (root / "clip_2.mp4").write_bytes(b"y" * 1000)
+        (root / "clip_3.mp4").write_bytes(b"z" * 10)
+        item = DownloadItem(
+            message_id=99, content_type="messageVideo", file_id=123,
+            file_name="clip.mp4", size=1000,
+        )
+        dest, skip = resolve_destination(root, item)
+        self.assertEqual(dest, root / "clip_2.mp4")
+        self.assertTrue(skip)
+
+    def test_completed_collision_copy_clears_checkpoint_and_reports_done(self):
+        root = Path(self._tmp())
+        cache = root / "cache"
+        resume = root / "resume"
+        cache.mkdir()
+        resume.mkdir()
+        (root / "clip.mp4").write_bytes(b"x" * 400)
+        (root / "clip_2.mp4").write_bytes(b"y" * 1000)
+        temp = resume / "partial.bin"
+        temp.write_bytes(b"z" * 990)
+        self.assertTrue(save_download_checkpoint(
+            cache, message_id=99, file_id=123, expected_size=1000,
+            downloaded_size=990, temp_path=temp, file_name="clip.mp4", resume_dir=resume,
+        ))
+        item = DownloadItem(
+            message_id=99, content_type="messageVideo", file_id=123,
+            file_name="clip.mp4", size=1000,
+        )
+        reports = []
+        result = download_media(
+            lambda _query: {},
+            [item],
+            options=DownloadOptions(
+                directory=root, cache_dir=cache, resume_dir=resume,
+                skip_existing=True, max_concurrent=1,
+            ),
+            item_progress=reports.append,
+        )
+        self.assertEqual(len(result.skipped), 1)
+        self.assertEqual(Path(result.skipped[0]).name, "clip_2.mp4")
+        self.assertEqual([entry["state"] for entry in reports], ["done"])
+        self.assertIsNone(load_download_checkpoint(
+            cache, message_id=99, file_id=123, expected_size=1000, resume_dir=resume,
+        ))
 
     def test_is_protected_chat_and_source_folder_name(self):
         self.assertTrue(is_protected_chat({"@type": "chat", "has_protected_content": True}))
@@ -136,14 +184,14 @@ class MediaDownloadBackendTests(unittest.TestCase):
             source_folder_name(topic, {"chat_title": "库存群"}),
             "库存群-话题 9",
         )
-        plain = {"target_mode": "forum_topic", "chat_id": -1004401238272, "forum_topic_id": 0}
-        self.assertEqual(source_folder_name(plain, {"chat_title": "Myke New"}), "Myke New")
-        self.assertEqual(source_folder_name(plain, {}), "Chat -1004401238272")
+        plain = {"target_mode": "forum_topic", "chat_id": -1001234567003, "forum_topic_id": 0}
+        self.assertEqual(source_folder_name(plain, {"chat_title": "示例群组"}), "示例群组")
+        self.assertEqual(source_folder_name(plain, {}), "Chat -1001234567003")
 
     def test_download_target_directory_and_open_button(self):
         root = Path(self._tmp())
         self.assertEqual(download_target_directory(root, by_source=True, source_label=""), root)
-        self.assertEqual(download_target_directory(root, by_source=False, source_label="Myke New"), root)
+        self.assertEqual(download_target_directory(root, by_source=False, source_label="示例群组"), root)
         expected = root / "库存群-新片"
         self.assertEqual(
             download_target_directory(root, by_source=True, source_label="库存群-新片"), expected,
@@ -205,13 +253,13 @@ class MediaDownloadBackendTests(unittest.TestCase):
         result = download_media(
             request, [item],
             options=DownloadOptions(
-                directory=out, by_source=True, source_label="Myke New",
+                directory=out, by_source=True, source_label="示例群组",
                 protected_content=True, cache_dir=root / "cache",
             ),
         )
         self.assertEqual(len(result.downloaded), 1)
         self.assertEqual(result.failed, [])
-        self.assertEqual((out / "Myke New" / "1223(2).mp4").read_bytes(), b"x" * 1024)
+        self.assertEqual((out / "示例群组" / "1223(2).mp4").read_bytes(), b"x" * 1024)
 
     def test_protected_content_without_local_file_falls_back_to_download(self):
         root = Path(self._tmp())
@@ -690,7 +738,7 @@ class MediaDownloadPageTests(unittest.TestCase):
         self.assertTrue(page.protected_hint.isHidden())
         self.assertEqual(page.download_button.text(), "开始下载")
 
-        page.set_source_info(protected=True, source_label="Myke New")
+        page.set_source_info(protected=True, source_label="示例群组")
         self.assertFalse(page.protected_hint.isHidden())
         self.assertEqual(page.protected_hint.property("status"), "warning")
         self.assertIn("受保护内容", page.protected_hint.text())
@@ -705,7 +753,7 @@ class MediaDownloadPageTests(unittest.TestCase):
         self.assertEqual(page.download_button.text(), "开始下载")
         opts = page.download_options()
         self.assertTrue(opts.protected_content)
-        self.assertEqual(opts.source_label, "Myke New")
+        self.assertEqual(opts.source_label, "示例群组")
         self.assertTrue(opts.by_source)
         self.assertEqual(tuple(Path(opts.cache_dir).parts[-2:]), ("telegram", "files"))
 
@@ -926,7 +974,8 @@ class MediaDownloadPageTests(unittest.TestCase):
         self.assertNotIn(page.protected_hint, page.info_bar.findChildren(QLabel))
         self.assertIn(page.info_status, page.info_bar.findChildren(QLabel))
         from tdlib_media_uploader.gui.components.primitives import Panel
-        self.assertNotIsInstance(page.info_splitter.widget(0), Panel)
+        # The preview area is a single surfaceCard matching title management.
+        self.assertIsInstance(page.info_splitter.widget(0), Panel)
         self.assertEqual(page.info_splitter.objectName(), "contentSplitter")
         self.assertIsInstance(page.info_bar, Panel)
         self.assertIs(page.info_bar.parent(), page.info_splitter.widget(1))
@@ -937,14 +986,14 @@ class MediaDownloadPageTests(unittest.TestCase):
         self.assertLess(sel_y, bar_y)
         self.assertGreater(page.download_button.mapTo(page, QPoint(0, 0)).y(), sel_y)
         self.assertGreater(page.select_none_button.mapTo(page, QPoint(0, 0)).x(), page.width() // 2)
-        # Hint/status text now lives in the upper row, bottom bar is a single
-        # compact row whose height stays fixed while downloading.
-        self.assertLess(
+        # Status sits in the fixed-height lower row of the footer card, matching
+        # the title/directory footers; toolbar chips stay aligned with them.
+        self.assertIn(page.step1_status, page.info_bar.findChildren(QLabel))
+        self.assertGreater(
             page.step1_status.mapTo(page, QPoint(0, 0)).y(),
-            page.info_bar.mapTo(page, QPoint(0, 0)).y(),
+            page.download_button.mapTo(page, QPoint(0, 0)).y(),
         )
-        self.assertIn(page.step1_status, page.info_splitter.widget(0).findChildren(QLabel))
-        self.assertLessEqual(page.info_bar.height(), 72)
+        self.assertLessEqual(page.info_bar.height(), 100)
         self.assertGreater(page.download_button.mapTo(page, QPoint(0, 0)).x(), page.width() // 2)
         # Inline save-directory shortcut stays ahead of the primary button.
         self.assertIn(page.dir_label, page.info_bar.findChildren(QLabel))
@@ -1378,6 +1427,114 @@ class DownloadStallRecoveryTests(unittest.TestCase):
         self.assertIsNotNone(checkpoint)
         self.assertEqual(checkpoint["downloaded_size"], 500)
         self.assertEqual(Path(checkpoint["part_path"]).read_bytes(), b"a" * 500)
+
+    def test_completed_file_with_tdlib_suffix_is_reused(self):
+        root = Path(self._tmp())
+        cache = root / "cache"
+        videos = cache / "videos"
+        videos.mkdir(parents=True)
+        final = videos / "1204 (2)_(0).mp4"
+        final.write_bytes(b"v" * 1000)
+        queries = []
+
+        def request(query):
+            queries.append(dict(query))
+            raise AssertionError("already completed file should not be downloaded")
+
+        item = DownloadItem(message_id=1, content_type="messageVideo", file_id=7,
+                            file_name="1204 (2).mp4", size=1000)
+        result = download_media(
+            request, [item],
+            options=DownloadOptions(directory=root / "out", cache_dir=cache, poll_interval=0.01),
+        )
+        self.assertEqual(result.failed, [])
+        self.assertEqual((root / "out" / "1204 (2).mp4").read_bytes(), b"v" * 1000)
+        self.assertEqual(queries, [])
+
+    def test_all_bytes_received_without_done_flag_finalizes_from_cache(self):
+        from unittest.mock import patch
+
+        root = Path(self._tmp())
+        cache = root / "cache"
+        temp_root = cache / "temp"
+        temp_root.mkdir(parents=True)
+        temp_file = temp_root / "7"
+        temp_file.write_bytes(b"a" * 900)
+        videos = cache / "videos"
+        videos.mkdir(parents=True)
+        final = videos / "1204 (2)_(0).mp4"
+        final.write_bytes(b"v" * 1000)
+        calls = []
+
+        def request(query):
+            calls.append(query["@type"])
+            if query["@type"] == "downloadFile":
+                return {"id": 7, "expected_size": 1000, "local": {
+                    "is_done": False, "path": str(temp_file), "downloaded_size": 1000,
+                }}
+            if query["@type"] == "getFile":
+                return {"id": 7, "expected_size": 1000, "local": {
+                    "is_done": False, "path": str(temp_file), "downloaded_size": 1000,
+                }}
+            return {}
+
+        item = DownloadItem(message_id=1, content_type="messageVideo", file_id=7,
+                            file_name="1204 (2).mp4", size=1000)
+        opts = DownloadOptions(directory=root / "out", cache_dir=cache, poll_interval=0.01)
+        with patch.object(download_backend, "STALL_WINDOW_SECONDS", 0.05), \
+             patch.object(download_backend, "STALL_MIN_PROGRESS_BYTES", 10), \
+             patch.object(download_backend, "STALL_RESTART_BACKOFF_SECONDS", (0.01,)), \
+             patch.object(download_backend, "DOWNLOAD_FINALIZE_TIMEOUT_SECONDS", 1.0):
+            result = download_media(request, [item], options=opts)
+        self.assertEqual(result.failed, [])
+        self.assertEqual((root / "out" / "1204 (2).mp4").read_bytes(), b"v" * 1000)
+        self.assertNotIn("cancelDownloadFile", calls)
+
+    def test_stall_restart_syncs_new_file_id(self):
+        from unittest.mock import patch
+
+        root = Path(self._tmp())
+        cache = root / "cache"
+        temp_root = cache / "temp"
+        temp_root.mkdir(parents=True)
+        temp_file = temp_root / "7"
+        temp_file.write_bytes(b"a" * 400)
+        videos = cache / "videos"
+        videos.mkdir(parents=True)
+        final = videos / "x.bin"
+        get_ids = []
+        restart_count = {"n": 0}
+
+        def request(query):
+            qtype = query["@type"]
+            if qtype == "downloadFile":
+                restart_count["n"] += 1
+                new_id = 8 if restart_count["n"] > 1 else 7
+                return {"id": new_id, "expected_size": 1000, "local": {
+                    "is_done": False, "path": str(temp_file), "downloaded_size": 400,
+                }}
+            if qtype == "getFile":
+                get_ids.append(query["file_id"])
+                if query["file_id"] == 8:
+                    final.write_bytes(b"x" * 1000)
+                    return {"id": 8, "expected_size": 1000, "local": {
+                        "is_done": True, "path": str(final), "downloaded_size": 1000,
+                    }}
+                return {"id": 7, "expected_size": 1000, "local": {
+                    "is_done": False, "path": str(temp_file), "downloaded_size": 400,
+                }}
+            return {}
+
+        item = DownloadItem(message_id=1, content_type="messageDocument", file_id=7,
+                            file_name="x.bin", size=1000)
+        opts = DownloadOptions(directory=root / "out", cache_dir=cache, poll_interval=0.01)
+        with patch.object(download_backend, "STALL_WINDOW_SECONDS", 0.05), \
+             patch.object(download_backend, "STALL_MIN_PROGRESS_BYTES", 10), \
+             patch.object(download_backend, "STALL_RESTART_BACKOFF_SECONDS", (0.01,)):
+            result = download_media(request, [item], options=opts)
+        self.assertEqual(result.failed, [])
+        self.assertIn(8, get_ids)
+        self.assertEqual((root / "out" / "x.bin").read_bytes(), b"x" * 1000)
 
 
 if __name__ == "__main__":

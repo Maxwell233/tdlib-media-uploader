@@ -6,7 +6,9 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy
 
+from tdlib_media_uploader.gui.components.primitives import Panel
 from tdlib_media_uploader.gui.components.sidebar import NAV_GROUPS, NAV_ITEMS
+from tdlib_media_uploader.gui.icons import get_svg_icon
 from tdlib_media_uploader.gui.pages.home import HomePage
 from tdlib_media_uploader.gui.pages.message_manager import MessageManagerPage
 from tdlib_media_uploader.gui.pages.settings import SettingsPage
@@ -42,7 +44,7 @@ def test_settings_page_has_directory_title_category(qt_app, tmp_path):
     assert not hasattr(settings.directory_panel, "toc_limit_combo")
     assert not hasattr(settings.title_panel, "title_limit_combo")
     assert settings.download_options_panel.type_checks
-    assert settings.forward_options_panel.forward_radio
+    assert settings.forward_options_panel.mode_display_label
     assert settings.open_directory_title_settings("toc") is settings.directory_panel
     assert settings.open_directory_title_settings("title") is settings.title_panel
     assert settings.open_directory_title_settings("download") is settings.download_options_panel
@@ -123,7 +125,8 @@ def test_message_manager_matches_upload_styling(qt_app, tmp_path):
     target = {"target_mode": "channel", "chat_id": -1001234567890}
     title_page.set_source_target(target)
     assert "Chat ID -1001234567890" in title_page.target_ids_label.text()
-    assert "Chat ID -1001234567890" in manager.source_ids_label.text()
+    assert "-1001234567890" in manager.source_ids_label.text()
+    assert "Chat ID -1001234567890" in manager.source_ids_label.toolTip()
     assert "Chat ID -1001234567890" in toc_page.target_ids_label.text()
 
     manager.set_current_tab("toc")
@@ -136,7 +139,7 @@ def test_message_manager_remembers_last_source(qt_app, tmp_path):
     prefs = UiPreferences(tmp_path / "prefs.json")
     title_page = TitlePage(preferences=prefs)
     toc_page = TocPage(preferences=prefs)
-    target = {"target_mode": "channel", "chat_id": -1005642346512}
+    target = {"target_mode": "channel", "chat_id": -1001234567004}
     other = {"target_mode": "channel", "chat_id": -1001234567890}
     choices = [
         {"target": other, "names": {"chat_title": "其他频道"}, "records": 3},
@@ -348,11 +351,11 @@ def test_shared_source_follows_newly_picked_plain_group(qt_app, tmp_path):
     """Picking a plain group must update the shared selector used by download/forward scans."""
     prefs = UiPreferences(tmp_path / "prefs.json")
     old = {
-        "target_mode": "forum_topic", "chat_id": -1005631385402,
+        "target_mode": "forum_topic", "chat_id": -1001234567005,
         "forum_topic_id": 2, "channel_chat_id": 0,
     }
     plain = {
-        "target_mode": "forum_topic", "chat_id": -1004401238272,
+        "target_mode": "forum_topic", "chat_id": -1001234567003,
         "forum_topic_id": 0, "channel_chat_id": 0,
     }
     prefs.save_shared_message_source(old)
@@ -364,14 +367,140 @@ def test_shared_source_follows_newly_picked_plain_group(qt_app, tmp_path):
     manager.set_current_tab("download")
     assert manager.source_combo.currentData()["chat_id"] == old["chat_id"]
 
-    toc.set_source_target(plain, {"chat_title": "Myke New", "topic_name": ""})
+    toc.set_source_target(plain, {"chat_title": "示例群组", "topic_name": ""})
     qt_app.processEvents()
     assert manager.source_combo.currentData()["chat_id"] == plain["chat_id"]
     assert manager.source_combo.currentData()["forum_topic_id"] == 0
-    assert "Myke New" in manager.source_name_label.text()
+    assert "示例群组" in manager.source_name_label.text()
     assert "群组话题" not in manager.source_name_label.text()
     assert title.source_selected()["chat_id"] == plain["chat_id"]
     assert prefs.get_shared_message_source()["chat_id"] == plain["chat_id"]
+    manager.close()
+    title.close()
+    toc.close()
+
+
+def test_preview_cards_match_title_style(qt_app, tmp_path):
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    title = TitlePage(preferences=prefs)
+    toc = TocPage(preferences=prefs)
+    manager = MessageManagerPage(title_page=title, toc_page=toc, preferences=prefs)
+    manager.resize(1120, 900)
+    manager.show()
+    qt_app.processEvents()
+    assert isinstance(title.preview_panel, Panel)
+    assert isinstance(toc.preview_panel, Panel)
+    assert isinstance(manager.download_page.info_splitter.widget(0), Panel)
+    assert isinstance(manager.forward_page.info_splitter.widget(0), Panel)
+    assert manager.history_stack.currentWidget() is manager.history_empty
+    assert manager.history_empty.parent().parent() is not None
+    card = manager.history_stack.parent()
+    assert isinstance(card, Panel)
+    manager.close()
+    title.close()
+    toc.close()
+
+
+def test_all_tabs_share_unified_card_spacing_and_toolbar(qt_app, tmp_path):
+    """Every message-management tab must share card geometry, band and chip style."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QFrame
+    from tdlib_media_uploader.gui.components.primitives import MetricTile
+
+    prefs = UiPreferences(tmp_path / "prefs.json")
+    title = TitlePage(preferences=prefs)
+    toc = TocPage(preferences=prefs)
+    manager = MessageManagerPage(title_page=title, toc_page=toc, preferences=prefs)
+    manager.resize(1120, 960)
+    manager.show()
+    qt_app.processEvents()
+
+    def pos(widget):
+        return widget.mapTo(manager, QPoint(0, 0))
+
+    def preview_and_footer(tab):
+        if tab == "title":
+            return title.preview_panel, title.apply_button.parentWidget()
+        if tab == "toc":
+            return toc.preview_panel, toc.send_button.parentWidget()
+        page = {"download": manager.download_page, "forward": manager.forward_page}[tab]
+        return page.info_splitter.widget(0), page.info_bar
+
+    cards = {}
+    for tab in ("title", "toc", "download", "forward", "history"):
+        manager.set_current_tab(tab)
+        qt_app.processEvents()
+        if tab == "history":
+            panel = manager.history_stack.parent()
+        else:
+            panel, _ = preview_and_footer(tab)
+        cards[tab] = (pos(panel), panel.size())
+        host = panel.parentWidget()
+        while host is not None and host is not manager:
+            if isinstance(host, QFrame) and host.objectName() == "surfaceCard":
+                break
+            host = host.parentWidget()
+        assert host is not None
+
+    origins = {cards[tab][0].y() for tab in cards}
+    assert len(origins) == 1, f"preview card top mismatch: {cards}"
+    assert len({cards[tab][0].x() for tab in cards}) == 1
+    assert len({cards[tab][1].width() for tab in cards}) == 1
+
+    footers = {}
+    for tab in ("title", "toc", "download", "forward"):
+        _, footer = preview_and_footer(tab)
+        footers[tab] = (pos(footer), footer.size())
+    assert len({footers[tab][0].y() for tab in footers}) == 1, footers
+    assert len({footers[tab][1].height() for tab in footers}) == 1, footers
+
+    manager.set_current_tab("title")
+    qt_app.processEvents()
+    assert len(title.preview_panel.findChildren(MetricTile)) == 3
+    manager.set_current_tab("toc")
+    qt_app.processEvents()
+    assert len(toc.preview_panel.findChildren(MetricTile)) == 3
+    for tab in ("download", "forward"):
+        manager.set_current_tab(tab)
+        qt_app.processEvents()
+        page = getattr(manager, f"{tab}_page")
+        assert len(page.info_splitter.widget(0).findChildren(MetricTile)) == 3
+    manager.set_current_tab("history")
+    qt_app.processEvents()
+    assert len(manager.history_stack.parent().findChildren(MetricTile)) == 3
+    manager.close()
+    title.close()
+    toc.close()
+
+
+def test_read_buttons_use_refresh_icon_style(qt_app):
+    """All feature read buttons share the blue gradient primary style with a refresh glyph."""
+    title = TitlePage()
+    toc = TocPage()
+    manager = MessageManagerPage(title_page=title, toc_page=toc)
+    manager.resize(1120, 960)
+    manager.show()
+    qt_app.processEvents()
+
+    expected = get_svg_icon("refresh", 13, 13).pixmap(26, 26).toImage()
+    buttons = [manager.extract_button, title.extract_button, toc.extract_button]
+    manager.refresh_theme()
+    qt_app.processEvents()
+    for button in buttons:
+        assert button.objectName() == "primaryButton"
+        assert not button.icon().isNull()
+        assert button.icon().pixmap(26, 26).toImage() == expected
+    for tab, label in (
+        ("title", "提取分组与链接"),
+        ("toc", "提取分组与链接"),
+        ("download", "读取媒体列表"),
+        ("forward", "读取消息列表"),
+    ):
+        manager.set_current_tab(tab)
+        qt_app.processEvents()
+        assert manager.extract_button.text() == label
+        assert manager.extract_button.objectName() == "primaryButton"
+        assert manager.extract_button.icon().pixmap(26, 26).toImage() == expected
     manager.close()
     title.close()
     toc.close()

@@ -9,11 +9,11 @@ from tdlib_media_uploader.telegram import titles
 from tdlib_media_uploader.telegram.tdlib_common import TDLibError
 
 CHANNEL = {
-    "target_mode": "channel", "chat_id": -1006047192703,
-    "forum_topic_id": 0, "channel_chat_id": -1006047192703,
+    "target_mode": "channel", "chat_id": -1001234567001,
+    "forum_topic_id": 0, "channel_chat_id": -1001234567001,
 }
 TOPIC = {
-    "target_mode": "forum_topic", "chat_id": -1003495638417,
+    "target_mode": "forum_topic", "chat_id": -1001234567002,
     "forum_topic_id": 62468, "channel_chat_id": 0,
 }
 
@@ -704,7 +704,8 @@ def test_title_page_options_match_main_window_state(qt_app, tmp_path, runtime_pa
         assert detail.width() >= detail.fontMetrics().horizontalAdvance("状态详情") + 20
         version = mw.APP_VERSION.split("-")[0]
         display_version = version[:-2] if version.endswith(".0") else version
-        assert window._window_title().endswith(f"增强版 v{display_version}")
+        label = "WorkBuddy版" if mw.APP_VERSION.endswith("-workbuddy") else "增强版"
+        assert window._window_title().endswith(f"{label} v{display_version}")
     finally:
         window.queue.closing = True
         window.queue.finish_after_wait()

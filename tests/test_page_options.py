@@ -11,8 +11,8 @@ from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram import toc, titles
 
 CHANNEL = {
-    "target_mode": "channel", "chat_id": -1006047192703,
-    "forum_topic_id": 0, "channel_chat_id": -1006047192703,
+    "target_mode": "channel", "chat_id": -1001234567001,
+    "forum_topic_id": 0, "channel_chat_id": -1001234567001,
 }
 
 
@@ -393,7 +393,8 @@ def test_title_page_prefix_start_controls_and_persist(qt_app, tmp_path):
     saved = UiPreferences(path)
     assert saved.get_page_options("title") == {
         "include_title": True, "include_filenames": True, "numbered": True,
-        "numbering_enabled": True, "prefix": "相册", "start": 5,
+        "numbering_enabled": True, "keep_original_caption": False,
+        "prefix": "相册", "start": 5,
     }
     reopened = TitlePage(preferences=saved)
     assert reopened.prefix_edit.text() == "相册" and reopened.start_spin.value() == 5
