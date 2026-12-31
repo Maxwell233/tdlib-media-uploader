@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..components.caption_styles import CaptionStyleRow
+from ..components.primitives import RoundedSpinBox
 from ..components.telegram_target_editor import TelegramTargetEditor
 from ..config_service import get_cfg as _cfg
 from ..preferences import UiPreferences
@@ -43,6 +45,7 @@ class UploadPanel(SettingsPanel):
         super().__init__(parent)
         self.preferences = preferences if preferences is not None else UiPreferences()
         self._initial_values = {}
+        self._initial_styles = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -145,36 +148,6 @@ class UploadPanel(SettingsPanel):
         self.shared_dir_edit.textChanged.connect(self._save_shared_source)
         self.shared_dir_browse.clicked.connect(self._browse_shared_source)
 
-        rate_row = QHBoxLayout()
-        rate_row.setContentsMargins(0, 4, 0, 0)
-        rate_row.setSpacing(6)
-        self.speed_limit_check = QCheckBox("限制平均上传速度")
-        self.speed_limit_check.setToolTip(
-            "通过控制相册提交节奏限制平均上传速率；启用后自动改为单路上传，"
-            "单个已开始的大文件瞬时速度仍由 TDLib 决定。关闭表示不限速（下次上传生效）。"
-        )
-        self.speed_limit_spin = QSpinBox()
-        self.speed_limit_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.speed_limit_spin.setRange(1, 100_000)
-        self.speed_limit_spin.setSuffix(" KiB/s")
-        self.speed_limit_spin.setFixedWidth(116)
-        self.speed_limit_spin.setAccessibleName("平均上传速度上限")
-        self.speed_limit_preset = QComboBox()
-        self.speed_limit_preset.addItem("预设…", 0)
-        for label, value in (
-            ("200 KiB/s", 200), ("500 KiB/s", 500), ("1 MiB/s", 1024),
-            ("2 MiB/s", 2048), ("5 MiB/s", 5120),
-        ):
-            self.speed_limit_preset.addItem(label, value)
-        rate_row.addWidget(self.speed_limit_check)
-        rate_row.addWidget(self.speed_limit_spin)
-        rate_row.addWidget(self.speed_limit_preset)
-        rate_row.addStretch(1)
-        shared_layout.addLayout(rate_row)
-        self.speed_limit_check.toggled.connect(self._speed_limit_toggled)
-        self.speed_limit_check.toggled.connect(self._check_dirty)
-        self.speed_limit_spin.valueChanged.connect(self._check_dirty)
-        self.speed_limit_preset.activated.connect(self._apply_speed_preset)
         self.shared_card = shared
         self._inline_mode = False
         main_layout.addWidget(shared)
@@ -228,8 +201,17 @@ class UploadPanel(SettingsPanel):
         fields = self._profile_fields()
         profiles = self.preferences.upload_profiles[self._profile_kind()]
         match = preferred or self.profile.currentText()
-        if profiles.get(match) != fields:
-            match = next((name for name, saved in profiles.items() if saved == fields), None)
+
+        def _matches(saved) -> bool:
+            # Profiles written by older versions may contain retired fields
+            # (e.g. video_group_title_font_*).  Compare only the fields the
+            # current panel actually owns so existing profiles stay usable.
+            return isinstance(saved, dict) and all(
+                saved.get(key) == value for key, value in fields.items()
+            )
+
+        if not _matches(profiles.get(match)):
+            match = next((name for name, saved in profiles.items() if _matches(saved)), None)
         self.profile.setCurrentIndex(self.profile.findText(match) if match else -1)
         self.delete_profile.setEnabled(match is not None)
 
@@ -389,6 +371,7 @@ class UploadPanel(SettingsPanel):
 
         self.video_group_title = QCheckBox("显示组标题（如 Album 1、25-06）")
         f3.addRow("组标题", self.video_group_title)
+        self._add_caption_numbering_row(f3, "video")
 
         self.video_filenames = QCheckBox("标题包含文件名列表")
         f3.addRow("文件名列表", self.video_filenames)
@@ -398,6 +381,7 @@ class UploadPanel(SettingsPanel):
 
         self.video_separator = QLineEdit()
         f3.addRow("标题分隔符", self.video_separator)
+        self._add_caption_style_rows(f3, "video")
 
         self.video_group_mode.currentIndexChanged.connect(self._check_dirty)
         self.video_album.valueChanged.connect(self._check_dirty)
@@ -506,12 +490,14 @@ class UploadPanel(SettingsPanel):
 
         self.image_numbering = QCheckBox("显示组标题（编号或日期）")
         f2.addRow("组标题", self.image_numbering)
+        self._add_caption_numbering_row(f2, "image")
 
         self.image_separator = QLineEdit()
         f2.addRow("标题分隔符", self.image_separator)
 
         self.image_filenames = QCheckBox("Caption 包含文件名列表")
         f2.addRow("文件名列表", self.image_filenames)
+        self._add_caption_style_rows(f2, "image")
 
         self.image_sort.currentIndexChanged.connect(self._check_dirty)
         self.image_group_mode.currentIndexChanged.connect(self._check_dirty)
@@ -577,6 +563,7 @@ class UploadPanel(SettingsPanel):
 
         self.mixed_group_title = QCheckBox("显示组标题（文件夹名称）")
         f2.addRow("组标题", self.mixed_group_title)
+        self._add_caption_numbering_row(f2, "mixed")
 
         self.mixed_filenames = QCheckBox("Caption 包含文件名列表")
         f2.addRow("文件名列表", self.mixed_filenames)
@@ -586,6 +573,7 @@ class UploadPanel(SettingsPanel):
 
         self.mixed_separator = QLineEdit()
         f2.addRow("标题分隔符", self.mixed_separator)
+        self._add_caption_style_rows(f2, "mixed")
 
         self.mixed_sort.currentIndexChanged.connect(self._check_dirty)
         self.mixed_album.valueChanged.connect(self._check_dirty)
@@ -638,16 +626,84 @@ class UploadPanel(SettingsPanel):
         return spin
 
     @staticmethod
+    def _caption_prefix_edit() -> QLineEdit:
+        edit = QLineEdit("Album")
+        edit.setFixedWidth(96)
+        edit.setMaxLength(24)
+        edit.setPlaceholderText("Album")
+        edit.setAccessibleName("标题前缀")
+        edit.setToolTip("组标题前缀，例如 Album 或 合集；留空时使用 Album")
+        return edit
+
+    @staticmethod
+    def _caption_number_start_spin() -> QSpinBox:
+        spin = RoundedSpinBox()
+        spin.setRange(1, 9999)
+        spin.setValue(1)
+        spin.setFixedWidth(118)
+        spin.setAccessibleName("起始编号")
+        spin.setToolTip("第一组的编号，随后依次递增；例如起始编号 5 → 合集 5、合集 6…")
+        return spin
+
+    def _add_caption_numbering_row(self, form: QFormLayout, prefix: str):
+        numbering = QCheckBox("启用标题编号")
+        numbering.setToolTip(
+            "开启后按“前缀 + 起始编号”为上传组标题统一编号（如 合集 1、合集 2…）；"
+            "关闭时沿用原有日期/固定分组标签"
+        )
+        prefix_edit = self._caption_prefix_edit()
+        start_spin = self._caption_number_start_spin()
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(numbering)
+        row.addSpacing(SPACE["sm"])
+        row.addWidget(QLabel("前缀"))
+        row.addWidget(prefix_edit)
+        row.addSpacing(SPACE["sm"])
+        row.addWidget(QLabel("起始编号"))
+        row.addWidget(start_spin)
+        row.addStretch(1)
+        form.addRow("标题编号", row)
+        setattr(self, f"{prefix}_caption_numbering_enabled", numbering)
+        setattr(self, f"{prefix}_caption_prefix", prefix_edit)
+        setattr(self, f"{prefix}_caption_number_start", start_spin)
+        numbering.toggled.connect(self._check_dirty)
+        prefix_edit.textChanged.connect(self._check_dirty)
+        start_spin.valueChanged.connect(self._check_dirty)
+
+    def _add_caption_style_rows(self, form: QFormLayout, prefix: str):
+        group_row = CaptionStyleRow("组标题样式")
+        filename_row = CaptionStyleRow("文件名样式")
+        for row in (group_row, filename_row):
+            row.changed.connect(self._on_caption_style_changed)
+            form.addRow(row)
+        setattr(self, f"{prefix}_group_style_row", group_row)
+        setattr(self, f"{prefix}_filename_style_row", filename_row)
+
+    def _on_caption_style_changed(self):
+        """Keep the shared Telegram caption styles synced across upload kinds."""
+        kind = self._profile_kind()
+        group = list(getattr(self, f"{kind}_group_style_row").styles())
+        filename = list(getattr(self, f"{kind}_filename_style_row").styles())
+        for other in ("video", "image", "mixed"):
+            if other == kind:
+                continue
+            other_group = getattr(self, f"{other}_group_style_row")
+            other_files = getattr(self, f"{other}_filename_style_row")
+            other_group.blockSignals(True)
+            other_files.blockSignals(True)
+            other_group.set_styles(group)
+            other_files.set_styles(filename)
+            other_group.blockSignals(False)
+            other_files.blockSignals(False)
+        self._check_dirty()
+
+    @staticmethod
     def _thumbnail_style_combo() -> QComboBox:
         combo = QComboBox()
         combo.addItem("单帧截图", "single")
-        combo.addItem("4 宫格（2×2）", "grid4")
-        combo.addItem("9 宫格（3×3）", "grid9")
         combo.setFixedWidth(168)
-        combo.setToolTip(
-            "单帧：按截图时间取一帧；4 宫格 / 9 宫格：从截图时间到视频结尾均匀抽帧，"
-            "拼成 2×2 或 3×3 封面，原视频不变。"
-        )
+        combo.setToolTip("按截图时间取单帧作为视频封面，原视频不变。")
         return combo
 
     @staticmethod
@@ -694,6 +750,9 @@ class UploadPanel(SettingsPanel):
         self.video_group_mode.setCurrentIndex(idx if idx >= 0 else 0)
         self.video_album.setValue(int(_cfg("VIDEO_ALBUM_SIZE", 10)))
         self.video_group_title.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_GROUP_TITLE", True)))
+        self.video_caption_numbering_enabled.setChecked(bool(_cfg("VIDEO_CAPTION_NUMBERING_ENABLED", False)))
+        self.video_caption_prefix.setText(str(_cfg("VIDEO_CAPTION_PREFIX", "Album")))
+        self.video_caption_number_start.setValue(int(_cfg("VIDEO_CAPTION_NUMBER_START", 1)))
         self.video_filenames.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_FILENAMES", False)))
         self.video_filename_numbers.setChecked(bool(_cfg("VIDEO_CAPTION_INCLUDE_FILENAME_NUMBERS", True)))
         self.video_separator.setText(str(_cfg("VIDEO_ALBUM_CAPTION_SEPARATOR", " · ")))
@@ -726,6 +785,9 @@ class UploadPanel(SettingsPanel):
         self.image_group_mode.setCurrentIndex(max(0, idx))
         self.image_album.setValue(int(_cfg("IMAGE_ALBUM_SIZE", 10)))
         self.image_numbering.setChecked(bool(_cfg("IMAGE_ALBUM_NUMBERING", True)))
+        self.image_caption_numbering_enabled.setChecked(bool(_cfg("IMAGE_CAPTION_NUMBERING_ENABLED", False)))
+        self.image_caption_prefix.setText(str(_cfg("IMAGE_CAPTION_PREFIX", "Album")))
+        self.image_caption_number_start.setValue(int(_cfg("IMAGE_ALBUM_NUMBER_START", 1)))
         self.image_separator.setText(str(_cfg("IMAGE_ALBUM_CAPTION_SEPARATOR", " · ")))
         self.image_filenames.setChecked(bool(_cfg("IMAGE_CAPTION_INCLUDE_FILENAMES", False)))
         self.image_validate_media.setChecked(
@@ -738,6 +800,9 @@ class UploadPanel(SettingsPanel):
         self.mixed_sort.setCurrentIndex(idx if idx >= 0 else 0)
         self.mixed_album.setValue(int(_cfg("MIXED_ALBUM_SIZE", 10)))
         self.mixed_group_title.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_GROUP_TITLE", True)))
+        self.mixed_caption_numbering_enabled.setChecked(bool(_cfg("MIXED_CAPTION_NUMBERING_ENABLED", False)))
+        self.mixed_caption_prefix.setText(str(_cfg("MIXED_CAPTION_PREFIX", "Album")))
+        self.mixed_caption_number_start.setValue(int(_cfg("MIXED_CAPTION_NUMBER_START", 1)))
         self.mixed_filenames.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_FILENAMES", False)))
         self.mixed_filename_numbers.setChecked(bool(_cfg("MIXED_CAPTION_INCLUDE_FILENAME_NUMBERS", True)))
         self.mixed_separator.setText(str(_cfg("MIXED_ALBUM_CAPTION_SEPARATOR", " · ")))
@@ -756,14 +821,20 @@ class UploadPanel(SettingsPanel):
         self.shared_dir_edit.setText(str(getattr(self.preferences, "shared_source_path", "") or ""))
         self.shared_dir_edit.setEnabled(self.shared_dir_check.isChecked())
         self.shared_dir_browse.setEnabled(self.shared_dir_check.isChecked())
-        limit = int(_cfg("UPLOAD_SPEED_LIMIT_KBPS", 0))
-        self.speed_limit_check.setChecked(limit > 0)
-        self.speed_limit_spin.setValue(max(1, min(100_000, limit)))
-        self._speed_limit_toggled(limit > 0)
         self._loading_shared = False
         self._update_video_thumbnail_fields()
         self._update_mixed_thumbnail_fields()
+        group_styles = _cfg("CAPTION_GROUP_TITLE_STYLES", ()) or ()
+        filename_styles = _cfg("CAPTION_FILENAME_STYLES", ()) or ()
+        for kind in ("video", "image", "mixed"):
+            getattr(self, f"{kind}_group_style_row").blockSignals(True)
+            getattr(self, f"{kind}_filename_style_row").blockSignals(True)
+            getattr(self, f"{kind}_group_style_row").set_styles(group_styles)
+            getattr(self, f"{kind}_filename_style_row").set_styles(filename_styles)
+            getattr(self, f"{kind}_group_style_row").blockSignals(False)
+            getattr(self, f"{kind}_filename_style_row").blockSignals(False)
         self._initial_values = self._current_values_dict()
+        self._initial_styles = self._style_values()
         self.mark_clean()
         self._match_profile()
 
@@ -779,6 +850,9 @@ class UploadPanel(SettingsPanel):
             "video_group_mode": self.video_group_mode.currentData(),
             "video_album": self.video_album.value(),
             "video_group_title": self.video_group_title.isChecked(),
+            "video_caption_numbering_enabled": self.video_caption_numbering_enabled.isChecked(),
+            "video_caption_prefix": self.video_caption_prefix.text(),
+            "video_caption_number_start": self.video_caption_number_start.value(),
             "video_filenames": self.video_filenames.isChecked(),
             "video_filename_numbers": self.video_filename_numbers.isChecked(),
             "video_separator": self.video_separator.text(),
@@ -791,12 +865,18 @@ class UploadPanel(SettingsPanel):
             "image_group_mode": self.image_group_mode.currentData(),
             "image_album": self.image_album.value(),
             "image_numbering": self.image_numbering.isChecked(),
+            "image_caption_numbering_enabled": self.image_caption_numbering_enabled.isChecked(),
+            "image_caption_prefix": self.image_caption_prefix.text(),
+            "image_caption_number_start": self.image_caption_number_start.value(),
             "image_separator": self.image_separator.text(),
             "image_filenames": self.image_filenames.isChecked(),
             "image_validate_media": self.image_validate_media.isChecked(),
             "mixed_sort": self.mixed_sort.currentData(),
             "mixed_album": self.mixed_album.value(),
             "mixed_group_title": self.mixed_group_title.isChecked(),
+            "mixed_caption_numbering_enabled": self.mixed_caption_numbering_enabled.isChecked(),
+            "mixed_caption_prefix": self.mixed_caption_prefix.text(),
+            "mixed_caption_number_start": self.mixed_caption_number_start.value(),
             "mixed_filenames": self.mixed_filenames.isChecked(),
             "mixed_filename_numbers": self.mixed_filename_numbers.isChecked(),
             "mixed_separator": self.mixed_separator.text(),
@@ -804,6 +884,13 @@ class UploadPanel(SettingsPanel):
             "mixed_thumbnail_style": self.mixed_thumbnail_style.currentData(),
             "mixed_thumbnail_timestamp": self.mixed_thumbnail_timestamp.value(),
             "mixed_validate_media": self.mixed_validate_media.isChecked(),
+        }
+
+    def _style_values(self) -> dict:
+        kind = self._profile_kind()
+        return {
+            ("caption", "group_title_styles"): list(getattr(self, f"{kind}_group_style_row").styles()),
+            ("caption", "filename_styles"): list(getattr(self, f"{kind}_filename_style_row").styles()),
         }
 
     def _check_dirty(self):
@@ -815,7 +902,11 @@ class UploadPanel(SettingsPanel):
             or self.image_target_editor.is_dirty()
             or self.mixed_target_editor.is_dirty()
         )
-        self.set_dirty(targets_dirty or (self._current_values_dict() != self._initial_values))
+        self.set_dirty(
+            targets_dirty
+            or self._style_values() != self._initial_styles
+            or (self._current_values_dict() != self._initial_values)
+        )
 
     def validate(self) -> tuple[bool, str]:
         for editor, name in (
@@ -839,10 +930,8 @@ class UploadPanel(SettingsPanel):
                 self._prefetch_budget_bytes if budget == self._initial_values.get("prefetch_budget")
                 else budget * 1024 ** 2
             ),
-            ("upload", "speed_limit_kbps"): (
-                int(self.speed_limit_spin.value()) if self.speed_limit_check.isChecked() else 0
-            ),
         }
+        values.update(self._style_values())
         values.update(self.video_target_editor.collect_values("video"))
         values.update(self.image_target_editor.collect_values("image"))
         values.update(self.mixed_target_editor.collect_values("mixed"))
@@ -859,6 +948,9 @@ class UploadPanel(SettingsPanel):
                 self.video_group_mode.currentData() == "fixed" if read_dates else True
             ),
             ("video", "caption_include_group_title"): self.video_group_title.isChecked(),
+            ("video", "caption_numbering_enabled"): self.video_caption_numbering_enabled.isChecked(),
+            ("video", "caption_prefix"): self.video_caption_prefix.text(),
+            ("video", "caption_number_start"): self.video_caption_number_start.value(),
             ("video", "caption_include_filenames"): self.video_filenames.isChecked(),
             ("video", "caption_include_filename_numbers"): self.video_filename_numbers.isChecked(),
             ("video", "album_caption_separator"): self.video_separator.text(),
@@ -877,6 +969,9 @@ class UploadPanel(SettingsPanel):
             ("image", "group_mode"): self.image_group_mode.currentData(),
             ("image", "album_size"): self.image_album.value(),
             ("image", "album_numbering"): self.image_numbering.isChecked(),
+            ("image", "caption_numbering_enabled"): self.image_caption_numbering_enabled.isChecked(),
+            ("image", "caption_prefix"): self.image_caption_prefix.text(),
+            ("image", "album_number_start"): self.image_caption_number_start.value(),
             ("image", "album_caption_separator"): self.image_separator.text(),
             ("image", "caption_include_filenames"): self.image_filenames.isChecked(),
             ("image", "verify_all_images_before_upload"): self.image_validate_media.isChecked(),
@@ -886,6 +981,9 @@ class UploadPanel(SettingsPanel):
             ("mixed", "sort_mode"): self.mixed_sort.currentData(),
             ("mixed", "album_size"): self.mixed_album.value(),
             ("mixed", "caption_include_group_title"): self.mixed_group_title.isChecked(),
+            ("mixed", "caption_numbering_enabled"): self.mixed_caption_numbering_enabled.isChecked(),
+            ("mixed", "caption_prefix"): self.mixed_caption_prefix.text(),
+            ("mixed", "caption_number_start"): self.mixed_caption_number_start.value(),
             ("mixed", "caption_include_filenames"): self.mixed_filenames.isChecked(),
             ("mixed", "caption_include_filename_numbers"): self.mixed_filename_numbers.isChecked(),
             ("mixed", "album_caption_separator"): self.mixed_separator.text(),
@@ -909,17 +1007,6 @@ class UploadPanel(SettingsPanel):
         if hasattr(self.preferences, "save_shared_source"):
             self.preferences.save_shared_source(enabled, path)
         self.shared_source_changed.emit(enabled, path)
-
-    def _speed_limit_toggled(self, checked: bool):
-        self.speed_limit_spin.setEnabled(bool(checked))
-        self.speed_limit_preset.setEnabled(bool(checked))
-
-    def _apply_speed_preset(self, index: int):
-        value = int(self.speed_limit_preset.itemData(index) or 0)
-        if value > 0:
-            self.speed_limit_check.setChecked(True)
-            self.speed_limit_spin.setValue(value)
-            self.speed_limit_preset.setCurrentIndex(0)
 
     def _browse_shared_source(self):
         chosen = QFileDialog.getExistingDirectory(

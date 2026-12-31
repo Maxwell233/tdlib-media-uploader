@@ -21,7 +21,6 @@ from typing import Any, Callable
 from ..core.album import DEFAULT_CAPTION_LIMIT
 from ..core.compat import call_supported as _call_supported
 from ..core.filesystem import stable_path
-from ..core.rate_limiter import UploadRateLimiter
 
 from ..contracts import UploadContext
 from ..config.snapshot import snapshot_config
@@ -258,6 +257,7 @@ def scan_v2(
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     config: Any | None = None,
     runtime_paths: Any | None = None,
+    selected_files: Sequence[Path | str] | None = None,
 ) -> V2ScanBundle:
     """Run one V2 strategy scan and construct complete Album plans."""
 
@@ -269,10 +269,16 @@ def scan_v2(
         config, normalized, target, immutable=True, overrides={_ROOT_NAMES[normalized]: root}
     )
     with media_scope(config):
-        return _scan_v2(normalized, root, target, config, runtime_paths, cancel_event, progress_callback)
+        return _scan_v2(
+            normalized, root, target, config, runtime_paths, cancel_event, progress_callback,
+            selected_files=selected_files,
+        )
 
 
-def _scan_v2(normalized, root, target, config, runtime_paths, cancel_event, progress_callback):
+def _scan_v2(
+    normalized, root, target, config, runtime_paths, cancel_event, progress_callback,
+    *, selected_files: Sequence[Path | str] | None = None,
+):
     legacy = _load_pipeline(normalized)
     state_dir = _state_directory(normalized, runtime_paths)
     strategy = _strategy(normalized, legacy, config, root)
@@ -288,6 +294,12 @@ def _scan_v2(normalized, root, target, config, runtime_paths, cancel_event, prog
             raise
 
     cancelled = scan_result.cancelled or token.is_cancelled()
+    if not cancelled and selected_files:
+        wanted = {stable_path(path) for path in selected_files}
+        scan_result = replace(
+            scan_result,
+            items=tuple(item for item in scan_result.items if stable_path(item.path) in wanted),
+        )
     plans = () if cancelled else tuple(strategy.build_plans(scan_result, target=dict(target), state=state))
     if token.is_cancelled():
         cancelled = True
@@ -626,9 +638,6 @@ class TDLibSender:
         self.before_send = before_send
         self._preliminary = None
         config = getattr(client, "config", None)
-        self.rate_limiter = UploadRateLimiter(
-            getattr(config, "UPLOAD_SPEED_LIMIT_KBPS", 0)
-        )
         if getattr(config, "TDLIB_ENABLE_PRELIMINARY_UPLOAD", False) is True:
             from ..telegram.preliminary import PreliminaryUploader
 
@@ -691,15 +700,6 @@ class TDLibSender:
         scheduled = context is not None and context.metadata.get("queue_send_policy") is not None
         request_options = {"retry_rate_limit": False} if scheduled or (policy and policy.enabled) else {}
         try:
-            if self.rate_limiter.bytes_per_second > 0:
-                payload_size = sum(
-                    int(getattr(getattr(item, "snapshot", None), "size", 0) or 0)
-                    for item in items
-                )
-                self.rate_limiter.wait_for(
-                    payload_size,
-                    cancel_token=getattr(context, "cancel_token", None),
-                )
             value = _call_supported(
                 self.client.send_contents,
                 (tuple(contents),),

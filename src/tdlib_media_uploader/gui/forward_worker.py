@@ -8,7 +8,7 @@ from threading import Event
 from PySide6.QtCore import QThread, Signal
 
 from ..core.logging import write_exception
-from ..telegram.message_forward import ForwardCancelled
+from ..telegram.message_forward import ForwardCancelled, ForwardPaused
 from .toc_worker import CancelView
 
 
@@ -19,12 +19,14 @@ class ForwardWorker(QThread):
     completed = Signal(object)
     failed = Signal(str)
     cancelled = Signal(object)
+    paused = Signal(object)
 
     def __init__(self, job, *, ui=None, parent=None):
         super().__init__(parent)
         self.job = job
         self.ui = ui
         self.cancel_event = Event()
+        self.pause_event = Event()
         self.cancel_token = CancelView(self.cancel_event)
         self.bridge = None
         self.result = None
@@ -32,6 +34,10 @@ class ForwardWorker(QThread):
 
     def report(self, text):
         self.progress.emit(str(text or ""))
+
+    def request_pause(self):
+        """Finish the current batch, then pause between batches."""
+        self.pause_event.set()
 
     def request_stop(self):
         self.cancel_event.set()
@@ -49,6 +55,9 @@ class ForwardWorker(QThread):
     def run(self):
         try:
             result = self.job(self.report, self.cancel_event.is_set, self.cancel_token, self.ui)
+        except ForwardPaused as exc:
+            self.paused.emit({"message": str(exc) or "已暂停转发"})
+            return
         except ForwardCancelled as exc:
             self.cancelled.emit({"message": str(exc) or "已取消"})
             return

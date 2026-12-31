@@ -44,6 +44,7 @@ class InflightPage(QWidget):
     """Review send attempts whose Telegram result was not confirmed."""
 
     reconciliation_requested = Signal(object, bool)
+    auto_reconcile_requested = Signal(object)  # list[dict] of records to verify read-only
     records_changed = Signal(object)  # int after a successful read, None when unknown
 
     def __init__(self, parent=None, *, load_on_init=True):
@@ -64,8 +65,9 @@ class InflightPage(QWidget):
         banner_layout = QVBoxLayout(banner)
         banner_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         banner_text = QLabel(
-            "未收到确认的媒体组可能已经送达。为避免重复发送，请先在 Telegram 核对整组文件。\n"
-            "整组已送达时选择「标记为已发送」，确认需要重发时选择「允许重新上传」。"
+            "未收到确认的媒体组可能已经送达。为避免重复发送，可先点「自动核对」由 Telegram 只读核实；\n"
+            "核实不出结果时再人工核对整组文件，选择「标记为已发送」或「允许重新上传」。\n"
+            "如需跳过只读核对并默认重发，可在「设置 → 高级选项」关闭“上传待核对时自动只读核对”。"
         )
         banner_text.setWordWrap(True)
         banner_text.setObjectName("mutedLabel")
@@ -143,12 +145,25 @@ class InflightPage(QWidget):
         self.not_sent_button.setObjectName("dangerButton")
         self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
 
+        self.auto_button = QPushButton("自动核对")
+        self.auto_button.setObjectName("secondaryButton")
+        self.auto_button.setEnabled(False)
+        self.auto_button.clicked.connect(self._request_auto_reconcile)
+
+        self.auto_all_button = QPushButton("自动核对全部")
+        self.auto_all_button.setObjectName("secondaryButton")
+        self.auto_all_button.setEnabled(False)
+        self.auto_all_button.clicked.connect(self._request_auto_reconcile_all)
+
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.detail_button)
+        buttons.addWidget(self.auto_button)
+        buttons.addWidget(self.auto_all_button)
         buttons.addStretch(1)
         buttons.addWidget(self.sent_button)
         buttons.addWidget(self.not_sent_button)
         layout.addLayout(buttons)
+        self._auto_busy = False
 
         self.table.itemSelectionChanged.connect(self._update_actions)
         self._update_actions()
@@ -245,14 +260,41 @@ class InflightPage(QWidget):
         self._review_blocked = blocked
         self._update_actions()
 
+    def set_auto_busy(self, busy: bool):
+        """Disable review actions while a read-only verification is running."""
+
+        self._auto_busy = bool(busy)
+        self._update_actions()
+
     def _update_actions(self):
-        record = None if getattr(self, "_review_blocked", False) else self._selected_record()
+        blocked = bool(getattr(self, "_review_blocked", False) or getattr(self, "_auto_busy", False))
+        record = None if blocked else self._selected_record()
         selected = self._selected_record()
         if hasattr(self, "detail_button"):
             self.detail_button.setEnabled(selected is not None)
         status = str(record.get("status", "")).upper() if record else ""
         self.sent_button.setEnabled(record is not None and status != "CORRUPT")
         self.not_sent_button.setEnabled(status in {"PREPARED", "SUBMITTED", "UNKNOWN"})
+        if hasattr(self, "auto_button"):
+            self.auto_button.setEnabled(record is not None and status != "CORRUPT")
+            self.auto_all_button.setEnabled(not blocked and bool(self.record_count))
+
+    def _request_auto_reconcile(self):
+        record = None if getattr(self, "_review_blocked", False) else self._selected_record()
+        if isinstance(record, dict):
+            self.auto_reconcile_requested.emit([record])
+
+    def _request_auto_reconcile_all(self):
+        if getattr(self, "_review_blocked", False) or getattr(self, "_auto_busy", False):
+            return
+        records = [
+            self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            for row in range(self.table.rowCount())
+            if self.table.item(row, 0) is not None
+        ]
+        records = [record for record in records if isinstance(record, dict)]
+        if records:
+            self.auto_reconcile_requested.emit(records)
 
     def _show_context_menu(self, pos):
         record = self._selected_record()

@@ -106,8 +106,12 @@ class SettingsPage(QWidget):
         self.upload_panel = UploadPanel(self, preferences=preferences)
         self.directory_panel = DirectoryTitlePanel(self, preferences=preferences, section="toc")
         self.title_panel = DirectoryTitlePanel(self, preferences=preferences, section="title")
-        self.download_options_panel = DownloadOptionsPanel(self, preferences=preferences)
-        self.forward_options_panel = ForwardOptionsPanel(self, preferences=preferences)
+        self.download_options_panel = DownloadOptionsPanel(
+            self, preferences=preferences, can_save=self.can_save,
+        )
+        self.forward_options_panel = ForwardOptionsPanel(
+            self, preferences=preferences, can_save=self.can_save,
+        )
         self.advanced_panel = AdvancedPanel(self)
         self.storage_panel = StoragePanel(self)
         self.env_panel = EnvironmentLicensePanel(self)
@@ -128,6 +132,8 @@ class SettingsPage(QWidget):
         for p in self.panels:
             self.stack.addWidget(p)
             p.dirty_changed.connect(self._on_dirty_changed)
+            if hasattr(p, "save_failed"):
+                p.save_failed.connect(lambda msg: self._set_status(msg, "danger"))
 
         right_layout.addWidget(self.stack, 1)
 

@@ -1,9 +1,50 @@
 """Scan preview model with stable item indexes and in-place status updates."""
 
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QFontMetrics
+from PySide6.QtWidgets import QStyleOptionViewItem, QStyledItemDelegate
 
 from .theme import status_color
+
+_UNSET = object()
+CHECK_COLUMN = 4
+PATH_COLUMN = 3
+
+
+def elide_path_keep_filename(text: str, metrics: QFontMetrics, max_width: int) -> str:
+    """Shorten a POSIX-style path so the trailing filename remains readable."""
+    value = str(text or "")
+    if max_width <= 0 or metrics.horizontalAdvance(value) <= max_width:
+        return value
+    prefix = "…/"
+    if "/" not in value:
+        return metrics.elidedText(value, Qt.TextElideMode.ElideMiddle, max_width)
+    parts = value.split("/")
+    name = parts[-1]
+    dirs = parts[:-1]
+    for keep in range(len(dirs), 0, -1):
+        candidate = prefix + "/".join(dirs[-keep:]) + "/" + name
+        if metrics.horizontalAdvance(candidate) <= max_width:
+            return candidate
+    candidate = prefix + name
+    if metrics.horizontalAdvance(candidate) <= max_width:
+        return candidate
+    available = max_width - metrics.horizontalAdvance(prefix)
+    if available <= 0:
+        return metrics.elidedText(value, Qt.TextElideMode.ElideRight, max_width)
+    return prefix + metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, available)
+
+
+class PathColumnDelegate(QStyledItemDelegate):
+    """Delegate that elides leading directories instead of the filename."""
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex):
+        super().initStyleOption(option, index)
+        if index.column() == PATH_COLUMN:
+            width = max(10, option.rect.width() - 8)
+            option.text = elide_path_keep_filename(
+                option.text, QFontMetrics(option.font), width,
+            )
 
 
 class PreviewRow:
@@ -17,6 +58,9 @@ class PreviewRow:
         "plan",
         "delivery_status",
         "excluded",
+        "key",
+        "checked",
+        "checkable",
     )
 
     def __init__(
@@ -27,6 +71,9 @@ class PreviewRow:
         plan=None,
         delivery_status: str = "",
         excluded: bool = False,
+        key: str = "",
+        checked: bool | None = True,
+        checkable: bool = True,
     ):
         self.children = []
         self.file_keys = ()
@@ -37,17 +84,24 @@ class PreviewRow:
         self.plan = plan
         self.delivery_status = str(delivery_status or (values[0] if values else ""))
         self.excluded = bool(excluded)
+        self.key = str(key)
+        # ``checked`` is tri-state for group / Album rows: None means partial.
+        self.checked = checked
+        self.checkable = bool(checkable)
         if parent is not None:
             parent.children.append(self)
 
 
 class PreviewTreeModel(QAbstractItemModel):
-    headers = ("状态", "日期 / 分组", "大小", "文件路径")
+    """Columns 0..3 map to ``PreviewRow.values[0..3]``; column 4 is the skip checkbox."""
 
-    def __init__(self, load_files, parent=None):
+    headers = ("状态", "日期 / 分组", "大小", "文件路径", "选择")
+
+    def __init__(self, load_files, parent=None, *, on_check_toggle=None):
         super().__init__(parent)
         self.root = PreviewRow()
         self._load_files = load_files
+        self._on_check_toggle = on_check_toggle
         self.group_title_font: QFont | None = None
 
     def set_root(self, root=None):
@@ -95,29 +149,60 @@ class PreviewTreeModel(QAbstractItemModel):
                 return self.createIndex(parent.position, 0, parent)
         return QModelIndex()
 
+    @staticmethod
+    def _check_state(row: PreviewRow):
+        if row.checked is None:
+            return Qt.CheckState.PartiallyChecked
+        return Qt.CheckState.Checked if row.checked else Qt.CheckState.Unchecked
+
+    def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if index.column() == CHECK_COLUMN and self.row(index).checkable:
+            flags |= Qt.ItemFlag.ItemIsUserCheckable
+        return flags
+
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
         row = self.row(index)
+        col = index.column()
+        if col == CHECK_COLUMN:
+            if role == Qt.ItemDataRole.CheckStateRole:
+                return self._check_state(row)
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return "勾选纳入上传，取消勾选跳过该文件"
+            return None
         if role == Qt.ItemDataRole.DisplayRole:
-            return row.values[index.column()]
+            return row.values[col]
         if role == Qt.ItemDataRole.ToolTipRole:
-            return row.tooltips.get(index.column())
-        if role == Qt.ItemDataRole.ForegroundRole and index.column() == 0:
+            return row.tooltips.get(col)
+        if role == Qt.ItemDataRole.ForegroundRole and col == 0:
             label = str(row.values[0] or "")
             if label and label != "分组":
                 return QColor(status_color(label))
         if role == Qt.ItemDataRole.FontRole and (
-            (row.values[0] == "分组" and index.column() in (0, 1))
-            or (row.plan is not None and index.column() in (0, 1))
+            (row.values[0] == "分组" and col in (0, 1))
+            or (row.plan is not None and col in (0, 1))
         ):
             font = QFont(self.group_title_font) if self.group_title_font is not None else QFont()
             if row.values[0] == "分组":
                 font.setBold(True)
             return font
-        if role == Qt.ItemDataRole.UserRole and index.column() == 0:
+        if role == Qt.ItemDataRole.UserRole and col == 0:
             return row.plan
         return None
+
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
+        if role != Qt.ItemDataRole.CheckStateRole or index.column() != CHECK_COLUMN:
+            return False
+        row = self.row(index)
+        if not row.checkable or self._on_check_toggle is None:
+            return False
+        checked = value in (Qt.CheckState.Checked, Qt.CheckState.Checked.value, True, 1)
+        self._on_check_toggle(row, checked)
+        return True
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
@@ -132,6 +217,8 @@ class PreviewTreeModel(QAbstractItemModel):
         tooltips=None,
         delivery_status=None,
         excluded=None,
+        checked=_UNSET,
+        checkable=_UNSET,
     ):
         changed = set()
         roles = []
@@ -139,11 +226,19 @@ class PreviewTreeModel(QAbstractItemModel):
             row.delivery_status = str(delivery_status)
         if excluded is not None:
             row.excluded = bool(excluded)
+        if checked is not _UNSET and row.checked != checked:
+            row.checked = checked
+            changed.add(CHECK_COLUMN)
+            roles.append(Qt.ItemDataRole.CheckStateRole)
+        if checkable is not _UNSET and row.checkable != bool(checkable):
+            row.checkable = bool(checkable)
+            changed.add(CHECK_COLUMN)
+            roles.append(Qt.ItemFlag.ItemIsUserCheckable)
         for column, value in (text or {}).items():
             if row.values[column] != value:
                 row.values[column] = value
                 changed.add(column)
-        if changed:
+        if changed and Qt.ItemDataRole.DisplayRole not in roles:
             roles.append(Qt.ItemDataRole.DisplayRole)
         changed_tooltips = set()
         for column, value in (tooltips or {}).items():
@@ -153,9 +248,10 @@ class PreviewTreeModel(QAbstractItemModel):
         if changed_tooltips:
             roles.append(Qt.ItemDataRole.ToolTipRole)
             changed.update(changed_tooltips)
-        if changed:
-            self.dataChanged.emit(self.createIndex(row.position, min(changed), row),
-                                  self.createIndex(row.position, max(changed), row), roles)
+        if not changed and not roles:
+            return
+        self.dataChanged.emit(self.createIndex(row.position, min(changed), row),
+                              self.createIndex(row.position, max(changed), row), roles)
 
 
 class PreviewTreeFilter(QSortFilterProxyModel):

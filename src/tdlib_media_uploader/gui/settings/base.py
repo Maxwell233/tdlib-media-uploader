@@ -22,7 +22,6 @@ from ..components.primitives import Panel
 class SettingsPanel(QWidget):
     """Abstract base class for inline configuration panels."""
 
-    changed = Signal()
     dirty_changed = Signal(bool)
 
     def __init__(self, parent=None):
@@ -66,7 +65,6 @@ class SettingsPanel(QWidget):
         if self._dirty != dirty:
             self._dirty = dirty
             self.dirty_changed.emit(dirty)
-        self.changed.emit()
 
     def mark_clean(self):
         if self._dirty:

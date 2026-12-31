@@ -43,6 +43,7 @@ from ...telegram.titles import (
     TitleGroup,
     TitleItem,
     TitleOptions,
+    clean_original_caption,
     format_title_caption,
     summarize_edit_result,
     title_base_label,
@@ -59,13 +60,15 @@ from ..icons import get_svg_icon
 from ..theme import SPACE
 
 _GROUP_ROLE = int(Qt.ItemDataRole.UserRole)
+_ORIGINAL_ROLE = _GROUP_ROLE + 8
 _EMPTY_HINT = "选择频道、超级群或话题后点击“读取媒体并生成标题”，这里会列出 Album 1、Album 2… 与对应文件名。"
 _INITIAL_HINT = "请选择来源频道或超级群，然后点击“读取媒体并生成标题”。"
 _TITLE_PREVIEW_ITEMS = (
-    TitleItem(1, "messageVideo", "旅行01.mp4"),
+    TitleItem(1, "messageVideo", "旅行01.mp4", caption="旅行实拍 · 原说明"),
     TitleItem(2, "messageVideo", "旅行02.mp4"),
     TitleItem(3, "messagePhoto", "@image#1:Clipboard_Screenshot.png"),
 )
+_TITLE_PREVIEW_ORIGINAL = _TITLE_PREVIEW_ITEMS[0].caption
 
 
 def _target_key(target: dict | None) -> str:
@@ -291,6 +294,13 @@ class TitlePage(QWidget):
         files_box = QVBoxLayout(files_frame)
         files_box.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
         files_box.setSpacing(SPACE["xs"])
+        self.keep_original_check = QCheckBox("保留原标题")
+        self.keep_original_check.setChecked(False)
+        self.keep_original_check.setToolTip(
+            "开启后保留该组原有的消息说明文字，位置在新标题下方、文件名上方"
+        )
+        files_box.addWidget(self.keep_original_check)
+
         self.filenames_check = QCheckBox("包含文件名")
         self.filenames_check.setChecked(True)
         self.filenames_check.setToolTip(
@@ -314,7 +324,8 @@ class TitlePage(QWidget):
         options_box_layout.addWidget(files_frame)
 
         for check in (
-            self.group_title_check, self.filenames_check, self.numbered_check,
+            self.group_title_check, self.keep_original_check,
+            self.filenames_check, self.numbered_check,
             self.numbering_enabled_check,
         ):
             check.toggled.connect(self._options_changed)
@@ -345,7 +356,7 @@ class TitlePage(QWidget):
         self.scan_bar.changed.connect(self._scan_scope_changed)
         self.extract_button = QPushButton("读取媒体并生成标题")
         self.extract_button.setObjectName("primaryButton")
-        self.extract_button.setIcon(get_svg_icon("edit", 13, 13))
+        self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         self.extract_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.extract_button.clicked.connect(self._request_extract)
         self.step1_status = ElidedLabel(_INITIAL_HINT)
@@ -418,7 +429,7 @@ class TitlePage(QWidget):
         self.titles_tree.setItemDelegateForColumn(
             3, CaptionRichDelegate(
                 lambda: (self.group_style_row.styles(), self.filename_style_row.styles()),
-                self.titles_tree,
+                self.titles_tree, middle_role=_ORIGINAL_ROLE,
             ),
         )
         self.titles_tree.itemChanged.connect(self._item_changed)
@@ -476,6 +487,7 @@ class TitlePage(QWidget):
 
     def _build_apply_panel(self) -> Panel:
         panel = Panel("", padding=(SPACE["xs"], SPACE["sm"], SPACE["xs"], SPACE["sm"]))
+        panel.body.setSpacing(SPACE["xs"])
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(SPACE["xs"])
@@ -492,10 +504,13 @@ class TitlePage(QWidget):
         self.apply_button.setToolTip(note)
         self.apply_status = ElidedLabel("读取并生成标题后，在这里预览、修改并确认写回 Telegram。")
         self.apply_status.setObjectName("mutedLabel")
+        self.apply_status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.apply_status.setFixedHeight(32)
         self.apply_status.setToolTip(note)
+        row.addStretch(1)
         row.addWidget(self.apply_button)
-        row.addWidget(self.apply_status, 1)
         panel.body.addLayout(row)
+        panel.body.addWidget(self.apply_status)
         return panel
 
     # -- helpers -------------------------------------------------------
@@ -516,9 +531,17 @@ class TitlePage(QWidget):
             include_filenames=self.filenames_check.isChecked(),
             numbered=self.numbered_check.isChecked(),
             numbering_enabled=self.numbering_enabled_check.isChecked(),
+            keep_original_caption=self.keep_original_check.isChecked(),
             prefix=self.prefix_edit.text(),
             start=int(self.start_spin.value()),
         ).normalized()
+
+    def _middle_caption(self, group: TitleGroup) -> str:
+        """Return the preserved original caption when it appears in the new caption."""
+        if not self.title_options().keep_original_caption:
+            return ""
+        original = clean_original_caption(group.original_caption)
+        return original if original and original in str(group.caption or "") else ""
 
     def apply_preferences(self, data: Any = None):
         """Load saved title rules, numbering and read limit into the page."""
@@ -566,6 +589,7 @@ class TitlePage(QWidget):
 
     def _refresh_options_preview(self):
         options = self.title_options()
+        original = clean_original_caption(_TITLE_PREVIEW_ORIGINAL) if options.keep_original_caption else ""
         caption = format_title_caption(
             options.start,
             _TITLE_PREVIEW_ITEMS,
@@ -573,14 +597,18 @@ class TitlePage(QWidget):
             include_filenames=options.include_filenames,
             numbered=options.numbered,
             numbering_enabled=options.numbering_enabled,
+            keep_original_caption=options.keep_original_caption,
+            original_caption=original,
             prefix=options.prefix,
         )
+        middle = original if original and original in caption else ""
         sample = caption_html(
             caption,
             self.group_style_row.styles(),
             self.filename_style_row.styles(),
             split_mode="first_line",
             line_separator=" ／ ",
+            middle_text=middle,
         )
         self.options_preview_label.setTextFormat(Qt.TextFormat.RichText)
         self.options_preview_label.setText(f"实时预览：{sample}" if sample else "实时预览：（空标题）")
@@ -592,6 +620,8 @@ class TitlePage(QWidget):
         parts = [f"{options.prefix} {options.start} 起" if options.numbering_enabled else "标题编号已关闭"]
         if options.include_title:
             parts.append("显示组标题")
+        if options.keep_original_caption:
+            parts.append("保留原标题")
         if options.include_filenames:
             parts.append("包含文件名")
         if options.numbered:
@@ -624,6 +654,7 @@ class TitlePage(QWidget):
         self._updating_options = True
         try:
             self.group_title_check.setChecked(options.include_title)
+            self.keep_original_check.setChecked(options.keep_original_caption)
             self.filenames_check.setChecked(options.include_filenames)
             self.numbered_check.setChecked(options.numbered)
             self.numbering_enabled_check.setChecked(options.numbering_enabled)
@@ -661,6 +692,7 @@ class TitlePage(QWidget):
         self._updating_options = True
         try:
             self.group_title_check.setChecked(True)
+            self.keep_original_check.setChecked(False)
             self.filenames_check.setChecked(True)
             self.numbered_check.setChecked(True)
             self.numbering_enabled_check.setChecked(True)
@@ -719,6 +751,8 @@ class TitlePage(QWidget):
             include_title=options.include_title,
             include_filenames=options.include_filenames, numbered=options.numbered,
             numbering_enabled=options.numbering_enabled,
+            keep_original_caption=options.keep_original_caption,
+            original_caption=group.original_caption,
             prefix=options.prefix, limit=self.caption_limit,
         )
 
@@ -1021,6 +1055,7 @@ class TitlePage(QWidget):
                 kind_text = {"image": "图片相册", "video": "视频相册"}.get(group.kind, "混合相册")
                 item.setToolTip(0, f"{label} · {kind_text} · 首条消息 {group.leader_id}")
                 item.setToolTip(1, f"共 {group.count} 个媒体文件")
+                item.setData(3, _ORIGINAL_ROLE, self._middle_caption(group))
                 item.setToolTip(2, group.original_caption or "当前没有标题")
                 item.setToolTip(3, group.caption or "新标题为空（写回后清空标题）")
                 for index, media in enumerate(group.items, 1):
@@ -1056,6 +1091,7 @@ class TitlePage(QWidget):
                 item.setToolTip(0, f"{label} · 首条消息 {group.leader_id}")
                 item.setText(2, _first_line(group.original_caption) or "（无标题）")
                 item.setText(3, _first_line(group.caption) or "（空标题）")
+                item.setData(3, _ORIGINAL_ROLE, self._middle_caption(group))
                 item.setToolTip(2, group.original_caption or "当前没有标题")
                 item.setToolTip(3, group.caption or "新标题为空（写回后清空标题）")
         finally:
@@ -1380,7 +1416,7 @@ class TitlePage(QWidget):
     def refresh_theme(self):
         self.pick_channel_button.setIcon(get_svg_icon("search", 12, 12))
         self.pick_group_button.setIcon(get_svg_icon("search", 12, 12))
-        self.extract_button.setIcon(get_svg_icon("edit", 13, 13))
+        self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         self.apply_button.setIcon(get_svg_icon("telegram", 13, 13))
         self.stop_button.setIcon(get_svg_icon("stop", 12, 12))
         self.empty_state.refresh_theme()

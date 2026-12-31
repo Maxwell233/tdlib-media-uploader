@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from pathlib import Path
+
 from ..config import paths as runtime_paths
 from ..config.paths import check_media_source
 from . import config_service
@@ -10,7 +13,16 @@ from .models import scan_result as preview_result
 from .tools import require_kind
 
 
-def scan_result(kind: str, progress_callback=None, cancel_event=None, *, config=None, source_root=None, target=None) -> dict:
+def scan_result(
+    kind: str,
+    progress_callback=None,
+    cancel_event=None,
+    *,
+    config=None,
+    source_root=None,
+    target=None,
+    selected_files: Sequence[Path | str] | None = None,
+) -> dict:
     """Scan the configured source and render its Album plans."""
     kind = require_kind(kind)
     if config is None:
@@ -30,5 +42,6 @@ def scan_result(kind: str, progress_callback=None, cancel_event=None, *, config=
         progress_callback=progress_callback,
         config=config,
         runtime_paths=runtime_paths,
+        selected_files=selected_files,
     )
     return preview_result(bundle, cancel_event=cancel_event)

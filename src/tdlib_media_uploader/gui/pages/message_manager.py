@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 from ...core.identity import canonical_target
 from ...telegram.title_history import TitleHistoryEntry
 from ..components.history_table import stretch_history_columns, style_history_table
-from ..components.primitives import ElidedLabel, PageHeader, Panel
+from ..components.primitives import ElidedLabel, EmptyState, MetricTile, PageHeader, Panel
 from ..components.scan_scope import ScanScopeBar
 from ..source_names import source_display_ids, source_display_name
 from ..icons import get_svg_icon
@@ -74,6 +74,7 @@ class MessageManagerPage(QWidget):
     download_stop_requested = Signal()
     forward_requested = Signal()
     forward_stop_requested = Signal()
+    forward_checkpoint_reset_requested = Signal()
 
     TABS = (
         ("title", "视频标题管理", "title"),
@@ -87,7 +88,7 @@ class MessageManagerPage(QWidget):
         "title": "读取已发媒体消息，生成 Album 标题并在线写回。",
         "toc": "提取每组标题与消息链接，汇总成带超链接的目录消息。",
         "download": "读取来源中的媒体文件，按类型勾选并下载到本地目录。",
-        "forward": "读取来源消息，按原样转发或作为副本发送到目标。",
+        "forward": "读取来源消息，按含来源 / 去引用普通转发或合并转发发送到目标。",
         "history": "查看本地目录与标题操作历史，可勾选并回退标题写回。",
     }
 
@@ -108,6 +109,7 @@ class MessageManagerPage(QWidget):
         self._resolve_names = resolve_names
         self._resolved_names: dict[str, dict[str, str]] = {}
         self._syncing = False
+        self._forward_checkpoint_seen = 0
         self._current_tab = "toc"
         self._history_entries: list[TitleHistoryEntry] = []
         self._build_ui()
@@ -148,6 +150,15 @@ class MessageManagerPage(QWidget):
             preview_panel = getattr(page, "preview_panel", None)
             if preview_panel is not None and hasattr(preview_panel, "title_label"):
                 preview_panel.title_label.hide()
+            # Embedded title/directory pages hide their own header; remove the
+            # leftover top margin so every tab's preview card starts at the same
+            # y directly below the segmented tab bar.
+            scroll = getattr(page, "scroll", None)
+            scroll_widget = scroll.widget() if hasattr(scroll, "widget") else None
+            if scroll_widget is not None and scroll_widget.layout() is not None:
+                scroll_widget.layout().setContentsMargins(
+                    SPACE["xl"], 0, SPACE["xl"], SPACE["xs"]
+                )
             empty_state = getattr(page, "empty_state", None)
             if empty_state is not None:
                 # Keep the embedded empty state vertically centered in the
@@ -175,6 +186,11 @@ class MessageManagerPage(QWidget):
         self.source_name_label = ElidedLabel("未选择来源")
         self.source_name_label.setObjectName("sectionTitle")
         self.source_name_label.setContentsMargins(0, 0, 0, 0)
+        self.source_name_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.source_name_label.setMinimumWidth(120)
+        self.source_ids_label = QLabel()
+        self.source_ids_label.setObjectName("mutedLabel")
+        self.source_ids_label.hide()
         self.pick_source_button = QPushButton("选择来源…")
         self.pick_source_button.setObjectName("secondaryButton")
         self.pick_source_button.setIcon(get_svg_icon("search", 12, 12))
@@ -182,22 +198,21 @@ class MessageManagerPage(QWidget):
         self.pick_source_button.setToolTip("与上传目标相同的选择方式：在线搜索、常用/最近目标或手动填写 ID")
         self.pick_source_button.clicked.connect(self._shared_pick_clicked)
         source_row.addWidget(source_lbl)
-        source_row.addWidget(self.source_name_label, 1)
+        source_row.addWidget(self.source_name_label)
+        source_row.addWidget(self.source_ids_label)
+        source_row.addStretch(1)
         source_row.addWidget(self.pick_source_button)
         scan_card.body.addLayout(source_row)
-
-        self.source_ids_label = ElidedLabel()
-        self.source_ids_label.setObjectName("monoLabel")
-        self.source_ids_label.setContentsMargins(92 + SPACE["xs"], 0, 0, 0)
-        scan_card.body.addWidget(self.source_ids_label)
 
         self.scan_bar = ScanScopeBar()
         self.scan_bar.setToolTip("全部扫描 / 按日期范围 / 最近 N 条消息或 N 组媒体")
         self.extract_button = QPushButton("提取分组与链接")
         self.extract_button.setObjectName("primaryButton")
-        self.extract_button.setIcon(get_svg_icon("edit", 13, 13))
+        self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         self.extract_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.extract_button.clicked.connect(self._extract_clicked)
+        self.extract_button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.extract_button.customContextMenuRequested.connect(self._scan_context_menu)
         self.options_toggle = QPushButton("参数设置")
         self.options_toggle.setObjectName("secondaryButton")
         self.options_toggle.setIcon(get_svg_icon("sliders", 12, 12))
@@ -266,23 +281,33 @@ class MessageManagerPage(QWidget):
         self.forward_page.busy_changed.connect(lambda busy: self._on_page_busy("forward", busy))
 
     def _build_history_widget(self) -> QWidget:
-        """Compact operation-history table matching the reference style."""
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 0, 0, 0)
+        """Compact operation-history card matching the title management style."""
+        wrapper = QWidget()
+        outer = QVBoxLayout(wrapper)
+        outer.setContentsMargins(SPACE["xl"], 0, SPACE["xl"], SPACE["sm"])
+        outer.setSpacing(0)
+
+        host = Panel("", padding=(SPACE["sm"], SPACE["sm"], SPACE["sm"], SPACE["sm"]))
+        layout = host.body
         layout.setSpacing(SPACE["xs"])
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(SPACE["xs"])
-        self.history_status = QLabel("勾选未回退的标题写回记录，可一键恢复写回前的标题。")
+        self.chip_history_total = MetricTile("总记录", compact=True)
+        self.chip_history_open = MetricTile("可回退", compact=True)
+        self.chip_history_done = MetricTile("已回退", compact=True)
+        for tile in (self.chip_history_total, self.chip_history_open, self.chip_history_done):
+            head.addWidget(tile)
+        head.addSpacing(SPACE["xs"])
+        self.history_status = ElidedLabel("勾选未回退的标题写回记录，可一键恢复写回前的标题。")
         self.history_status.setObjectName("mutedLabel")
         self.btn_history_refresh = QPushButton("刷新")
-        self.btn_history_refresh.setObjectName("secondaryButton")
+        self.btn_history_refresh.setObjectName("compactButton")
         self.btn_history_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_history_refresh.clicked.connect(self.history_requested.emit)
         self.btn_history_revert = QPushButton("回退所选")
-        self.btn_history_revert.setObjectName("primaryButton")
+        self.btn_history_revert.setObjectName("compactButton")
         self.btn_history_revert.setEnabled(False)
         self.btn_history_revert.clicked.connect(self._revert_selected_history)
         head.addWidget(self.history_status, 1)
@@ -295,8 +320,22 @@ class MessageManagerPage(QWidget):
         style_history_table(self.history_table)
         stretch_history_columns(self.history_table, fixed={0: 42, 1: 96, 4: 76})
         self.history_table.itemChanged.connect(self._on_history_item_changed)
-        layout.addWidget(self.history_table, 1)
-        return host
+
+        self.history_empty = EmptyState(
+            "history", "还没有标题写回记录",
+            "完成一次标题写回后，这里会列出原始标题与新标题，可勾选并一键回退。",
+            compact=True,
+        )
+        self.history_empty.setMaximumHeight(16777215)
+        self.history_empty.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.history_empty.layout().setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.history_stack = QStackedWidget()
+        self.history_stack.addWidget(self.history_empty)
+        self.history_stack.addWidget(self.history_table)
+        self.history_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        layout.addWidget(self.history_stack, 1)
+        outer.addWidget(host, 1)
+        return wrapper
 
     def set_history_entries(self, entries: Sequence[TitleHistoryEntry]):
         """Populate the inline history table from local title write-back records."""
@@ -323,8 +362,19 @@ class MessageManagerPage(QWidget):
                 if item is not None:
                     item.setData(_HISTORY_ENTRY_ROLE, entry.id)
         self.history_table.blockSignals(False)
+        self.history_stack.setCurrentWidget(
+            self.history_table if self._history_entries else self.history_empty
+        )
         self.history_status.setText(
             f"本地共 {len(self._history_entries)} 条标题写回记录，勾选未回退项即可恢复原标题。"
+            if self._history_entries else "勾选未回退的标题写回记录，可一键恢复写回前的标题。"
+        )
+        self.chip_history_total.set_value(str(len(self._history_entries)))
+        self.chip_history_open.set_value(
+            str(sum(1 for entry in self._history_entries if not entry.reverted))
+        )
+        self.chip_history_done.set_value(
+            str(sum(1 for entry in self._history_entries if entry.reverted))
         )
         self._on_history_item_changed()
 
@@ -426,9 +476,10 @@ class MessageManagerPage(QWidget):
                     other._source_changed()
         finally:
             self._syncing = False
-            reset = getattr(self.download_page, "reset_source_info", None)
-            if callable(reset):
-                reset()
+            for page in (self.download_page, self.forward_page):
+                reset = getattr(page, "reset_source_info", None)
+                if callable(reset):
+                    reset()
 
     def _source_names_for(self, target: dict, key: str) -> dict[str, str]:
         names: dict[str, str] = {}
@@ -455,15 +506,20 @@ class MessageManagerPage(QWidget):
         target = self.source_combo.currentData()
         if not isinstance(target, dict) or not target.get("chat_id"):
             self.source_name_label.setText("未选择来源")
+            self.source_name_label.setToolTip("")
             self.source_ids_label.setText("")
+            self.source_ids_label.hide()
             return
         key = _target_key(target)
         names = self._source_names_for(target, key)
         display = source_display_name(target, names)
         ids = source_display_ids(target)
+        compact = f"· {target['chat_id']}"
         self.source_name_label.setText(display)
         self.source_name_label.setToolTip(f"{display}\n{ids}" if ids else display)
-        self.source_ids_label.setText(ids)
+        self.source_ids_label.setText(compact)
+        self.source_ids_label.setToolTip(ids)
+        self.source_ids_label.show()
 
     def _shared_source_changed(self, *_args):
         if self._syncing:
@@ -538,6 +594,35 @@ class MessageManagerPage(QWidget):
         target = self.source_combo.currentData()
         mode = "channel" if isinstance(target, dict) and target.get("target_mode") == "channel" else "forum_topic"
         self.pick_source_requested.emit(mode)
+
+    def set_forward_checkpoint_seen(self, raw_seen: int) -> None:
+        """Reflect a saved forward-scan checkpoint on the shared scan button."""
+        self._forward_checkpoint_seen = max(0, int(raw_seen or 0))
+        self._refresh_forward_scan_label()
+
+    def _refresh_forward_scan_label(self) -> None:
+        if self.current_tab() != "forward":
+            return
+        if self._forward_checkpoint_seen > 0:
+            self.extract_button.setText("从断点继续读取")
+            self.extract_button.setToolTip(
+                f"从上次中断处继续读取（已扫描 {self._forward_checkpoint_seen} 条）；"
+                "右键菜单可放弃断点并从头读取。"
+            )
+        else:
+            self.extract_button.setText("读取消息列表")
+            self.extract_button.setToolTip("")
+
+    def _scan_context_menu(self, position):
+        if self.current_tab() != "forward" or self._forward_checkpoint_seen <= 0:
+            return
+        from PySide6.QtWidgets import QMenu  # noqa: PLC0415
+
+        menu = QMenu(self)
+        action = menu.addAction("放弃扫描断点，从头读取")
+        chosen = menu.exec(self.extract_button.mapToGlobal(position))
+        if chosen is action:
+            self.forward_checkpoint_reset_requested.emit()
 
     def _extract_clicked(self):
         tab = self.current_tab()
@@ -618,6 +703,7 @@ class MessageManagerPage(QWidget):
             self._sync_shared_scan(page)
         self.scan_status.setText(page.step1_status.text())
         self._on_page_busy(tab, bool(getattr(page, "_busy", False)))
+        self._refresh_forward_scan_label()
 
     def current_tab(self) -> str:
         return self._current_tab
@@ -641,6 +727,8 @@ class MessageManagerPage(QWidget):
 
     def refresh_theme(self):
         """Refresh embedded glyphs on theme switch."""
+        self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         for page in (self.title_page, self.toc_page, self.download_page, self.forward_page):
             if hasattr(page, "refresh_theme"):
                 page.refresh_theme()
+        self.history_empty.refresh_theme()

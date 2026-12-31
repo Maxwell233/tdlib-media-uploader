@@ -24,24 +24,34 @@ class DownloadOptionsPanel(SettingsPanel):
 
     options_changed = Signal()
     open_directory_requested = Signal()
+    save_failed = Signal(str)
 
-    def __init__(self, parent=None, *, preferences=None):
+    def __init__(self, parent=None, *, preferences=None, can_save=None):
         super().__init__(parent)
         self.preferences = preferences
+        self.can_save = can_save or (lambda: True)
         self._loading = False
         self._build_ui()
         self.load()
 
-    def _persist(self):
+    def _persist(self) -> bool:
         if self._loading or self.preferences is None:
-            return
-        self.preferences.save_download_options({
+            return False
+        if not self.can_save():
+            self.save_failed.emit("任务运行中，暂时不能修改界面偏好")
+            self.load()
+            return False
+        ok = bool(self.preferences.save_download_options({
             "directory": self.directory(),
             "by_album": self.by_album_check.isChecked(),
             "skip_existing": self.skip_existing_check.isChecked(),
             "types": ",".join(self.selected_types()),
-        })
-        self.options_changed.emit()
+        }))
+        if not ok:
+            self.save_failed.emit("无法写入下载偏好（ui_preferences.json），请检查文件权限")
+        else:
+            self.options_changed.emit()
+        return ok
 
     def _build_ui(self):
         card, body = self.create_card("媒体文件与保存设置")
@@ -143,8 +153,7 @@ class DownloadOptionsPanel(SettingsPanel):
         return {}
 
     def save_preferences(self) -> bool:
-        self._persist()
-        return True
+        return self._persist()
 
     def _set_all_types(self, checked: bool):
         self._loading = True

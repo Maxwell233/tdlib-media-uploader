@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.caption_style import caption_html
-from ...telegram.titles import TitleItem, TitleOptions, format_title_caption
+from ...telegram.titles import TitleItem, TitleOptions, clean_original_caption, format_title_caption
 from ...telegram.toc import GROUPINGS, LAYOUT_MODES, SOURCE_MODES, TIME_MODES, TocFormatOptions
 from ..components.caption_styles import CaptionStyleRow
 from ..components.primitives import RoundedSpinBox
@@ -19,10 +19,11 @@ from ..theme import SPACE
 from .base import SettingsPanel
 
 _TITLE_PREVIEW_ITEMS = (
-    TitleItem(1, "messageVideo", "旅行01.mp4"),
+    TitleItem(1, "messageVideo", "旅行01.mp4", caption="旅行实拍 · 原说明"),
     TitleItem(2, "messageVideo", "旅行02.mp4"),
     TitleItem(3, "messagePhoto", "@image#1:Clipboard_Screenshot.png"),
 )
+_TITLE_PREVIEW_ORIGINAL = _TITLE_PREVIEW_ITEMS[0].caption
 
 
 class DirectoryTitlePanel(SettingsPanel):
@@ -67,6 +68,8 @@ class DirectoryTitlePanel(SettingsPanel):
         """Render a live caption sample matching Telegram's native text styles."""
         if not hasattr(self, "title_preview_label"):
             return
+        keep_original = self.title_keep_original_check.isChecked()
+        original = clean_original_caption(_TITLE_PREVIEW_ORIGINAL) if keep_original else ""
         caption = format_title_caption(
             int(self.title_start_spin.value()),
             _TITLE_PREVIEW_ITEMS,
@@ -74,14 +77,18 @@ class DirectoryTitlePanel(SettingsPanel):
             include_filenames=self.title_filenames_check.isChecked(),
             numbered=self.title_numbered_check.isChecked(),
             numbering_enabled=self.title_numbering_enabled_check.isChecked(),
+            keep_original_caption=keep_original,
+            original_caption=original,
             prefix=self.title_prefix_edit.text(),
         )
+        middle = original if original and original in caption else ""
         sample = caption_html(
             caption,
             self.group_style_row.styles(),
             self.filename_style_row.styles(),
             split_mode="first_line",
             line_separator=" ／ ",
+            middle_text=middle,
         )
         self.title_preview_label.setTextFormat(Qt.TextFormat.RichText)
         self.title_preview_label.setText(f"实时预览：{sample}" if sample else "实时预览：（空标题）")
@@ -245,6 +252,12 @@ class DirectoryTitlePanel(SettingsPanel):
             files_box = QVBoxLayout(files_frame)
             files_box.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
             files_box.setSpacing(SPACE["xs"])
+            self.title_keep_original_check = QCheckBox("保留原标题")
+            self.title_keep_original_check.setToolTip(
+                "开启后保留该组原有的消息说明文字，位置在新标题下方、文件名上方；原标题不套用样式"
+            )
+            files_box.addWidget(self.title_keep_original_check)
+
             self.title_filenames_check = QCheckBox("包含文件名")
             self.title_filenames_check.setToolTip("开启时在组标题下方逐行列出组内媒体文件名")
             files_box.addWidget(self.title_filenames_check)
@@ -290,6 +303,7 @@ class DirectoryTitlePanel(SettingsPanel):
             (getattr(self, "toc_index_check", None), "toggled"),
             (getattr(self, "toc_layout_combo", None), "currentIndexChanged"),
             (getattr(self, "title_group_check", None), "toggled"),
+            (getattr(self, "title_keep_original_check", None), "toggled"),
             (getattr(self, "title_filenames_check", None), "toggled"),
             (getattr(self, "title_numbered_check", None), "toggled"),
             (getattr(self, "title_numbering_enabled_check", None), "toggled"),
@@ -434,6 +448,7 @@ class DirectoryTitlePanel(SettingsPanel):
 
             if hasattr(self, "title_group_check"):
                 self.title_group_check.setChecked(title.include_title)
+                self.title_keep_original_check.setChecked(title.keep_original_caption)
                 self.title_filenames_check.setChecked(title.include_filenames)
                 self.title_numbered_check.setChecked(title.numbered)
                 self.title_numbering_enabled_check.setChecked(title.numbering_enabled)
@@ -481,6 +496,7 @@ class DirectoryTitlePanel(SettingsPanel):
         return {
             **TitleOptions(
                 include_title=self.title_group_check.isChecked(),
+                keep_original_caption=self.title_keep_original_check.isChecked(),
                 include_filenames=self.title_filenames_check.isChecked(),
                 numbered=self.title_numbered_check.isChecked(),
                 numbering_enabled=self.title_numbering_enabled_check.isChecked(),
@@ -537,6 +553,7 @@ class DirectoryTitlePanel(SettingsPanel):
         try:
             defaults = TitleOptions()
             self.title_group_check.setChecked(defaults.include_title)
+            self.title_keep_original_check.setChecked(defaults.keep_original_caption)
             self.title_filenames_check.setChecked(defaults.include_filenames)
             self.title_numbered_check.setChecked(defaults.numbered)
             self.title_numbering_enabled_check.setChecked(defaults.numbering_enabled)

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTreeWidget,
@@ -245,7 +246,7 @@ class TocPage(QWidget):
         self.scan_bar.changed.connect(self._scan_scope_changed)
         self.extract_button = QPushButton("提取分组与链接")
         self.extract_button.setObjectName("primaryButton")
-        self.extract_button.setIcon(get_svg_icon("toc", 13, 13))
+        self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         self.extract_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.extract_button.clicked.connect(self._request_extract)
         self.step1_status = ElidedLabel(_INITIAL_HINT)
@@ -354,17 +355,20 @@ class TocPage(QWidget):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(SPACE["xs"])
+        self.chip_groups = MetricTile("分组", compact=True)
+        self.chip_selected = MetricTile("已选条目", compact=True)
+        self.chip_pages = MetricTile("预计消息", compact=True)
+        for tile in (self.chip_groups, self.chip_selected, self.chip_pages):
+            top.addWidget(tile)
+        top.addSpacing(SPACE["xs"])
         title_label = QLabel("目录标题")
         title_label.setObjectName("mutedLabel")
         self.title_edit = QLineEdit(TOC_TITLE_DEFAULT)
         self.title_edit.setMaxLength(80)
-        self.title_edit.setFixedWidth(220)
+        self.title_edit.setFixedWidth(180)
         self.title_edit.setPlaceholderText("目录消息首行标题，例如：📑 目录")
         self.title_edit.setToolTip("作为目录消息的标题行；可在发送前随时修改，预览会同步更新")
         self.title_edit.textChanged.connect(lambda _text: self._recompose())
-        self.chip_groups = MetricTile("分组", compact=True)
-        self.chip_selected = MetricTile("已选条目", compact=True)
-        self.chip_pages = MetricTile("预计消息", compact=True)
         self.select_all_button = QPushButton("全选")
         self.select_all_button.setObjectName("compactButton")
         self.select_all_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -380,9 +384,10 @@ class TocPage(QWidget):
         self.preview_button.clicked.connect(self._preview_toc)
         top.addWidget(title_label)
         top.addWidget(self.title_edit)
-        for tile in (self.chip_groups, self.chip_selected, self.chip_pages):
-            top.addWidget(tile)
-        top.addStretch(1)
+        top.addSpacing(SPACE["xs"])
+        hint = ElidedLabel("勾选目录条目并预览内容后，在下方选择发送目标。")
+        hint.setObjectName("mutedLabel")
+        top.addWidget(hint, 1)
         top.addWidget(self.select_all_button)
         top.addWidget(self.select_none_button)
         top.addWidget(self.preview_button)
@@ -461,19 +466,6 @@ class TocPage(QWidget):
             "更新现有目录：原地编辑已有的目录消息，不产生新消息。"
         )
         self.publish_mode_combo.currentIndexChanged.connect(self._publish_mode_changed)
-        self.update_ids_edit = QLineEdit()
-        self.update_ids_edit.setPlaceholderText("填写现有目录消息链接或消息 ID，多条用逗号分隔")
-        self.update_ids_edit.setAccessibleName("现有目录消息 ID")
-        self.update_ids_edit.setToolTip(
-            "粘贴目录消息的 t.me 链接，或填写消息 ID（多条目录消息用逗号分隔，例如 123,124）。"
-            "更新时不会新建消息，且会自动记住该目标上次更新的消息 ID。"
-        )
-        self.update_ids_edit.textChanged.connect(self._update_ids_changed)
-        self.fetch_existing_button = QPushButton("获取已有目录")
-        self.fetch_existing_button.setObjectName("compactButton")
-        self.fetch_existing_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.fetch_existing_button.setToolTip("从目标聊天自动读取已有的目录消息，供直接勾选更新")
-        self.fetch_existing_button.clicked.connect(self.fetch_existing_requested)
 
         dest = QHBoxLayout()
         dest.setContentsMargins(0, 0, 0, 0)
@@ -505,19 +497,48 @@ class TocPage(QWidget):
         dest.addWidget(self.send_button)
         panel.body.addLayout(dest)
 
-        update_row = QHBoxLayout()
-        update_row.setContentsMargins(0, 0, 0, 0)
-        update_row.setSpacing(SPACE["xs"])
-        update_row.addWidget(self.update_ids_edit, 1)
-        update_row.addWidget(self.fetch_existing_button)
-        panel.body.addLayout(update_row)
-        self._update_row = update_row
-        self.update_ids_edit.hide()
-        self.fetch_existing_button.hide()
+        # Both modes share the same single footer line: switching “发送新目录 /
+        # 更新现有目录” never inserts a row or shifts the layout.
+        self._send_footer = QStackedWidget()
+        self._send_footer.setObjectName("tocSendFooter")
 
         self.send_status = ElidedLabel("提取目录并选择发送目标后才能发送。")
         self.send_status.setObjectName("mutedLabel")
-        panel.body.addWidget(self.send_status)
+        self.send_status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._send_footer.addWidget(self.send_status)
+
+        update_page = QWidget()
+        update_row = QHBoxLayout(update_page)
+        update_row.setContentsMargins(0, 0, 0, 0)
+        update_row.setSpacing(SPACE["xs"])
+        self.update_ids_edit = QLineEdit()
+        self.update_ids_edit.setPlaceholderText("填写现有目录消息链接或消息 ID，多条用逗号分隔")
+        self.update_ids_edit.setAccessibleName("现有目录消息 ID")
+        self.update_ids_edit.setToolTip(
+            "粘贴目录消息的 t.me 链接，或填写消息 ID（多条目录消息用逗号分隔，例如 123,124）。"
+            "更新时不会新建消息，且会自动记住该目标上次更新的消息 ID。"
+        )
+        self.update_ids_edit.textChanged.connect(self._update_ids_changed)
+        self.fetch_existing_button = QPushButton("获取已有目录")
+        self.fetch_existing_button.setObjectName("compactButton")
+        self.fetch_existing_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fetch_existing_button.setToolTip("从目标聊天自动读取已有的目录消息，供直接勾选更新")
+        self.fetch_existing_button.clicked.connect(self.fetch_existing_requested)
+        self.update_status_label = ElidedLabel("")
+        self.update_status_label.setObjectName("mutedLabel")
+        self.update_status_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.update_status_label.setFixedWidth(220)
+        self.update_status_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        update_row.addWidget(self.update_ids_edit, 1)
+        update_row.addWidget(self.fetch_existing_button)
+        update_row.addWidget(self.update_status_label)
+        self._send_footer.addWidget(update_page)
+        self._send_footer.setFixedHeight(32)
+        self._update_row = update_row
+        self.update_ids_edit.hide()
+        self.fetch_existing_button.hide()
+        self.update_status_label.hide()
+        panel.body.addWidget(self._send_footer)
         return panel
 
     # -- helpers -------------------------------------------------------
@@ -762,10 +783,15 @@ class TocPage(QWidget):
         ids = [str(int(value)) for value in (message_ids or []) if int(value) > 0]
         self.preferences.save_toc_update_ids(key, ",".join(ids))
 
+    def _send_status_label(self) -> ElidedLabel:
+        return self.update_status_label if self.publish_mode() == "update" else self.send_status
+
     def _publish_mode_changed(self, *_args):
         updating = self.publish_mode() == "update"
+        self._send_footer.setCurrentIndex(1 if updating else 0)
         self.update_ids_edit.setVisible(updating)
         self.fetch_existing_button.setVisible(updating)
+        self.update_status_label.setVisible(updating)
         if updating and not self.update_ids_edit.text().strip():
             remembered = self._remembered_update_ids()
             if remembered:
@@ -773,7 +799,11 @@ class TocPage(QWidget):
                 self.update_ids_edit.setText(remembered)
                 self.update_ids_edit.blockSignals(False)
             elif not self._busy:
-                self.fetch_existing_requested.emit()
+                hint = "点击「获取已有目录」或手动填写 ID"
+                self.update_status_label.setText(hint)
+                self.update_status_label.setToolTip(hint)
+        # Switching modes never fetches from Telegram; the user must click
+        # “获取已有目录” explicitly.
         self._recompose()
         self._update_steps()
 
@@ -1116,8 +1146,12 @@ class TocPage(QWidget):
         if active:
             if mode == "extract":
                 self.step1_status.setText("正在提取分组与链接…")
+            elif mode == "fetch_existing":
+                self._send_status_label().setText("正在读取已有目录消息…")
             else:
-                self.send_status.setText("正在发送目录消息…")
+                self._send_status_label().setText(
+                    "正在更新目录消息…" if self.publish_mode() == "update" else "正在发送目录消息…"
+                )
         self._refresh_dest_label()
         self._recompose()
         self.busy_changed.emit(self._busy)
@@ -1127,8 +1161,8 @@ class TocPage(QWidget):
         if not text:
             return
         if self._busy_mode == "send":
-            self.send_status.setText(text)
-            self.send_status.setToolTip(text)
+            self._send_status_label().setText(text)
+            self._send_status_label().setToolTip(text)
         else:
             self.step1_status.setText(text)
             self.step1_status.setToolTip(text)
@@ -1172,9 +1206,9 @@ class TocPage(QWidget):
         self.step1_status.setText(summary)
         self.step1_status.setToolTip(summary)
         if has_groups:
-            self.send_status.setText("核对目录与发送目标后，点击“发送目录消息”。")
+            self._send_status_label().setText("核对目录与发送目标后，点击“发送目录消息”。")
         else:
-            self.send_status.setText("没有可发送的目录条目。")
+            self._send_status_label().setText("没有可发送的目录条目。")
         self._recompose()
 
     def apply_send_result(self, result: dict):
@@ -1184,12 +1218,12 @@ class TocPage(QWidget):
         text = f"{verb} {count} 条目录消息"
         if links:
             text += f" · {links[0]}"
-        self.send_status.setText(text)
-        self.send_status.setToolTip("\n".join(links))
+        self._send_status_label().setText(text)
+        self._send_status_label().setToolTip("\n".join(links))
 
     def set_send_notice(self, text: str):
-        self.send_status.setText(str(text or ""))
-        self.send_status.setToolTip(str(text or ""))
+        self._send_status_label().setText(str(text or ""))
+        self._send_status_label().setToolTip(str(text or ""))
 
     def set_extract_notice(self, text: str):
         self.step1_status.setText(str(text or ""))
@@ -1208,18 +1242,18 @@ class TocPage(QWidget):
         if self._busy:
             return
         if self.document is None or self.document.is_empty:
-            self.send_status.setText("请先提取目录并勾选至少一个条目。")
+            self._send_status_label().setText("请先提取目录并勾选至少一个条目。")
             return
         dest, _names = self.effective_dest()
         if dest is None:
-            self.send_status.setText("请先选择发送目标。")
+            self._send_status_label().setText("请先选择发送目标。")
             return
         self.send_requested.emit()
 
     def refresh_theme(self):
         self.pick_channel_button.setIcon(get_svg_icon("search", 12, 12))
         self.pick_group_button.setIcon(get_svg_icon("search", 12, 12))
-        self.extract_button.setIcon(get_svg_icon("toc", 13, 13))
+        self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         self.send_button.setIcon(get_svg_icon("telegram", 13, 13))
         self.stop_button.setIcon(get_svg_icon("stop", 12, 12))
         self.empty_state.refresh_theme()

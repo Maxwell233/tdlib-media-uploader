@@ -71,9 +71,10 @@ class CaptionStyleRow(QWidget):
 class CaptionRichDelegate(QStyledItemDelegate):
     """Paint a caption column with the same styles Telegram will render."""
 
-    def __init__(self, styles_getter, parent=None):
+    def __init__(self, styles_getter, parent=None, middle_role=None):
         super().__init__(parent)
         self._styles_getter = styles_getter
+        self._middle_role = middle_role
 
     def _document(self, option, index, width: int) -> QTextDocument:
         doc = QTextDocument()
@@ -81,9 +82,13 @@ class CaptionRichDelegate(QStyledItemDelegate):
         doc.setDocumentMargin(0)
         doc.setTextWidth(max(10, width))
         heading, files = self._styles_getter()
+        middle = (
+            str(index.data(self._middle_role) or "")
+            if self._middle_role is not None else ""
+        )
         doc.setHtml(caption_html(
             str(index.data() or ""), heading, files,
-            split_mode="first_line", line_separator=" ／ ",
+            split_mode="first_line", line_separator=" ／ ", middle_text=middle,
         ))
         return doc
 

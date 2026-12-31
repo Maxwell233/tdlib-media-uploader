@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
 from ...config.paths import read_version
 from ..icons import get_svg_icon
 from ..preferences import UiPreferences
-from ..theme import apply_theme, get_current_theme_mode, toggle_theme
+from ..theme import THEME, apply_theme, get_current_theme_mode, toggle_theme
 from .primitives import BrandMark, ElidedLabel, NavList, StatusDot
 
 #: Flat route table kept for compatibility with existing callers.
@@ -65,6 +66,7 @@ class NavigationSidebar(QFrame):
 
     item_selected = Signal(int)
     theme_save_failed = Signal(str)
+    login_action_requested = Signal(str)
 
     NAV_ITEMS = NAV_ITEMS
 
@@ -76,6 +78,9 @@ class NavigationSidebar(QFrame):
         self.version = str(version or read_version()).strip()
         self.preferences = preferences if preferences is not None else UiPreferences()
         self._collapsed = False
+        self._login_status = None
+        self._avatar_path = ""
+        self._avatar_initial = ""
         self.setAccessibleName("主导航")
 
         layout = QVBoxLayout(self)
@@ -139,16 +144,58 @@ class NavigationSidebar(QFrame):
 
         self.status_box = QFrame()
         self.status_box.setObjectName("sidebarStatusBox")
-        self._status_layout = QHBoxLayout(self.status_box)
-        self._status_layout.setContentsMargins(10, 7, 10, 7)
-        self._status_layout.setSpacing(8)
-        self.status_dot = StatusDot("neutral", 8)
-        self.status_text = ElidedLabel("Telegram 未连接")
+        self._status_layout = QVBoxLayout(self.status_box)
+        self._status_layout.setContentsMargins(8, 7, 8, 7)
+        self._status_layout.setSpacing(6)
+
+        account_row = QHBoxLayout()
+        account_row.setContentsMargins(0, 0, 0, 0)
+        account_row.setSpacing(7)
+        self.avatar_label = QLabel()
+        self.avatar_label.setObjectName("sidebarAvatar")
+        self.avatar_label.setFixedSize(30, 30)
+        self.avatar_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        account_row.addWidget(self.avatar_label)
+
+        self._account_column_widget = QWidget()
+        self._account_column_widget.setObjectName("sidebarAccountColumn")
+        self._account_column = QVBoxLayout(self._account_column_widget)
+        self._account_column.setContentsMargins(0, 0, 0, 0)
+        self._account_column.setSpacing(0)
+        self.name_label = ElidedLabel("Telegram 未登录")
+        self.name_label.setObjectName("sidebarAccountName")
+        self.name_label.setWordWrap(False)
+        self.username_label = ElidedLabel("")
+        self.username_label.setObjectName("sidebarAccountUsername")
+        self.username_label.setWordWrap(False)
+        self.username_label.setVisible(False)
+        self.id_label = QLabel("")
+        self.id_label.setObjectName("sidebarAccountId")
+        self.id_label.setWordWrap(False)
+        self.id_label.setVisible(False)
+        self.status_text = ElidedLabel("未连接")
         self.status_text.setObjectName("sidebarStatusText")
         self.status_text.setWordWrap(False)
-        self._status_layout.addWidget(self.status_dot)
-        self._status_layout.addWidget(self.status_text, 1)
+        self._account_column.addWidget(self.name_label)
+        self._account_column.addWidget(self.username_label)
+        self._account_column.addWidget(self.id_label)
+        self._account_column.addWidget(self.status_text)
+        account_row.addWidget(self._account_column_widget, 1)
+
+        self.status_dot = StatusDot("neutral", 8)
+        account_row.addWidget(self.status_dot)
+        self._status_layout.addLayout(account_row)
+
+        self.login_button = QPushButton("登录 Telegram")
+        self.login_button.setObjectName("sidebarLoginButton")
+        self.login_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.login_button.setVisible(False)
+        self.login_button.clicked.connect(lambda: self.login_action_requested.emit(
+            "relogin" if self._login_status is not None and self._login_status.needs_relogin else "login"
+        ))
+        self._status_layout.addWidget(self.login_button)
         footer_layout.addWidget(self.status_box)
+        self._apply_avatar("", "")
 
         version_row = QHBoxLayout()
         version_row.setContentsMargins(2, 0, 2, 0)
@@ -164,7 +211,28 @@ class NavigationSidebar(QFrame):
             "2.5.17-enhanced": "增强版 v2.5.17",
             "2.5.18-enhanced": "增强版 v2.5.18",
             "2.5.22-enhanced": "增强版 v2.5.22",
-            "2.5.24-enhanced": "增强版 v2.5.24",
+            "2.5.30-workbuddy": "WorkBuddy版 v2.5.30",
+            "2.5.31-workbuddy": "WorkBuddy版 v2.5.31",
+            "2.5.32-workbuddy": "WorkBuddy版 v2.5.32",
+            "2.5.51-workbuddy": "WorkBuddy版 v2.5.51",
+            "2.5.52-workbuddy": "WorkBuddy版 v2.5.52",
+            "2.5.55-workbuddy": "WorkBuddy版 v2.5.55",
+            "2.5.54-workbuddy": "WorkBuddy版 v2.5.54",
+            "2.5.50-workbuddy": "WorkBuddy版 v2.5.50",
+            "2.5.49-workbuddy": "WorkBuddy版 v2.5.49",
+            "2.5.47-workbuddy": "WorkBuddy版 v2.5.47",
+            "2.5.46-workbuddy": "WorkBuddy版 v2.5.46",
+            "2.5.45-workbuddy": "WorkBuddy版 v2.5.45",
+            "2.5.44-workbuddy": "WorkBuddy版 v2.5.44",
+            "2.5.40-workbuddy": "WorkBuddy版 v2.5.40",
+            "2.5.39-workbuddy": "WorkBuddy版 v2.5.39",
+            "2.5.38-workbuddy": "WorkBuddy版 v2.5.38",
+            "2.5.35-workbuddy": "WorkBuddy版 v2.5.35",
+            "2.5.33-workbuddy": "WorkBuddy版 v2.5.33",
+            "2.5.29-workbuddy": "WorkBuddy版 v2.5.29",
+            "2.5.27-workbuddy": "WorkBuddy版 v2.5.27",
+            "2.5.26-enhanced": "增强版 v2.5.26",
+            "2.5.25-enhanced": "增强版 v2.5.25",
             "2.5.23-enhanced": "增强版 v2.5.23",
             "2.5.20-enhanced": "增强版 v2.5.20",
             "2.5.19-enhanced": "增强版 v2.5.19",
@@ -277,8 +345,12 @@ class NavigationSidebar(QFrame):
         self.setFixedWidth(COLLAPSED_WIDTH if collapsed else EXPANDED_WIDTH)
         self.list.set_collapsed(collapsed)
         self._brand_text.setVisible(not collapsed)
-        self.status_text.setVisible(not collapsed)
+        self._account_column_widget.setVisible(not collapsed)
         self.version_label.setVisible(not collapsed)
+        if collapsed:
+            self.login_button.hide()
+        elif self._login_status is not None:
+            self.login_button.setVisible(self._login_status.needs_login or self._login_status.needs_relogin)
         # Centre the remaining affordances so the rail reads as a single column.
         self._status_layout.setAlignment(
             Qt.AlignmentFlag.AlignCenter if collapsed else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -296,9 +368,84 @@ class NavigationSidebar(QFrame):
         self.list.refresh_theme()
         self.brand_mark.update()
         self.status_dot.update()
+        self._apply_avatar(self._avatar_path, self._avatar_initial)
+
+    def _apply_avatar(self, path: str, initial: str):
+        """Render a round avatar, falling back to a themed initial badge."""
+        self._avatar_path = str(path or "")
+        self._avatar_initial = str(initial or "").strip()
+        size = 30
+        pixmap = QPixmap()
+        if self._avatar_path and not pixmap.load(self._avatar_path):
+            pixmap = QPixmap()
+        canvas = QPixmap(size, size)
+        canvas.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        clip = QPainterPath()
+        clip.addEllipse(QRectF(0, 0, size, size))
+        painter.setClipPath(clip)
+        if not pixmap.isNull():
+            scaled = pixmap.scaled(
+                size, size,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap(
+                QPointF((size - scaled.width()) / 2.0, (size - scaled.height()) / 2.0), scaled
+            )
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(THEME.accent))
+            painter.drawEllipse(QRectF(0, 0, size, size))
+            letter = self._avatar_initial[:1].upper() if self._avatar_initial else "T"
+            font = QFont()
+            font.setPointSizeF(11)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, letter)
+        painter.end()
+        self.avatar_label.setPixmap(canvas)
+
+    def set_login_status(self, status):
+        """Display nickname, numeric ID, avatar, login state and re-login action."""
+        self._login_status = status
+        self.status_dot.set_tone(status.tone)
+        name = status.display_name or "Telegram 未登录"
+        self.name_label.setText(name)
+        username = str(getattr(status, "username", "") or "").strip().lstrip("@")
+        self.username_label.setText(f"@{username}" if username else "")
+        self.username_label.setVisible(bool(username))
+        self.id_label.setText(f"ID {status.user_id}" if status.user_id else "")
+        self.id_label.setVisible(bool(status.user_id))
+        self.status_text.setText(status.label)
+        self.name_label.setToolTip(status.tooltip)
+        self.username_label.setToolTip(status.tooltip)
+        self.id_label.setToolTip(status.tooltip)
+        self.status_text.setToolTip(status.tooltip)
+        self.status_box.setAccessibleName(status.tooltip)
+        self.status_box.setToolTip(status.tooltip)
+        self.avatar_label.setToolTip(status.tooltip)
+        self._apply_avatar(status.avatar_path, status.display_name or status.first_name or "T")
+        if status.needs_relogin:
+            self.login_button.setText("重新登录")
+        elif status.needs_login:
+            self.login_button.setText("登录 Telegram")
+        self.login_button.setVisible(
+            not self._collapsed and (status.needs_login or status.needs_relogin)
+        )
+        self._status_layout.setAlignment(
+            Qt.AlignmentFlag.AlignCenter if self._collapsed else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
 
     def set_connection_status(self, connected: bool, text: str = ""):
         label = text or ("Telegram 已连接" if connected else "Telegram 未连接")
+        if self._login_status is not None:
+            # Preserve the richer account card (nickname/ID/avatar/status) while
+            # still honouring legacy connection-only updates.
+            self.status_dot.set_tone(self._login_status.tone)
+            return
         self.status_dot.set_tone(_connection_tone(label, connected))
         self.status_text.setText(label)
         self.status_box.setAccessibleName(label)

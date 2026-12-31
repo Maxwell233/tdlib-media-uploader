@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMenu,
@@ -51,7 +53,9 @@ from ..settings.upload_panel import UploadPanel
 from ..theme import SPACE, THEME
 from ..config_service import get_cfg as _config_getter, target_for as _target_getter
 from ..models import item_size as _item_size
-from ..preview_tree import PreviewRow, PreviewTreeFilter, PreviewTreeModel
+from ..preview_tree import (
+    PATH_COLUMN, PathColumnDelegate, PreviewRow, PreviewTreeFilter, PreviewTreeModel,
+)
 from ..tools import (
     KIND_PATH_KEYS,
     existing_directory_for,
@@ -67,6 +71,17 @@ def _item_path(value: Any) -> Path:
     if isinstance(value, Mapping):
         value = value.get("path")
     return Path(value)
+
+
+def _common_parent(paths: Sequence[Path]) -> Path:
+    """Return the deepest directory containing every selected file."""
+    parents = [str(Path(path).absolute().parent) for path in paths]
+    if len(parents) == 1:
+        return Path(parents[0])
+    try:
+        return Path(os.path.commonpath(parents))
+    except ValueError:
+        return Path(parents[0])
 
 
 @dataclass
@@ -97,6 +112,7 @@ class UploadPage(QWidget):
 
     start_requested = Signal(str)
     path_selected = Signal(str, str)
+    files_selected = Signal(str, list)
     scan_requested = Signal(str)
     scan_cancel_requested = Signal(str)
     reset_state_requested = Signal(str)
@@ -132,7 +148,9 @@ class UploadPage(QWidget):
         self._album_plan_by_key: dict[str, dict[str, Any]] = {}
         self._plan_index_by_key: dict[str, int] = {}
         self._preview_item_snaps: dict[str, tuple[int, int] | None] = {}
-        self._album_metrics: dict[str, tuple[int, int, int, int, int]] = {}
+        self._selected_files: tuple[str, ...] = ()
+        self._skipped_file_keys: set[str] = set()
+        self._album_metrics: dict[str, tuple[int, int, int, int, int, int]] = {}
         self._group_metrics: list[list[int]] = []
         self._total_metrics: list[int] = [0, 0, 0, 0, 0, 0]
         accent = self.services.kind_label(self.kind)
@@ -184,9 +202,16 @@ class UploadPage(QWidget):
         browse.setIcon(get_svg_icon("folder", 12, 12))
         browse.clicked.connect(self._browse)
 
+        self.files_button = files_btn = QPushButton("选择文件")
+        files_btn.setObjectName("secondaryButton")
+        files_btn.setIcon(get_svg_icon(self.kind if self.kind in {"image", "video", "mixed"} else "folder", 12, 12))
+        files_btn.setToolTip("直接选中多个媒体文件，仅预览和上传选中的文件")
+        files_btn.clicked.connect(self._browse_files)
+
         source_row.addWidget(source_lbl)
         source_row.addWidget(self.source_edit, 1)
         source_row.addWidget(browse)
+        source_row.addWidget(files_btn)
         st_card.body.addLayout(source_row)
 
         target_row = QHBoxLayout()
@@ -290,6 +315,18 @@ class UploadPage(QWidget):
 
         self.pending_only = QCheckBox("只看待上传")
 
+        self.select_all_button = QPushButton("全选", self)
+        self.select_all_button.setObjectName("compactButton")
+        self.select_all_button.setToolTip("勾选所有待上传文件，取消文件级跳过并恢复跳过的整组")
+        self.select_all_button.setEnabled(False)
+        self.select_all_button.clicked.connect(lambda: self._set_all_files_checked(True))
+
+        self.select_none_button = QPushButton("全不选", self)
+        self.select_none_button.setObjectName("compactButton")
+        self.select_none_button.setToolTip("取消勾选所有待上传文件，全部跳过本次入队")
+        self.select_none_button.setEnabled(False)
+        self.select_none_button.clicked.connect(lambda: self._set_all_files_checked(False))
+
         self.edit_caption_button = QPushButton("编辑标题", self)
         self.edit_caption_button.setObjectName("secondaryButton")
         self.edit_caption_button.setIcon(get_svg_icon("edit", 12, 12))
@@ -298,26 +335,27 @@ class UploadPage(QWidget):
         self.edit_caption_button.setVisible(True)
         self.edit_caption_button.clicked.connect(lambda: self._edit_album(self.tree.currentIndex()))
 
-        self.toggle_skip_button = QPushButton("跳过该组", self)
-        self.toggle_skip_button.setObjectName("secondaryButton")
-        self.toggle_skip_button.setToolTip("在加入队列前跳过或恢复当前选中的 Album")
-        self.toggle_skip_button.setEnabled(False)
-        self.toggle_skip_button.clicked.connect(lambda: self._toggle_album_skip(self.tree.currentIndex()))
-
         filters.addWidget(self.search_edit, 1)
         filters.addWidget(self.pending_only)
+        filters.addWidget(self.select_all_button)
+        filters.addWidget(self.select_none_button)
         filters.addWidget(expand_btn)
         filters.addWidget(collapse_btn)
         filters.addWidget(self.edit_caption_button)
-        filters.addWidget(self.toggle_skip_button)
         preview_container.body.addLayout(filters)
 
         self.tree = QTreeView()
-        self._preview_model = PreviewTreeModel(self._load_file_rows, self.tree)
+        self._preview_model = PreviewTreeModel(
+            self._load_file_rows, self.tree, on_check_toggle=self._on_check_toggle
+        )
         self._preview_filter = PreviewTreeFilter(self._preview_model, self._file_matches, self.tree)
         self.tree.setModel(self._preview_filter)
         self.tree.setUniformRowHeights(True)
-        self.tree.header().setStretchLastSection(True)
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.tree.setItemDelegateForColumn(PATH_COLUMN, PathColumnDelegate(self.tree))
+        self.tree.setColumnWidth(4, 52)
         self.tree.setRootIsDecorated(True)
         self.tree.setAlternatingRowColors(True)
         self.tree.setMinimumHeight(130)
@@ -426,6 +464,10 @@ class UploadPage(QWidget):
         if hasattr(self, "expand_button"):
             self.expand_button.setEnabled(has_rows)
             self.collapse_button.setEnabled(has_rows)
+        if hasattr(self, "select_all_button"):
+            has_selectable = bool(self._selectable_file_keys()) and not self._scanning
+            self.select_all_button.setEnabled(has_selectable)
+            self.select_none_button.setEnabled(has_selectable)
         if has_rows:
             self.preview_stack.setMinimumHeight(170)
             self.preview_stack.setMaximumHeight(16777215)
@@ -591,8 +633,10 @@ class UploadPage(QWidget):
             self._options_baseline = values
         self._refresh_profile_combo()
         idx = self.profile_combo.findData(name)
-        if (idx >= 0 and self.preferences.upload_profiles.get(self.kind, {}).get(name)
-                == self.options_panel._profile_fields()):
+        saved = self.preferences.upload_profiles.get(self.kind, {}).get(name)
+        fields = self.options_panel._profile_fields()
+        if (idx >= 0 and isinstance(saved, dict)
+                and all(saved.get(key) == value for key, value in fields.items())):
             self.profile_combo.blockSignals(True)
             self.profile_combo.setCurrentIndex(idx)
             self.profile_combo.blockSignals(False)
@@ -612,6 +656,20 @@ class UploadPage(QWidget):
         self._preview_model.group_title_font = font
         self.tree.viewport().update()
 
+    def _clear_selected_files(self):
+        self._selected_files = ()
+        if hasattr(self, "scan_button") and not self._scanning:
+            self.scan_button.setText("扫描目录")
+
+    def _file_dialog_filter(self) -> str:
+        image_ext = "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.heic *.heif *.gif"
+        video_ext = "*.mp4 *.mov *.mkv *.avi *.m4v *.wmv *.flv *.webm *.ts *.mts *.3gp"
+        if self.kind == "image":
+            return f"图片文件 ({image_ext});;所有文件 (*)"
+        if self.kind == "video":
+            return f"视频文件 ({video_ext});;所有文件 (*)"
+        return f"媒体文件 ({image_ext} {video_ext});;所有文件 (*)"
+
     def _browse(self):
         path = self.services.file_dialog_class.getExistingDirectory(
             self,
@@ -619,18 +677,49 @@ class UploadPage(QWidget):
             self.source_edit.text() or str(self.services.project_dir),
         )
         if path:
+            self._clear_selected_files()
             self.source_edit.setText(path)
             self.path_selected.emit(self.kind, path)
+
+    def _browse_files(self):
+        start = self.source_edit.text().strip() or str(self.services.project_dir)
+        start_path = Path(start)
+        if not start_path.is_dir():
+            start_path = start_path.parent if start_path.parent.is_dir() else Path(self.services.project_dir)
+        chosen, _ = self.services.file_dialog_class.getOpenFileNames(
+            self, "选择多个媒体文件", str(start_path), self._file_dialog_filter(),
+        )
+        if not chosen:
+            return
+        selected = []
+        seen = set()
+        for raw in chosen:
+            path = Path(raw).absolute()
+            key = self._stable(path)
+            if key not in seen:
+                seen.add(key)
+                selected.append(path)
+        self._selected_files = tuple(str(path) for path in selected)
+        self.source_edit.setText(str(_common_parent(selected)))
+        self.scan_button.setText("扫描选中文件")
+        self.status_label.setText(f"已选中 {len(selected)} 个文件，正在扫描…")
+        self.files_selected.emit(self.kind, list(self._selected_files))
 
     def _commit_source(self):
         path = self.source_edit.text().strip()
         saved = str(self._cfg(self.services.path_keys[self.kind], ""))
         if path != saved:
+            self._clear_selected_files()
             self.path_selected.emit(self.kind, path)
 
     def set_scanning(self, active: bool):
         self._scanning = active
-        self.scan_button.setText("停止扫描" if active else "扫描目录")
+        if active:
+            self.scan_button.setText("停止扫描")
+        elif self._selected_files:
+            self.scan_button.setText("扫描选中文件")
+        else:
+            self.scan_button.setText("扫描目录")
         self._refresh_scan_action()
         self.reset_state_button.setEnabled(not active and not self._running)
         if active:
@@ -672,7 +761,10 @@ class UploadPage(QWidget):
         pending = plan.get("pending_items", ())
         if pending:
             try:
-                caption = self.services.render_caption(caption, pending, *filenames, account_limit=self.caption_limit)
+                caption = self.services.render_caption(
+                    caption, pending, *filenames,
+                    account_limit=self.caption_limit,
+                )
             except CaptionLimitError as exc:
                 return str(exc)
         return caption or "无标题"
@@ -793,10 +885,178 @@ class UploadPage(QWidget):
         self._group_metrics.clear()
         self._total_metrics = [0, 0, 0, 0, 0, 0]
 
+    def _album_selection(self, plan: Mapping[str, Any], completed: set[str], skipped_albums: set[str]):
+        """Resolve per-file selection for an Album, honoring both group and file skips."""
+        items = plan.get("items", ())
+        unfinished = self._unfinished_items(plan, completed)
+        album_excluded = str(plan.get("key", "")) in skipped_albums and bool(unfinished)
+        done = sum(1 for item in items if self._stable(_item_path(item)) in completed)
+        selected = [
+            item for item in unfinished
+            if not album_excluded and self._stable(_item_path(item)) not in self._skipped_file_keys
+        ]
+        excluded_count = len(unfinished) - len(selected)
+        pending_bytes = sum(self._size(item) for item in selected)
+        return done, unfinished, selected, excluded_count, pending_bytes, album_excluded
+
+    def _derive_skipped_albums(self, completed: set[str], groups=None) -> set[str]:
+        """Derive Album-level skips from the single file-level skip set."""
+        if groups is None:
+            groups = (self.result or {}).get("groups", ())
+        skipped_albums = set()
+        for group in groups:
+            for plan in group.get("album_plans", ()):
+                key = str(plan.get("key", ""))
+                unfinished = self._unfinished_items(plan, completed)
+                if unfinished and all(
+                    self._stable(_item_path(item)) in self._skipped_file_keys
+                    for item in unfinished
+                ):
+                    skipped_albums.add(key)
+        return skipped_albums
+
+    def _normalize_skipped_selection(self, result: dict, completed: set[str]) -> set[str]:
+        """Expand legacy Album-level skips into file-level state and re-derive both."""
+        groups = result.get("groups", ())
+        plans = [
+            plan for group in groups for plan in group.get("album_plans", ())
+        ]
+        valid_keys = set()
+        for plan in plans:
+            entries = plan.get("pending_items") or plan.get("items", ())
+            for item in entries:
+                stable = self._stable(_item_path(item))
+                if stable not in completed:
+                    valid_keys.add(stable)
+        self._skipped_file_keys &= valid_keys
+        for key in result.get("skipped_album_keys", ()):
+            for plan in plans:
+                if str(plan.get("key", "")) != key:
+                    continue
+                entries = plan.get("pending_items") or plan.get("items", ())
+                for item in entries:
+                    stable = self._stable(_item_path(item))
+                    if stable not in completed:
+                        self._skipped_file_keys.add(stable)
+        skipped = self._derive_skipped_albums(completed, groups)
+        result["skipped_album_keys"] = tuple(sorted(skipped))
+        result["skipped_file_keys"] = tuple(sorted(self._skipped_file_keys))
+        return skipped
+
+    @staticmethod
+    def _aggregate_checked(states: Sequence[bool | None]) -> bool | None:
+        if not states or all(state is True for state in states):
+            return True
+        if all(state is False for state in states):
+            return False
+        return None
+
+    def _selectable_file_keys(self) -> list[str]:
+        if not self.result:
+            return []
+        completed = set(self.result.get("completed_paths", ()))
+        return [key for key in self._path_to_album_key if key not in completed]
+
+    def _sync_checkbox_states(
+        self, completed: set[str], skipped_albums: set[str], album_keys=None
+    ):
+        if album_keys is None:
+            album_keys = set(self._album_rows)
+        touched_groups: set[int] = set()
+        for key in album_keys:
+            album_row = self._album_rows.get(key)
+            if album_row is None:
+                continue
+            g_idx = self._album_to_group_idx.get(key)
+            if g_idx is not None:
+                touched_groups.add(g_idx)
+            states = [
+                file_key not in self._skipped_file_keys
+                for file_key in album_row.file_keys
+                if file_key not in completed
+            ]
+            self._preview_model.update_row(
+                album_row, checked=self._aggregate_checked(states), checkable=bool(states)
+            )
+        for g_idx in touched_groups:
+            group_row = self._group_rows[g_idx]
+            if group_row is None:
+                continue
+            states = [
+                self._album_rows[key].checked
+                for key, idx in self._album_to_group_idx.items()
+                if idx == g_idx and self._album_rows[key].checkable
+            ]
+            self._preview_model.update_row(
+                group_row, checked=self._aggregate_checked(states), checkable=bool(states)
+            )
+
+    def _apply_file_selection_updates(self, completed: set[str], changed_album_keys):
+        if self.result is None:
+            return
+        self._skipped_file_keys -= completed
+        skipped_albums = self._derive_skipped_albums(completed)
+        self.result["skipped_album_keys"] = tuple(sorted(skipped_albums))
+        self.result["skipped_file_keys"] = tuple(sorted(self._skipped_file_keys))
+        self.tree.setUpdatesEnabled(False)
+        try:
+            self._apply_album_updates(
+                completed, skipped_albums, changed_album_keys, refresh_plans=False
+            )
+            self._sync_checkbox_states(completed, skipped_albums, changed_album_keys)
+        finally:
+            self.tree.setUpdatesEnabled(True)
+        self._update_scan_summary_chips_and_labels(self.result)
+        self._update_edit_button()
+
+    def _set_all_files_checked(self, checked: bool):
+        if self._scanning or self.result is None:
+            return
+        keys = self._selectable_file_keys()
+        if not keys:
+            return
+        completed = set(self.result.get("completed_paths", ()))
+        if checked:
+            self._skipped_file_keys.clear()
+        else:
+            self._skipped_file_keys.update(keys)
+        self._apply_file_selection_updates(completed, set(self._album_rows))
+
+    def _on_check_toggle(self, row: PreviewRow, checked: bool):
+        if self._scanning or self.result is None:
+            return
+        completed = set(self.result.get("completed_paths", ()))
+        if row.plan is not None:
+            keys = list(row.file_keys)
+            affected = {row.plan["key"]}
+        elif row.parent is not None and row.parent.plan is not None:
+            keys = [row.key]
+            affected = {row.parent.plan["key"]}
+        else:
+            keys = [file_key for child in row.children for file_key in child.file_keys]
+            affected = {
+                self._path_to_album_key[file_key]
+                for file_key in keys if file_key in self._path_to_album_key
+            }
+        changed = False
+        for key in keys:
+            if key in completed:
+                continue
+            if checked:
+                if key in self._skipped_file_keys:
+                    self._skipped_file_keys.discard(key)
+                    changed = True
+            else:
+                if key not in self._skipped_file_keys:
+                    self._skipped_file_keys.add(key)
+                    changed = True
+        if changed:
+            self._apply_file_selection_updates(completed, affected)
+
     def _build_scan_result_tree(self, result: dict, completed_paths: set[str]):
         root = PreviewRow()
         self._clear_preview_indexes()
-        skipped = set(result.get("skipped_album_keys", ()))
+        skipped = self._normalize_skipped_selection(result, completed_paths)
         caption_filenames = self._caption_filenames()
         self._plan_index_by_key = {
             getattr(plan_obj, "key", ""): idx
@@ -812,18 +1072,14 @@ class UploadPage(QWidget):
             for plan in group["album_plans"]:
                 key = plan["key"]
                 album_items = plan.get("items", [])
-                unfinished = self._unfinished_items(plan, completed_paths)
+                (
+                    completed_count, unfinished, selected_items,
+                    excluded_count, pending_bytes, album_excluded,
+                ) = self._album_selection(plan, completed_paths, skipped)
                 plan["pending_items"] = unfinished
                 if not unfinished:
                     skipped.discard(key)
-                album_excluded = key in skipped and bool(unfinished)
-                selected_count = 0 if album_excluded else len(unfinished)
-                excluded_count = len(unfinished) if album_excluded else 0
-                pending_bytes = sum(self._size(item) for item in unfinished)
-                completed_count = 0
-                for item in album_items:
-                    if self._stable(_item_path(item)) in completed_paths:
-                        completed_count += 1
+                selected_count = len(selected_items)
                 album_delivery = (
                     "已完成"
                     if not unfinished
@@ -862,14 +1118,14 @@ class UploadPage(QWidget):
                     self._preview_item_snaps[stable] = self._item_snapshot(item)
                     self._file_delivery[stable] = "已完成" if stable in completed_paths else "待上传"
                 album_row.file_keys = tuple(file_keys)
-                active_flag = 1 if (unfinished and not album_excluded) else 0
-                selected_bytes = 0 if album_excluded else pending_bytes
+                active_flag = 1 if selected_items else 0
                 self._album_metrics[key] = (
                     completed_count,
                     active_flag,
                     selected_count,
-                    selected_bytes,
+                    pending_bytes,
                     excluded_count,
+                    1 if album_excluded else 0,
                 )
                 g_done += completed_count
                 g_pending += selected_count
@@ -878,11 +1134,12 @@ class UploadPage(QWidget):
                 total_done += completed_count
                 if album_excluded:
                     total_skipped_albums += 1
+                if unfinished:
                     total_skipped_files += excluded_count
-                elif unfinished:
-                    total_albums += 1
-                    total_pending_files += selected_count
-                    total_pending_bytes += selected_bytes
+                    if selected_items:
+                        total_albums += 1
+                        total_pending_files += selected_count
+                        total_pending_bytes += pending_bytes
             if not group["album_plans"]:
                 g_pending = group["pending"]
             group.update(pending=g_pending, completed=g_done, albums=g_albums)
@@ -925,10 +1182,13 @@ class UploadPage(QWidget):
             skipped_albums=total_skipped_albums,
             album_count=total_albums,
             skipped_album_keys=tuple(sorted(skipped)),
+            skipped_file_keys=tuple(sorted(self._skipped_file_keys)),
         )
         self._preview_model.set_root(root)
         for column, width in enumerate((148, 240, 96)):
             self.tree.setColumnWidth(column, width)
+        self.tree.setColumnWidth(4, 52)
+        self._sync_checkbox_states(completed_paths, set(result["skipped_album_keys"]))
         if any(self._group_rows):
             self.tree.expandToDepth(0)
         self._filter_preview()
@@ -947,11 +1207,12 @@ class UploadPage(QWidget):
         for key, item in zip(album.file_keys, album.plan["items"]):
             path = _item_path(item)
             delivery = self._file_delivery[key]
-            excluded = album.excluded and delivery != "已完成"
+            excluded = (album.excluded or key in self._skipped_file_keys) and delivery != "已完成"
             status = self._combined_status(delivery, excluded)
             row = PreviewRow(
                 self._file_preview_values(item, path, status, source_root), album,
                 delivery_status=delivery, excluded=excluded,
+                key=key, checked=not excluded, checkable=delivery != "已完成",
             )
             error = self._file_errors.get(key)
             row.tooltips[0] = f"{error}（本次已排除入队）" if excluded and error else error or status
@@ -963,7 +1224,9 @@ class UploadPage(QWidget):
     def _file_matches(self, album, index, inherited, query, pending_only):
         key = album.file_keys[index]
         delivery = self._file_delivery[key]
-        if pending_only and (album.excluded or delivery in {"已完成", "已跳过"}):
+        if pending_only and (
+            album.excluded or delivery in {"已完成", "已跳过"} or key in self._skipped_file_keys
+        ):
             return False
         path = key.casefold()
         return inherited or not query or query in path or query in path.replace("\\", "/")
@@ -989,6 +1252,10 @@ class UploadPage(QWidget):
                 normalized_completed_paths.append(stable)
         result["completed_paths"] = normalized_completed_paths
         self.result = result
+        self._skipped_file_keys = {
+            self._stable(path) for path in result.get("skipped_file_keys", ())
+        }
+        result["skipped_file_keys"] = tuple(sorted(self._skipped_file_keys))
         self._scan_cancelled = False
         self._scan_error = None
         self._preview_source_root = Path(result["source_dir"]) if result.get("source_dir") else None
@@ -1203,6 +1470,8 @@ class UploadPage(QWidget):
         refresh_plans: bool = False,
     ):
         result = self.result
+        self._skipped_file_keys -= completed
+        skipped = self._derive_skipped_albums(completed)
         self.draft_revision += 1
         touched_groups: set[int] = set()
         touched_plan_indices: list[int] = []
@@ -1218,18 +1487,18 @@ class UploadPage(QWidget):
             touched_groups.add(g_idx)
             touched_album_rows.append(row)
             items = plan["items"]
-            pending = self._unfinished_items(plan, completed)
+            done, pending, selected_items, excluded_count, selected_bytes, excluded = (
+                self._album_selection(plan, completed, skipped)
+            )
             plan["pending_items"] = pending
             if not pending:
                 skipped.discard(key)
-            excluded = key in skipped and bool(pending)
+            selected_count = len(selected_items)
 
-            done = 0
             for item in items:
                 path = self._stable(_item_path(item))
                 is_done = path in completed
                 if is_done:
-                    done += 1
                     leaf_delivery = "已完成"
                     leaf_error = "已完成"
                     self._file_delivery[path] = leaf_delivery
@@ -1237,7 +1506,7 @@ class UploadPage(QWidget):
                 else:
                     leaf_delivery = self._file_delivery.get(path, "待上传")
                     leaf_error = self._file_errors.get(path)
-                leaf_excluded = not is_done and excluded
+                leaf_excluded = not is_done and (excluded or path in self._skipped_file_keys)
                 display_leaf = self._combined_status(leaf_delivery, leaf_excluded)
                 leaf_tooltip = (
                     f"{leaf_error}（本次已排除入队）"
@@ -1253,6 +1522,8 @@ class UploadPage(QWidget):
                     tooltips={0: leaf_tooltip},
                     delivery_status=leaf_delivery,
                     excluded=leaf_excluded,
+                    checked=not leaf_excluded,
+                    checkable=not is_done,
                 )
 
             album_delivery, derived_err = self._derive_album_delivery(plan, completed)
@@ -1268,8 +1539,6 @@ class UploadPage(QWidget):
                 if excluded and album_error
                 else (album_error or display_album)
             )
-            selected_count = 0 if excluded else len(pending)
-            excluded_count = len(pending) if excluded else 0
             desc = f"{len(items)} 个文件 · 已完成 {done} · 待上传 {selected_count}"
             if excluded_count:
                 desc += f" · 已跳过 {excluded_count}"
@@ -1281,11 +1550,13 @@ class UploadPage(QWidget):
                 excluded=excluded,
             )
 
-            old_done, old_active, old_pending, old_bytes, old_skipped = self._album_metrics[key]
-            active_flag = 1 if (pending and not excluded) else 0
-            selected_bytes = 0 if excluded else sum(self._size(item) for item in pending)
+            (
+                old_done, old_active, old_pending, old_bytes, old_skipped, old_album_excluded,
+            ) = self._album_metrics[key]
+            active_flag = 1 if selected_items else 0
             self._album_metrics[key] = (
                 done, active_flag, selected_count, selected_bytes, excluded_count,
+                1 if excluded else 0,
             )
 
             gm = self._group_metrics[g_idx]
@@ -1299,7 +1570,7 @@ class UploadPage(QWidget):
             tm[1] += active_flag - old_active
             tm[2] += selected_count - old_pending
             tm[3] += selected_bytes - old_bytes
-            tm[4] += (1 if excluded else 0) - (1 if old_skipped else 0)
+            tm[4] += (1 if excluded else 0) - old_album_excluded
             tm[5] += excluded_count - old_skipped
 
             if refresh_plans:
@@ -1345,31 +1616,35 @@ class UploadPage(QWidget):
             skipped_albums=tm[4],
             skipped_files=tm[5],
             skipped_album_keys=tuple(sorted(skipped)),
+            skipped_file_keys=tuple(sorted(self._skipped_file_keys)),
         )
         self._filter_preview(updated_album_rows=touched_album_rows)
 
+    def _album_fully_skipped(self, plan: Mapping[str, Any], completed: set[str]) -> bool:
+        pending = self._unfinished_items(plan, completed)
+        return bool(pending) and all(
+            self._stable(_item_path(item)) in self._skipped_file_keys for item in pending
+        )
+
     def _toggle_album_skip(self, index):
+        """Internal helper (no UI entry point): flip all pending files of an Album."""
         item = self._album_row(index)
         if item is None or self._scanning or self.result is None:
             return
         plan = item.plan
         key = plan["key"]
         completed = set(self.result.get("completed_paths", ()))
-        skipped = set(self.result.get("skipped_album_keys", ()))
         pending = self._unfinished_items(plan, completed)
-        if not pending and key not in skipped:
+        if not pending:
             return
-        if key in skipped:
-            skipped.remove(key)
-        else:
-            skipped.add(key)
-        self.tree.setUpdatesEnabled(False)
-        try:
-            self._apply_album_updates(completed, skipped, {key}, refresh_plans=False)
-        finally:
-            self.tree.setUpdatesEnabled(True)
-        self._update_scan_summary_chips_and_labels(self.result)
-        self._update_edit_button()
+        restore = self._album_fully_skipped(plan, completed)
+        for entry in pending:
+            stable = self._stable(_item_path(entry))
+            if restore:
+                self._skipped_file_keys.discard(stable)
+            else:
+                self._skipped_file_keys.add(stable)
+        self._apply_file_selection_updates(completed, {key})
 
     @staticmethod
     def _format_date(value) -> str:
@@ -1382,6 +1657,7 @@ class UploadPage(QWidget):
 
     def set_cancelled(self, result: dict | None = None):
         self.result = result
+        self._skipped_file_keys.clear()
         self._scan_cancelled = True
         self._scan_error = None
         self._clear_preview_rows()
@@ -1414,13 +1690,6 @@ class UploadPage(QWidget):
         index = QPersistentModelIndex(index)
         menu = QMenu(self)
         edit_action = menu.addAction("编辑标题")
-        key = album_item.plan["key"]
-        skipped = set((self.result or {}).get("skipped_album_keys", ()))
-        completed = set((self.result or {}).get("completed_paths", ()))
-        has_pending = bool(self._unfinished_items(album_item.plan, completed))
-        skip_action = None
-        if has_pending or key in skipped:
-            skip_action = menu.addAction("恢复此 Album（纳入本次入队）" if key in skipped else "跳过此 Album（暂不入队）")
         leaf_path = self._selected_leaf_path(QModelIndex(index))
         open_action = copy_action = None
         if leaf_path:
@@ -1431,8 +1700,6 @@ class UploadPage(QWidget):
         action = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if action == edit_action:
             self._edit_album(QModelIndex(index))
-        elif skip_action is not None and action == skip_action:
-            self._toggle_album_skip(QModelIndex(index))
         elif open_action is not None and action == open_action:
             open_in_file_manager(leaf_path)
         elif copy_action is not None and action == copy_action:
@@ -1490,7 +1757,8 @@ class UploadPage(QWidget):
         caption = self.services.compose_caption(new_base if include_base else "", new_custom, separator)
         try:
             rendered = self.services.render_caption(
-                caption, plan.get("pending_items", ()), *caption_filenames, account_limit=self.caption_limit,
+                caption, plan.get("pending_items", ()), *caption_filenames,
+                account_limit=self.caption_limit,
             )
         except CaptionLimitError as exc:
             self.status_label.setText(f"标题未保存：{exc}")
@@ -1517,19 +1785,7 @@ class UploadPage(QWidget):
 
     def _update_edit_button(self):
         album_item = self._album_row(self.tree.currentIndex())
-        enabled = not self._scanning and album_item is not None
-        self.edit_caption_button.setEnabled(enabled)
-        if not enabled or self.result is None:
-            self.toggle_skip_button.setEnabled(False)
-            self.toggle_skip_button.setText("跳过该组")
-            return
-        key = album_item.plan["key"]
-        skipped = set(self.result.get("skipped_album_keys", ()))
-        completed = set(self.result.get("completed_paths", ()))
-        has_pending = bool(self._unfinished_items(album_item.plan, completed))
-        is_skipped = key in skipped
-        self.toggle_skip_button.setText("恢复该组" if is_skipped else "跳过该组")
-        self.toggle_skip_button.setEnabled(has_pending or is_skipped)
+        self.edit_caption_button.setEnabled(not self._scanning and album_item is not None)
 
     def _album_title(self, plan: dict) -> str:
         caption = plan.get("caption", {}) or {}
@@ -1544,6 +1800,8 @@ class UploadPage(QWidget):
     def _scan_button_clicked(self):
         if self._scanning:
             self.scan_cancel_requested.emit(self.kind)
+        elif self._selected_files:
+            self.files_selected.emit(self.kind, list(self._selected_files))
         else:
             self.scan_requested.emit(self.kind)
 
@@ -1565,6 +1823,7 @@ class UploadPage(QWidget):
 
     def clear_scan_result(self):
         self.result = None
+        self._skipped_file_keys.clear()
         self.draft_revision = 0
         self._scan_cancelled = False
         self._scan_error = None
@@ -1596,6 +1855,9 @@ class UploadPage(QWidget):
     def refresh_theme(self):
         """Re-apply dynamic status styles when theme is toggled."""
         self.browse_button.setIcon(get_svg_icon("folder", size=12))
+        self.files_button.setIcon(
+            get_svg_icon(self.kind if self.kind in {"image", "video", "mixed"} else "folder", 12, 12)
+        )
         self.edit_caption_button.setIcon(get_svg_icon("edit", 12, 12))
         self.edit_params_button.setIcon(get_svg_icon("sliders", 12, 12))
         self._refresh_scan_action()

@@ -20,10 +20,10 @@ from PySide6.QtWidgets import (
 from ...config.paths import DATA_DIR
 from ...telegram.media_download import (
     CONTENT_TYPE_LABELS, DownloadItem, DownloadOptions, DownloadResult,
-    download_target_directory, fallback_filename, load_download_checkpoint,
-    resolve_destination,
+    clear_download_checkpoint, download_target_directory, fallback_filename,
+    load_download_checkpoint, resolve_destination,
 )
-from ..components.primitives import ElidedLabel, EmptyState, Panel
+from ..components.primitives import ElidedLabel, EmptyState, MetricTile, Panel
 from ..dialogs.download_detail_dialog import DownloadDetailDialog
 from ..icons import get_svg_icon
 from ..theme import SPACE
@@ -157,6 +157,7 @@ class MediaDownloadPage(QWidget):
         self._load_options()
 
     def _build_ui(self):
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACE["xl"], 0, SPACE["xl"], 0)
         root.setSpacing(SPACE["xs"])
@@ -242,33 +243,44 @@ class MediaDownloadPage(QWidget):
 
         # Match the title/directory work areas: one single outer card, with the
         # toolbar and the themed tree directly inside it (no nested Panel).
-        list_host = QWidget()
-        list_layout = QVBoxLayout(list_host)
-        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_host = Panel("", padding=(SPACE["sm"], SPACE["sm"], SPACE["sm"], SPACE["sm"]))
+        list_layout = list_host.body
         list_layout.setSpacing(SPACE["xs"])
         # Same placement as the TOC page: selection controls sit at the upper
         # right of the list/preview area, while the primary action stays bottom-right.
         selection_row = QHBoxLayout()
         selection_row.setContentsMargins(0, 0, 0, 0)
         selection_row.setSpacing(SPACE["xs"])
+        self.chip_groups = MetricTile("媒体组", compact=True)
+        self.chip_files = MetricTile("媒体文件", compact=True)
+        self.chip_done = MetricTile("已下载", compact=True)
+        for tile in (self.chip_groups, self.chip_files, self.chip_done):
+            selection_row.addWidget(tile)
+        selection_row.addSpacing(SPACE["xs"])
         selection_row.addWidget(self.protected_hint)
-        selection_row.addWidget(self.step1_status, 1)
+        list_hint = ElidedLabel("勾选要下载的文件，双击组展开详情。")
+        list_hint.setObjectName("mutedLabel")
+        selection_row.addWidget(list_hint, 1)
         selection_row.addWidget(self.select_all_button)
         selection_row.addWidget(self.select_none_button)
         list_layout.addLayout(selection_row)
         list_layout.addWidget(self.tree, 1)
         list_layout.addWidget(self.empty_state, 1)
 
-        # Compact single-row footer card matching the title/directory pages.
-        # Status text lives in the upper row so this bar never changes height or
-        # shifts its controls while a download is running.
+        # Two-row footer card matching the title/directory pages: controls above,
+        # fixed-height status below so text updates never shift the layout.
         self.info_bar = Panel("", padding=(SPACE["xs"], SPACE["sm"], SPACE["xs"], SPACE["sm"]))
-        self.info_bar.body.setSpacing(0)
+        self.info_bar.body.setSpacing(SPACE["xs"])
         info_layout = QHBoxLayout()
         info_layout.setContentsMargins(0, 0, 0, 0)
         info_layout.setSpacing(SPACE["xs"])
         self.info_bar.body.addLayout(info_layout)
+        self.step1_status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.step1_status.setFixedHeight(32)
+        self.info_bar.body.addWidget(self.step1_status)
         footer_host = QWidget()
+        footer_host.setObjectName("insetHost")
+        footer_host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         footer_layout = QVBoxLayout(footer_host)
         footer_layout.setContentsMargins(0, SPACE["xs"], 0, SPACE["sm"])
         footer_layout.setSpacing(0)
@@ -277,6 +289,7 @@ class MediaDownloadPage(QWidget):
         self.info_status = ElidedLabel(_EMPTY_HINT)
         self.info_status.setObjectName("mutedLabel")
         self.info_status.hide()
+        self.info_bar.layout().addWidget(self.info_status)
         self.info_progress = QProgressBar()
         self.info_progress.setObjectName("downloadInfoProgress")
         self.info_progress.setRange(0, 100)
@@ -306,7 +319,6 @@ class MediaDownloadPage(QWidget):
         self.open_dir_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_dir_button.setToolTip("打开当前保存目录；已按来源建子目录时打开对应来源文件夹")
         self.open_dir_button.clicked.connect(self.open_current_directory)
-        info_layout.addWidget(self.info_status)
         info_layout.addWidget(dir_caption)
         info_layout.addWidget(self.dir_label, 1)
         info_layout.addWidget(self.choose_dir_button)
@@ -320,13 +332,14 @@ class MediaDownloadPage(QWidget):
 
         self.info_splitter = QSplitter(Qt.Orientation.Vertical)
         self.info_splitter.setObjectName("contentSplitter")
+        self.info_splitter.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.info_splitter.setChildrenCollapsible(False)
         self.info_splitter.setHandleWidth(6)
         self.info_splitter.addWidget(list_host)
         self.info_splitter.addWidget(footer_host)
         self.info_splitter.setStretchFactor(0, 1)
         self.info_splitter.setStretchFactor(1, 0)
-        self.info_splitter.setSizes([400, 62])
+        self.info_splitter.setSizes([400, 96])
         root.addWidget(self.info_splitter, 1)
 
         self.tree.hide()
@@ -390,6 +403,19 @@ class MediaDownloadPage(QWidget):
             source_label=self._source_label, skip_existing=True,
         )
         if already_complete:
+            # A complete copy on disk makes any earlier checkpoint obsolete;
+            # drop it so a stale "暂停 99%" cannot survive a UI refresh.
+            checkpoint = load_download_checkpoint(
+                DATA_DIR / "telegram" / "files",
+                message_id=item.message_id, file_id=item.file_id, expected_size=item.size,
+            )
+            if checkpoint is not None:
+                clear_download_checkpoint(
+                    DATA_DIR / "telegram" / "files",
+                    item.message_id, item.file_id,
+                    resume_dir=DATA_DIR / "telegram" / "download_resume",
+                    expected_size=item.size,
+                )
             return "已下载"
         checkpoint = load_download_checkpoint(
             DATA_DIR / "telegram" / "files",
@@ -510,8 +536,17 @@ class MediaDownloadPage(QWidget):
                 self._sync_group_status(parent)
             return
 
+    def _update_metric_chips(self):
+        """Keep the toolbar readouts aligned with the title/directory toolbars."""
+        groups = len({item.album_id for item in self._items if item.album_id})
+        self.chip_groups.set_value(str(groups))
+        self.chip_files.set_value(str(len(self._items)))
+        done = sum(1 for item in self._items if self._file_status(item) == "已下载")
+        self.chip_done.set_value(str(done))
+
     def _refresh_existing_status(self):
         """Refresh the status column against files already present on disk."""
+        self._update_metric_chips()
         for row in self._iter_rows():
             if row.childCount():
                 continue
@@ -756,6 +791,7 @@ class MediaDownloadPage(QWidget):
         )
         self.step1_status.setText(summary)
         self.step1_status.setToolTip(self.step1_status.text())
+        self._update_metric_chips()
 
     def _new_file_row(self, item: DownloadItem) -> QTreeWidgetItem:
         name = item.file_name or fallback_filename(item)

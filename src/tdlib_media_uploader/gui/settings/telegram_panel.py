@@ -75,6 +75,30 @@ class TelegramPanel(SettingsPanel):
         cred_layout.addWidget(helper_label)
         layout.addWidget(cred_card)
 
+        # 1b. Login Method Card
+        login_card, login_layout = self.create_card("登录方式")
+        login_row = QHBoxLayout()
+        login_row.setSpacing(14)
+        self.login_group = QButtonGroup(self)
+        self.radio_qr_login = QRadioButton("扫码登录（推荐）")
+        self.radio_phone_login = QRadioButton("手机号 + 验证码")
+        self.radio_qr_login.setToolTip(
+            "在已登录 Telegram 的手机或桌面端扫码确认；支持刷新二维码和随时切换为手机号登录。"
+        )
+        self.radio_phone_login.setToolTip("使用手机号与 Telegram 登录验证码进行验证。")
+        self.login_group.addButton(self.radio_qr_login, 0)
+        self.login_group.addButton(self.radio_phone_login, 1)
+        login_row.addWidget(self.radio_qr_login)
+        login_row.addWidget(self.radio_phone_login)
+        login_row.addStretch(1)
+        login_layout.addLayout(login_row)
+        login_hint = QLabel("点击左下角账号卡片的「登录 Telegram」或「重新登录」后按所选方式验证。")
+        login_hint.setObjectName("mutedLabel")
+        login_hint.setWordWrap(True)
+        login_layout.addWidget(login_hint)
+        self.radio_qr_login.toggled.connect(self._check_dirty)
+        layout.addWidget(login_card)
+
         # 2. Network Proxy Card
         proxy_card, proxy_layout = self.create_card("网络专线与代理")
         proxy_form = QFormLayout()
@@ -247,6 +271,10 @@ class TelegramPanel(SettingsPanel):
         raw_hash = _cfg("API_HASH", "YOUR_API_HASH")
         self.api_hash.setText(str(raw_hash if raw_hash not in ("YOUR_API_HASH", None) else ""))
 
+        qr_enabled = bool(_cfg("LOGIN_QR_ENABLED", True))
+        self.radio_qr_login.setChecked(qr_enabled)
+        self.radio_phone_login.setChecked(not qr_enabled)
+
         proxy_enabled = bool(_cfg("PROXY_ENABLED", False))
         self.radio_proxy.setChecked(proxy_enabled)
         self.radio_direct.setChecked(not proxy_enabled)
@@ -288,6 +316,7 @@ class TelegramPanel(SettingsPanel):
         return {
             "api_id": self.api_id.text().strip(),
             "api_hash": self.api_hash.text().strip(),
+            "qr_enabled": self.radio_qr_login.isChecked(),
             "proxy_enabled": self.radio_proxy.isChecked(),
             "proxy_type": self.proxy_type.currentData() or "socks5",
             "proxy_server": self.proxy_server.text().strip(),
@@ -333,6 +362,7 @@ class TelegramPanel(SettingsPanel):
         return {
             ("telegram", "api_id"): int(curr["api_id"]) if curr["api_id"].isdigit() else curr["api_id"],
             ("telegram", "api_hash"): curr["api_hash"],
+            ("login", "qr_enabled"): curr["qr_enabled"],
             ("proxy", "enabled"): curr["proxy_enabled"],
             ("proxy", "type"): curr["proxy_type"],
             ("proxy", "server"): curr["proxy_server"],

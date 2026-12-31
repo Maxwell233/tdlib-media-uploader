@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Scrollable detail dialog for selecting messages inside a forwarded group."""
+"""Scrollable detail dialog for inspecting or selecting messages in a group."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _date_text(timestamp: int) -> str:
 
 
 class ForwardDetailDialog(QDialog):
-    """Show every message of a group and let the user tick the ones to forward."""
+    """Show every message of a group; allow whole-group read-only or per-item selection."""
 
     def __init__(
         self,
@@ -34,6 +34,7 @@ class ForwardDetailDialog(QDialog):
         subtitle: str = "",
         items: Iterable[Any] = (),
         checked_ids: Iterable[int] = (),
+        readonly: bool = False,
     ):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -62,8 +63,12 @@ class ForwardDetailDialog(QDialog):
         for item in items:
             mid = int(getattr(item, "message_id", 0))
             box = QCheckBox(f"{_date_text(int(getattr(item, 'date', 0)))} · {item.label} · {item.summary}")
-            box.setChecked(mid in selected)
-            box.setCursor(Qt.CursorShape.PointingHandCursor)
+            box.setChecked(True if readonly else mid in selected)
+            if readonly:
+                box.setEnabled(False)
+                box.setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                box.setCursor(Qt.CursorShape.PointingHandCursor)
             self._boxes[mid] = box
             body.addWidget(box)
 
@@ -90,12 +95,15 @@ class ForwardDetailDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.addStretch(1)
-        all_btn = QPushButton("全选")
-        all_btn.setObjectName("compactButton")
-        all_btn.clicked.connect(lambda: self._set_all(True))
-        none_btn = QPushButton("全不选")
-        none_btn.setObjectName("compactButton")
-        none_btn.clicked.connect(lambda: self._set_all(False))
+        if not readonly:
+            all_btn = QPushButton("全选")
+            all_btn.setObjectName("compactButton")
+            all_btn.clicked.connect(lambda: self._set_all(True))
+            none_btn = QPushButton("全不选")
+            none_btn.setObjectName("compactButton")
+            none_btn.clicked.connect(lambda: self._set_all(False))
+            buttons.addWidget(all_btn)
+            buttons.addWidget(none_btn)
         ok_btn = QPushButton("确定")
         ok_btn.setObjectName("primaryButton")
         ok_btn.setDefault(True)
@@ -103,8 +111,8 @@ class ForwardDetailDialog(QDialog):
         cancel_btn = QPushButton("取消")
         cancel_btn.setObjectName("secondaryButton")
         cancel_btn.clicked.connect(self.reject)
-        for btn in (all_btn, none_btn, ok_btn, cancel_btn):
-            buttons.addWidget(btn)
+        buttons.addWidget(ok_btn)
+        buttons.addWidget(cancel_btn)
         layout.addLayout(buttons)
 
         self.resize(600, min(560, max(240, self.sizeHint().height())))

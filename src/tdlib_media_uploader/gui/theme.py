@@ -414,6 +414,10 @@ QFrame#surfaceCard, QFrame#panelCard {{
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['lg']}px;
 }}
+/* Uniform inset band around embedded cards (message manager workbench). */
+QSplitter#contentSplitter, QWidget#insetHost {{
+    background-color: {p.bg_base};
+}}
 QFrame#statCard {{
     background-color: {p.bg_card};
     border: 1px solid {p.border_subtle};
@@ -605,10 +609,45 @@ QFrame#sidebarStatusBox {{
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['md']}px;
 }}
+QWidget#sidebarAccountColumn {{
+    background: transparent;
+    border: 0;
+}}
+QLabel#sidebarAccountName {{
+    color: {p.text_primary};
+    font-size: {TYPE['caption']}px;
+    font-weight: 600;
+}}
+QLabel#sidebarAccountUsername {{
+    color: {p.accent_on_surface};
+    font-size: {TYPE['micro']}px;
+}}
+QLabel#sidebarAccountId {{
+    color: {p.text_muted};
+    font-size: {TYPE['micro']}px;
+    font-family: {FONT_MONO};
+}}
 QLabel#sidebarStatusText {{
     color: {p.text_secondary};
-    font-size: {TYPE['caption']}px;
+    font-size: {TYPE['micro']}px;
     font-weight: 500;
+}}
+QLabel#sidebarAvatar {{
+    background: transparent;
+    border: 0;
+}}
+QPushButton#sidebarLoginButton {{
+    min-height: 24px;
+    padding: 2px 8px;
+    border-radius: {RADIUS['sm']}px;
+    border: 1px solid {p.accent};
+    background-color: {p.accent};
+    color: #ffffff;
+    font-size: {TYPE['micro']}px;
+    font-weight: 600;
+}}
+QPushButton#sidebarLoginButton:hover {{
+    background-color: {p.accent_hover};
 }}
 QLabel#sidebarVersionLabel {{
     color: {p.text_muted};
@@ -667,7 +706,7 @@ QPushButton:disabled {{
 QPushButton#primaryButton {{
     background-color: {p.accent_fill};
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 {mix(p.accent_fill, p.accent, 0.28)}, stop:1 {p.accent_fill});
+        stop:0 {p.accent}, stop:1 {p.accent_fill});
     border: 1px solid {p.accent_fill};
     color: {p.accent_text};
     font-weight: 600;

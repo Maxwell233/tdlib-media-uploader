@@ -13,12 +13,15 @@ class AuthBridge(QObject):
     """Bridge authentication prompts from a worker thread to the GUI."""
 
     requested = Signal(str, bool)
+    qr_requested = Signal(str)
+    qr_hidden = Signal()
 
     def __init__(self):
         super().__init__()
         self._lock = threading.Lock()
         self._event: threading.Event | None = None
         self._value = ""
+        self.qr_mode: str | None = None
 
     def ask(self, prompt: str, password: bool = False, *, stopped=None) -> str:
         event = threading.Event()
@@ -40,6 +43,15 @@ class AuthBridge(QObject):
             event = self._event
         if event is not None:
             event.set()
+
+    def show_qr(self, link: str):
+        self.qr_requested.emit(str(link))
+
+    def hide_qr(self):
+        self.qr_hidden.emit()
+
+    def switch_to_phone(self):
+        self.qr_mode = "phone"
 
 
 class GuiConsoleUI(QObject):
@@ -114,6 +126,12 @@ class GuiConsoleUI(QObject):
         self._stop_after_current.set()
         self.auth_bridge.answer("")
 
+    def reset_stop(self):
+        """Clear cancellation markers before a fresh interactive login attempt."""
+
+        self._stop_requested.clear()
+        self._stop_after_current.clear()
+
     def request_immediate_stop(self):
         """Abort the current transport and preserve an ambiguous send."""
 
@@ -123,6 +141,20 @@ class GuiConsoleUI(QObject):
         with self._client_lock:
             if self._client is not None:
                 self._cancel_client(self._client)
+
+    @property
+    def qr_mode(self):
+        return self.auth_bridge.qr_mode
+
+    @qr_mode.setter
+    def qr_mode(self, value):
+        self.auth_bridge.qr_mode = value
+
+    def show_qr(self, link: str):
+        self.auth_bridge.show_qr(link)
+
+    def hide_qr(self):
+        self.auth_bridge.hide_qr()
 
     def prompt(self, text: str, *, password: bool = False) -> str:
         value = self.auth_bridge.ask(text, password, stopped=self._stop_after_current)
