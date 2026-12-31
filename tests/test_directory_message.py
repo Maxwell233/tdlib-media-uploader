@@ -708,9 +708,8 @@ def test_toc_page_extract_preview_send_flow(qt_app, tmp_path):
     assert page.step_rail._hints[0] == "已选择来源"
     page.extract_button.click()
     assert events == ["extract"]
-    page.pick_channel_button.click()
-    page.pick_group_button.click()
-    assert events[-2:] == [("pick-source", "channel"), ("pick-source", "forum_topic")]
+    page.pick_target_button.click()
+    assert events[-1] == ("pick-source", "all")
     qt_app.processEvents()
 
     extraction = _page_extraction(tmp_path)

@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication, QDialog
 
-from tdlib_media_uploader.gui import config_service, main_window
-from tdlib_media_uploader.gui.dialogs import target_dialog
+from tdlib_media_uploader.gui import main_window
+from tdlib_media_uploader.gui.dialogs import target_picker as target_picker_module
+from tdlib_media_uploader.gui.dialogs.target_picker import TargetPicker
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram.targets import TargetDirectory, TargetRejected
 from tdlib_media_uploader.telegram.tdlib_common import TDLibError
@@ -79,7 +80,7 @@ class SourceChatTests(unittest.TestCase):
 
     def test_source_error_message_adds_actionable_hint(self):
         text = main_window._source_error_message("TDLib error 400: Chat not found")
-        self.assertIn("查找频道 / 查找群组和话题", text)
+        self.assertIn("查找目标", text)
         self.assertIn("最近目标", text)
         self.assertEqual(main_window._source_error_message("其他错误"), "其他错误")
 
@@ -101,13 +102,22 @@ class SourceChatTests(unittest.TestCase):
             main_window.MainWindow._forward_failed(stub, "TDLib error 400: Chat not found")
         self.assertEqual(len(warnings), 2)
         for text in statuses + [w[2] for w in warnings]:
-            self.assertIn("查找频道 / 查找群组和话题", text)
+            self.assertIn("查找目标", text)
 
 
-class SourceTargetDialogTests(unittest.TestCase):
+class SourceTargetPickerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def _picker(self, prefs, session, **kwargs):
+        picker = TargetPicker(
+            session, None, prefs, lambda: False,
+            target_mode="all", source_mode=True, **kwargs,
+        )
+        self._pump_until(lambda: picker._worker is None)
+        picker._show_recent()
+        return picker
 
     def test_source_mode_verifies_online_and_does_not_rewrite_config(self):
         prefs = UiPreferences(self._tmp())
@@ -118,38 +128,27 @@ class SourceTargetDialogTests(unittest.TestCase):
             "type": {"@type": "chatTypeSupergroup", "supergroup_id": 1234567006,
                      "is_channel": True},
         } if query["@type"] == "getChat" else None)
-        session = SimpleNamespace(target_client=lambda _config: client)
-        writes = []
-        with patch.object(target_dialog, "_write_config_values", writes.append):
-            dialog = target_dialog.TargetDialog(
-                "video", session=session, config=config_service.get_config(),
-                preferences=prefs, source_mode=True, initial_mode="channel",
-            )
-            self.assertEqual(dialog.target_mode.currentData(), "channel")
-            self.assertEqual(dialog.save_button.text(), "使用此来源")
-            dialog.recent.setCurrentRow(0)
-            dialog._save()
-            self._pump_until(lambda: dialog.result() == QDialog.DialogCode.Accepted)
-        self.assertEqual(writes, [])
-        self.assertEqual(dialog.selection[0], CHANNEL_TARGET)
-        self.assertEqual(dialog.selection[1]["chat_title"], "示例频道 [Demo]")
+        picker = self._picker(prefs, SimpleNamespace(target_client=lambda _config: client))
+        with patch.object(main_window, "_write_config_values") as writes:
+            picker.results.setCurrentRow(0)
+            picker.choose.click()
+            self._pump_until(lambda: picker.result() == QDialog.DialogCode.Accepted)
+        writes.assert_not_called()
+        self.assertEqual(picker.selection[0], CHANNEL_TARGET)
+        self.assertEqual(picker.selection[1]["chat_title"], "示例频道 [Demo]")
 
     def test_source_mode_allows_offline_recent_selection(self):
         prefs = UiPreferences(self._tmp())
         prefs.remember_target(CHANNEL_TARGET)
         prefs.save_target_label(CHANNEL_TARGET, chat_title="示例频道 [Demo]")
-        session = SimpleNamespace(target_client=lambda _config: None)
-        dialog = target_dialog.TargetDialog(
-            "video", session=session, config=config_service.get_config(),
-            preferences=prefs, source_mode=True, initial_mode="channel",
-        )
-        dialog.recent.setCurrentRow(0)
-        self.assertIn("未连接时可直接选择", dialog.hint.text())
-        with patch.object(target_dialog.QMessageBox, "warning") as warning:
-            dialog._save()
+        picker = self._picker(prefs, SimpleNamespace(target_client=lambda _config: None))
+        picker.results.setCurrentRow(0)
+        with patch.object(target_picker_module.QMessageBox, "warning") as warning:
+            picker.choose.click()
         warning.assert_not_called()
-        self.assertEqual(dialog.selection[0], CHANNEL_TARGET)
-        self.assertEqual(dialog.selection[1]["chat_title"], "示例频道 [Demo]")
+        self.assertEqual(picker.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(picker.selection[0], CHANNEL_TARGET)
+        self.assertEqual(picker.selection[1]["chat_title"], "示例频道 [Demo]")
 
     def test_source_mode_rejects_stale_chat_with_warning(self):
         prefs = UiPreferences(self._tmp())
@@ -157,18 +156,15 @@ class SourceTargetDialogTests(unittest.TestCase):
         client = SimpleNamespace(request_target_info=lambda _query, cancelled=None: (_ for _ in ()).throw(
             TDLibError(400, "Chat not found"),
         ))
-        session = SimpleNamespace(target_client=lambda _config: client)
-        dialog = target_dialog.TargetDialog(
-            "video", session=session, config=config_service.get_config(),
-            preferences=prefs, source_mode=True, initial_mode="channel",
-        )
-        dialog.recent.setCurrentRow(0)
-        with patch.object(target_dialog.QMessageBox, "warning") as warning:
-            dialog._save()
+        picker = self._picker(prefs, SimpleNamespace(target_client=lambda _config: client))
+        picker.results.setCurrentRow(0)
+        with patch.object(target_picker_module.QMessageBox, "warning") as warning:
+            picker.choose.click()
             self._pump_until(lambda: warning.called)
-        self.assertIsNone(dialog.selection)
+        self.assertIsNone(picker.selection)
         warning.assert_called_once()
-        self.assertIn("查找频道 / 查找群组和话题", warning.call_args.args[2])
+        self.assertIn("来源不可用", warning.call_args.args[1])
+        self.assertIn("重新在线选择来源", warning.call_args.args[2])
 
     def test_source_verification_runs_off_gui_thread(self):
         prefs = UiPreferences(self._tmp())
@@ -184,26 +180,22 @@ class SourceTargetDialogTests(unittest.TestCase):
                              "is_channel": True}}
 
         client = SimpleNamespace(request_target_info=request)
-        session = SimpleNamespace(target_client=lambda _config: client)
-        dialog = target_dialog.TargetDialog(
-            "video", session=session, config=config_service.get_config(),
-            preferences=prefs, source_mode=True, initial_mode="channel",
-        )
-        dialog.recent.setCurrentRow(0)
+        picker = self._picker(prefs, SimpleNamespace(target_client=lambda _config: client))
+        picker.results.setCurrentRow(0)
         try:
-            dialog._save()
+            picker.choose.click()
             self.assertFalse(gate.is_set())
-            self.assertIsNotNone(dialog._verify_worker)
-            self.assertFalse(dialog.save_button.isEnabled())
-            self.assertIn("正在在线核对", dialog.hint.text())
+            self.assertIsNotNone(picker._worker)
+            self.assertFalse(picker.choose.isEnabled())
+            self.assertIn("正在在线核对", picker.status.text())
             gate.set()
-            self._pump_until(lambda: dialog.result() == QDialog.DialogCode.Accepted)
+            self._pump_until(lambda: picker.result() == QDialog.DialogCode.Accepted)
         finally:
             gate.set()
-            if dialog._verify_worker is not None:
-                dialog._verify_worker.wait(3000)
-        self.assertEqual(dialog.selection[0], CHANNEL_TARGET)
-        self.assertEqual(dialog.selection[1]["chat_title"], "示例频道 [Demo]")
+            if picker._worker is not None:
+                picker._worker.wait(3000)
+        self.assertEqual(picker.selection[0], CHANNEL_TARGET)
+        self.assertEqual(picker.selection[1]["chat_title"], "示例频道 [Demo]")
 
     def test_source_timeout_falls_back_to_cached_names(self):
         prefs = UiPreferences(self._tmp())
@@ -212,18 +204,14 @@ class SourceTargetDialogTests(unittest.TestCase):
         client = SimpleNamespace(request_target_info=lambda _query, cancelled=None: (_ for _ in ()).throw(
             TimeoutError("TDLib 请求超时：getChat"),
         ))
-        session = SimpleNamespace(target_client=lambda _config: client)
-        dialog = target_dialog.TargetDialog(
-            "video", session=session, config=config_service.get_config(),
-            preferences=prefs, source_mode=True, initial_mode="channel",
-        )
-        dialog.recent.setCurrentRow(0)
-        with patch.object(target_dialog.QMessageBox, "warning") as warning:
-            dialog._save()
-            self._pump_until(lambda: dialog.result() == QDialog.DialogCode.Accepted)
+        picker = self._picker(prefs, SimpleNamespace(target_client=lambda _config: client))
+        picker.results.setCurrentRow(0)
+        with patch.object(target_picker_module.QMessageBox, "warning") as warning:
+            picker.choose.click()
+            self._pump_until(lambda: picker.result() == QDialog.DialogCode.Accepted)
         warning.assert_not_called()
-        self.assertEqual(dialog.selection[0], CHANNEL_TARGET)
-        self.assertEqual(dialog.selection[1]["chat_title"], "示例频道 [Demo]")
+        self.assertEqual(picker.selection[0], CHANNEL_TARGET)
+        self.assertEqual(picker.selection[1]["chat_title"], "示例频道 [Demo]")
 
     def test_plain_group_source_is_remembered_and_reloaded(self):
         path = self._tmp()
@@ -236,31 +224,32 @@ class SourceTargetDialogTests(unittest.TestCase):
         self.assertEqual(reloaded.get_shared_message_source(), PLAIN_GROUP_TARGET)
         self.assertEqual(reloaded.get_target_label(PLAIN_GROUP_TARGET), {"chat_title": "示例群组", "topic_name": ""})
 
-    def test_plain_group_source_accepts_and_upload_dialog_hides_it(self):
+    def test_plain_group_source_accepts_and_merged_picker_shows_it(self):
         prefs = UiPreferences(self._tmp())
         prefs.remember_target(PLAIN_GROUP_TARGET)
         prefs.save_target_label(PLAIN_GROUP_TARGET, chat_title="示例群组")
-        client = SimpleNamespace(request_target_info=lambda _query, cancelled=None: {
-            "@type": "chat", "id": PLAIN_GROUP_TARGET["chat_id"], "title": "示例群组",
-            "type": {"@type": "chatTypeSupergroup", "supergroup_id": 1234567003,
-                     "is_channel": False},
-        })
-        session = SimpleNamespace(target_client=lambda _config: client)
-        source_dialog = target_dialog.TargetDialog(
-            "video", session=session, config=config_service.get_config(),
-            preferences=prefs, source_mode=True, initial_mode="forum_topic",
-        )
-        source_dialog.recent.setCurrentRow(0)
-        with patch.object(target_dialog.QMessageBox, "warning") as warning:
-            source_dialog._save()
-            self._pump_until(lambda: source_dialog.result() == QDialog.DialogCode.Accepted)
+
+        def request(query, cancelled=None):
+            if query["@type"] == "getChat":
+                return {"@type": "chat", "id": PLAIN_GROUP_TARGET["chat_id"], "title": "示例群组",
+                        "type": {"@type": "chatTypeSupergroup", "supergroup_id": 1234567003,
+                                 "is_channel": False}}
+            if query["@type"] == "getSupergroup":
+                return {"@type": "supergroup", "is_forum": False}
+            return None
+
+        session = SimpleNamespace(target_client=lambda _config: SimpleNamespace(request_target_info=request))
+        picker = self._picker(prefs, session)
+        picker.results.setCurrentRow(0)
+        with patch.object(target_picker_module.QMessageBox, "warning") as warning:
+            picker.choose.click()
+            self._pump_until(lambda: picker.result() == QDialog.DialogCode.Accepted)
         warning.assert_not_called()
-        self.assertEqual(source_dialog.selection[0], PLAIN_GROUP_TARGET)
-        self.assertEqual(source_dialog.selection[1]["chat_title"], "示例群组")
-        upload_dialog = target_dialog.TargetDialog(
-            "video", preferences=prefs, source_mode=False, initial_mode="forum_topic",
-        )
-        self.assertEqual(upload_dialog.recent.count(), 0)
+        self.assertEqual(picker.selection[0], PLAIN_GROUP_TARGET)
+        self.assertEqual(picker.selection[1]["chat_title"], "示例群组")
+        merged = TargetPicker(SimpleNamespace(target_client=lambda _config: None), None, prefs,
+                              lambda: False, target_mode="all")
+        self.assertIn("示例群组", merged.results.item(0).text())
         from tdlib_media_uploader.gui.pages.title_editor import TitlePage
         self.assertEqual(
             TitlePage._format_choice(PLAIN_GROUP_TARGET, {"chat_title": "示例群组"}),

@@ -1,5 +1,18 @@
 # 更新记录
 
+## 2.5.58-workbuddy
+
+- 移除中间目标弹窗：删除 `gui/dialogs/target_dialog.py` 及其导出，`gui/main_window.py` 统一通过 `_pick_target` / `_remember_picked_target` 直接打开 `TargetPicker(target_mode="all")`；`_edit_target` 按媒体类型写回 `telegram.<kind>` 的活动目标字段、刷新扫描与标签，未变更目标仅刷新名称缓存。
+- 来源核对迁移：`gui/dialogs/target_picker.py` 新增 `source_mode` 与 `_confirm_selection` / `_source_verified`，选中来源后由 `TargetLookupWorker.verify_source` 在后台核对；`TargetRejected` 弹「来源不可用」提示，网络/超时错误回退缓存名称；状态文案去掉「返回上传目标窗口」。
+- 测试：`tests/test_source_selection.py` 改为 `SourceTargetPickerTests` 覆盖在线核对、离线回退、失效来源警告、后台线程、超时降级与普通群组；`tests/test_telegram_targets.py` 与 `tests/test_ui_refresh_regressions.py` 改为验证 `_pick_target` / `_edit_target` 的目标写入、取消与扫描失效。
+- `VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`、`source-release/make_source_zip.py` 同步至 `2.5.58-workbuddy`。
+
+## 2.5.57-workbuddy
+
+- 统一目标选择：`gui/dialogs/target_dialog.py` 合并「查找频道…」「查找群组和话题…」为「查找目标…」并统一调用 `TargetPicker(target_mode="all")`；`gui/pages/title_editor.py`、`gui/pages/toc.py` 合并来源/发送目标拆分按钮为「查找目标…」「选择目标…」；`gui/pages/message_manager.py` 共享来源按钮直接请求 `all`；`gui/main_window.py` 三个来源/目标入口统一走合并选择器。
+- 常用目标：`gui/dialogs/target_picker.py` 将「常用群组」「固定此群组」及相关状态文案改为「常用目标」「固定此目标」，固定列表按最近目标/在线结果保留频道与普通群组类型；`RELEASE_NOTES.md`、`VERSION`、`sidebar.py`、`main_window.py`、`source-release/make_source_zip.py` 同步至 `2.5.57-workbuddy`。
+- 测试：更新 `tests/test_telegram_targets.py`、`tests/test_source_selection.py`、`tests/test_source_card.py`、`tests/test_title_editor.py`、`tests/test_directory_message.py`，新增常用目标频道直接选中回归。
+
 ## 2.5.56-workbuddy
 
 - 核对策略迁移：`gui/pages/inflight.py` 新增「未确认结果按未发送处理，自动重发」复选框与策略横幅、自动处理记录查看对话框；`gui/preferences.py` 新增 `inflight_options` / `get_inflight_options` / `save_inflight_options`；`gui/settings/advanced_panel.py` 移除自动只读核对复选框；`resources/default_config.toml` 保留 `auto_reconcile` 作为旧配置迁移回退。

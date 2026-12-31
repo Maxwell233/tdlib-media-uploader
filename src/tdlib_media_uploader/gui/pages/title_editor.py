@@ -203,22 +203,18 @@ class TitlePage(QWidget):
         self.source_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.source_combo.setPlaceholderText("选择本地记录中的目标，或点击右侧查找…")
         self.source_combo.currentIndexChanged.connect(self._source_changed)
-        self.pick_channel_button = QPushButton("查找频道…")
-        self.pick_channel_button.setObjectName("secondaryButton")
-        self.pick_channel_button.setIcon(get_svg_icon("search", 12, 12))
-        self.pick_channel_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.pick_channel_button.setToolTip("与上传目标相同的选择方式：搜索、手动填写 ID，并在线核对当前账号")
-        self.pick_channel_button.clicked.connect(lambda: self.pick_source_requested.emit("channel"))
-        self.pick_group_button = QPushButton("查找群组和话题…")
-        self.pick_group_button.setObjectName("secondaryButton")
-        self.pick_group_button.setIcon(get_svg_icon("search", 12, 12))
-        self.pick_group_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.pick_group_button.setToolTip("与上传目标相同的选择方式：搜索、手动填写 ID，并在线核对当前账号")
-        self.pick_group_button.clicked.connect(lambda: self.pick_source_requested.emit("forum_topic"))
+        self.pick_target_button = QPushButton("查找目标…")
+        self.pick_target_button.setObjectName("secondaryButton")
+        self.pick_target_button.setIcon(get_svg_icon("search", 12, 12))
+        self.pick_target_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick_target_button.setToolTip("与转发目标相同的选择方式：频道、群组和话题合并查找，支持常用/最近目标、手动填写 ID 与在线核对")
+        self.pick_target_button.clicked.connect(lambda: self.pick_source_requested.emit("all"))
+        # Backward-compatible aliases for callers/tests using the old split buttons.
+        self.pick_channel_button = self.pick_target_button
+        self.pick_group_button = self.pick_target_button
         row.addWidget(label)
         row.addWidget(self.source_combo, 1)
-        row.addWidget(self.pick_channel_button)
-        row.addWidget(self.pick_group_button)
+        row.addWidget(self.pick_target_button)
         panel.body.addLayout(row)
 
         self.target_ids_label = ElidedLabel()
@@ -1281,7 +1277,7 @@ class TitlePage(QWidget):
         self._busy_mode = mode if active else ""
         enabled = not self._busy
         for widget in (
-            self.source_combo, self.pick_channel_button, self.pick_group_button,
+            self.source_combo, self.pick_target_button,
             self.group_title_check, self.filenames_check, self.numbered_check,
             self.numbering_enabled_check,
             self.group_style_row, self.filename_style_row,
@@ -1414,8 +1410,7 @@ class TitlePage(QWidget):
         self.apply_requested.emit()
 
     def refresh_theme(self):
-        self.pick_channel_button.setIcon(get_svg_icon("search", 12, 12))
-        self.pick_group_button.setIcon(get_svg_icon("search", 12, 12))
+        self.pick_target_button.setIcon(get_svg_icon("search", 12, 12))
         self.extract_button.setIcon(get_svg_icon("refresh", 13, 13))
         self.apply_button.setIcon(get_svg_icon("telegram", 13, 13))
         self.stop_button.setIcon(get_svg_icon("stop", 12, 12))

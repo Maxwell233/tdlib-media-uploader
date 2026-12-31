@@ -591,9 +591,7 @@ class MessageManagerPage(QWidget):
     def _shared_pick_clicked(self):
         if self.current_tab() == "history":
             return
-        target = self.source_combo.currentData()
-        mode = "channel" if isinstance(target, dict) and target.get("target_mode") == "channel" else "forum_topic"
-        self.pick_source_requested.emit(mode)
+        self.pick_source_requested.emit("all")
 
     def set_forward_checkpoint_seen(self, raw_seen: int) -> None:
         """Reflect a saved forward-scan checkpoint on the shared scan button."""

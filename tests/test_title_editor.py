@@ -503,9 +503,8 @@ def test_title_page_extract_edit_and_apply_flow(qt_app):
     assert page.title_options() == titles.TitleOptions(True, True, True)
     page.extract_button.click()
     assert events == ["extract"]
-    page.pick_channel_button.click()
-    page.pick_group_button.click()
-    assert events[-2:] == [("pick", "channel"), ("pick", "forum_topic")]
+    page.pick_target_button.click()
+    assert events[-1] == ("pick", "all")
     qt_app.processEvents()
 
     extraction = titles.extract_title_history(

@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QInputDialog, QPushButton
 
 from conftest import task_for
-from tdlib_media_uploader.gui.dialogs import target_dialog
+from tdlib_media_uploader.gui import main_window
 from tdlib_media_uploader.gui.dialogs.target_picker import TargetPicker
 from tdlib_media_uploader.gui.preferences import UiPreferences
 from tdlib_media_uploader.telegram.targets import TargetDirectory, TargetRejected
@@ -179,12 +179,13 @@ def test_channel_picker_filters_online_results_and_cached_targets(qt_app, pump, 
     assert offline.results.item(0).data(Qt.ItemDataRole.UserRole)[0] == CHANNEL_TARGET
 
 
-def test_target_dialog_uses_selected_mode_and_fills_its_ids(qt_app, tmp_path, monkeypatch):
+def test_main_window_pick_target_uses_merged_picker_directly(monkeypatch):
+    calls = []
+
     class Picker:
-        def __init__(self, *_args, target_mode):
-            targets = {"channel": CHANNEL_TARGET, "forum_topic": FORUM}
-            modes.append(target_mode)
-            self.selection = targets[target_mode], {}
+        def __init__(self, *_args, **kwargs):
+            calls.append((kwargs.get("target_mode"), kwargs.get("source_mode")))
+            self.selection = next(selections), {"chat_title": "照片频道"}
 
         def exec(self):
             return QDialog.DialogCode.Accepted
@@ -192,19 +193,33 @@ def test_target_dialog_uses_selected_mode_and_fills_its_ids(qt_app, tmp_path, mo
         def deleteLater(self):
             pass
 
-    modes = []
-    monkeypatch.setattr(target_dialog, "TargetPicker", Picker)
-    dialog = target_dialog.TargetDialog(session=object(), preferences=UiPreferences(tmp_path / "ui.json"))
-    for mode, button_text in (("channel", "查找频道…"), ("forum_topic", "查找群组和话题…")):
-        dialog.target_mode.setCurrentIndex(dialog.target_mode.findData(mode))
-        pick = next(button for button in dialog.findChildren(QPushButton) if button.text() == button_text)
-        pick.click()
-        assert dialog.target_mode.currentData() == mode
+    selections = iter([CHANNEL_TARGET, FORUM])
+    monkeypatch.setattr(main_window, "TargetPicker", Picker)
+    stub = SimpleNamespace(
+        telegram_session=object(), worker=None,
+        nav_sidebar=SimpleNamespace(preferences=object()),
+    )
+    assert main_window.MainWindow._pick_target(stub) == (CHANNEL_TARGET, {"chat_title": "照片频道"})
+    assert main_window.MainWindow._pick_target(stub, source_mode=True) == (FORUM, {"chat_title": "照片频道"})
+    assert calls == [("all", False), ("all", True)]
 
-    assert modes == ["channel", "forum_topic"]
-    assert dialog.channel_chat_id.text() == str(CHANNEL)
-    assert dialog.chat_id.text() == str(GROUP)
-    assert dialog.topic_id.text() == "41"
+
+def _edit_target_stub(selection, *, on_status=None):
+    return SimpleNamespace(
+        _can_change_configuration=lambda: True,
+        _pick_target=lambda **_kw: selection,
+        _remember_picked_target=lambda preferences, target, names: (
+            main_window.MainWindow._remember_picked_target(preferences, target, names)
+        ),
+        _upload_page=lambda _kind: SimpleNamespace(
+            clear_scan_result=lambda: None, refresh_target_label=lambda: None,
+        ),
+        home=SimpleNamespace(clear_scan=lambda: None),
+        settings_page=SimpleNamespace(refresh=lambda: None),
+        task_page=SimpleNamespace(refresh_target_labels=lambda: None),
+        queue=SimpleNamespace(schedule=lambda: None),
+        statusBar=lambda: SimpleNamespace(showMessage=on_status or (lambda _m: None)),
+    )
 
 
 def test_qt_picker_back_restores_chat_search_without_another_request(qt_app, pump, tmp_path):
@@ -404,7 +419,7 @@ def test_pinned_group_opens_on_restart_and_creates_a_topic_directly(qt_app, pump
     picker.results.setCurrentRow(0)
     picker.choose.click()
     pump(lambda: picker._worker is None)
-    assert picker.pin_group.text() == "固定此群组"
+    assert picker.pin_group.text() == "固定此目标"
     picker.pin_group.click()
     assert UiPreferences(prefs_path).pinned_groups == {GROUP: "摄影交流群"}
     picker.pinned.click()
@@ -525,77 +540,46 @@ def test_topic_actions_fit_narrow_picker_without_hiding_confirmation(qt_app, tmp
     picker.close()
 
 
-def test_recent_target_preview_disambiguates_names_and_only_saves_active_ids(qt_app, tmp_path, monkeypatch):
-    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
-
+def test_recent_target_rows_disambiguate_names_and_only_saves_active_ids(qt_app, tmp_path, monkeypatch):
     prefs = UiPreferences(tmp_path / "prefs.json")
     other = {**CHANNEL_TARGET, "chat_id": CHANNEL - 1, "channel_chat_id": CHANNEL - 1}
     for target in (CHANNEL_TARGET, other, FORUM):
         prefs.remember_target(target)
         prefs.save_target_label(target, chat_title="作品集", topic_name="柏林" if target == FORUM else "")
-    monkeypatch.setattr(editor, "_target_for", lambda _: FORUM)
+    picker = TargetPicker(SimpleNamespace(target_client=lambda _: None), None, prefs, lambda: False,
+                          target_mode="all")
+    labels = [picker.results.item(i).text() for i in range(picker.results.count())]
+    assert sum("作品集  ·  频道" in label for label in labels) == 2
+    assert any(f"Chat ID {CHANNEL - 1}" in label for label in labels)
+    assert any(f"Chat ID {CHANNEL}" in label for label in labels)
     writes = []
-    monkeypatch.setattr(target_dialog, "_write_config_values", writes.append)
-    dialog = target_dialog.TargetDialog("image", preferences=prefs)
-    assert dialog.recent.currentRow() == 0
-    dialog.manual.click()
-    dialog.topic_id.setText("invalid")
-    assert not dialog.save_button.isEnabled()
-    dialog.manual.click()
-    for row, expected in ((1, CHANNEL - 1), (2, CHANNEL)):
-        dialog.recent.setCurrentRow(row)
-        assert dialog.target_mode.currentData() == "channel"
-        assert dialog.preview_name.text() == "频道 · 作品集"
-        assert dialog.preview_ids.text() == f"Chat ID {expected}"
-        assert dialog.save_button.isEnabled()
-    assert writes == [] and prefs.recent_targets[0]["chat_id"] == GROUP
-    dialog.save_button.click()
+    monkeypatch.setattr(main_window, "_write_config_values", writes.append)
+    monkeypatch.setattr(main_window, "_target_for", lambda _: FORUM)
+    stub = _edit_target_stub((CHANNEL_TARGET, {"chat_title": "作品集"}))
+    stub.nav_sidebar = SimpleNamespace(preferences=prefs)
+    main_window.MainWindow._edit_target(stub, "image")
     assert writes == [{("telegram.image", "target_mode"): "channel", ("telegram.image", "channel_chat_id"): CHANNEL}]
     assert UiPreferences(prefs.path).recent_targets[0] == CHANNEL_TARGET
 
 
-def test_direct_channel_lookup_can_be_cancelled_and_manual_edits_drop_stale_names(qt_app, tmp_path, monkeypatch):
-    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
-
+def test_cancelled_picker_keeps_config_and_recent_targets_untouched(qt_app, tmp_path, monkeypatch):
     prefs = UiPreferences(tmp_path / "prefs.json")
-    monkeypatch.setattr(editor, "_target_for", lambda _: FORUM)
     writes = []
-    monkeypatch.setattr(target_dialog, "_write_config_values", writes.append)
-    responses = iter([QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted])
-
-    def make_picker(*args, target_mode):
-        assert target_mode == "channel"
-        return SimpleNamespace(exec=lambda: next(responses), deleteLater=lambda: None,
-                               selection=(CHANNEL_TARGET, {"chat_title": "照片频道"}))
-
-    monkeypatch.setattr(target_dialog, "TargetPicker", make_picker)
-    dialog = target_dialog.TargetDialog(session=object(), preferences=prefs)
-    button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "查找频道…")
-    button.click()
-    assert dialog.target_mode.currentData() == "forum_topic"
-    assert str(GROUP) in dialog.preview_ids.text()
-    button.click()
-    assert dialog.target_mode.currentData() == "channel"
-    assert "照片频道" in dialog.preview_name.text()
-    dialog.channel_chat_id.setText(str(CHANNEL - 1))
-    assert "照片频道" not in dialog.preview_name.text()
-    dialog.reject()
-    assert not writes and not prefs.recent_targets and not prefs.get_target_label(CHANNEL_TARGET)
+    monkeypatch.setattr(main_window, "_write_config_values", writes.append)
+    stub = _edit_target_stub(None)
+    stub.nav_sidebar = SimpleNamespace(preferences=prefs)
+    main_window.MainWindow._edit_target(stub, "video")
+    assert writes == []
+    assert prefs.recent_targets == []
 
 
 def test_same_channel_can_refresh_name_without_rewriting_config(qt_app, tmp_path, monkeypatch):
-    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
-
-    monkeypatch.setattr(editor, "_target_for", lambda _: CHANNEL_TARGET)
+    monkeypatch.setattr(main_window, "_target_for", lambda _: CHANNEL_TARGET)
     prefs = UiPreferences(tmp_path / "prefs.json")
-    monkeypatch.setattr(target_dialog, "_write_config_values", lambda _: pytest.fail("unexpected config write"))
-    dialog = target_dialog.TargetDialog(session=object(), preferences=prefs)
-    monkeypatch.setattr(target_dialog, "TargetPicker", lambda *a, **k: SimpleNamespace(
-        exec=lambda: QDialog.DialogCode.Accepted, deleteLater=lambda: None,
-        selection=(CHANNEL_TARGET, {"chat_title": "新名称"})))
-    dialog._pick("channel")
-    assert not prefs.get_target_label(CHANNEL_TARGET)
-    dialog.save_button.click()
+    monkeypatch.setattr(main_window, "_write_config_values", lambda _: pytest.fail("unexpected config write"))
+    stub = _edit_target_stub((CHANNEL_TARGET, {"chat_title": "新名称"}))
+    stub.nav_sidebar = SimpleNamespace(preferences=prefs)
+    main_window.MainWindow._edit_target(stub, "video")
     assert prefs.get_target_label(CHANNEL_TARGET)["chat_title"] == "新名称"
 
 
@@ -622,7 +606,6 @@ def test_switch_to_channel_preserves_inactive_group_and_other_media_on_disk(qt_a
     import tomllib
 
     from tdlib_media_uploader.gui import config_service
-    from tdlib_media_uploader.gui.components import telegram_target_editor as editor
 
     path = tmp_path / "config.toml"
     path.write_text(
@@ -633,12 +616,11 @@ def test_switch_to_channel_preserves_inactive_group_and_other_media_on_disk(qt_a
     before = tomllib.loads(path.read_text(encoding="utf-8"))["telegram"]
     monkeypatch.setattr(config_service, "CONFIG_PATH", path)
     monkeypatch.setattr(config_service, "reload_config", lambda: "")
-    monkeypatch.setattr(editor, "_target_for", lambda _: FORUM)
+    monkeypatch.setattr(main_window, "_target_for", lambda _: FORUM)
     prefs = UiPreferences(tmp_path / "ui.json")
-    prefs.remember_target(CHANNEL_TARGET)
-    dialog = target_dialog.TargetDialog("video", preferences=prefs)
-    dialog.recent.setCurrentRow(0)
-    dialog.save_button.click()
+    stub = _edit_target_stub((CHANNEL_TARGET, {"chat_title": "照片频道"}))
+    stub.nav_sidebar = SimpleNamespace(preferences=prefs)
+    main_window.MainWindow._edit_target(stub, "video")
     after = tomllib.loads(path.read_text(encoding="utf-8"))["telegram"]
     assert after == {**before, "video": {**before["video"], "target_mode": "channel", "channel_chat_id": CHANNEL}}
 
@@ -893,20 +875,11 @@ def test_qt_picker_and_dialog_allow_plain_group_source(qt_app, pump, tmp_path, m
 
     prefs = UiPreferences(tmp_path / "prefs.json")
     offline_session = SimpleNamespace(target_client=lambda _config: None)
-    source_dialog = target_dialog.TargetDialog(
-        session=offline_session, preferences=prefs, source_mode=True,
+    offline_picker = TargetPicker(
+        offline_session, None, prefs, lambda: False, target_mode="all", source_mode=True,
     )
-    assert source_dialog.target_editor.allow_plain_group is True
-    source_dialog.target_mode.setCurrentIndex(source_dialog.target_mode.findData("forum_topic"))
-    source_dialog.chat_id.setText(str(PLAIN_GROUP))
-    source_dialog.topic_id.clear()
-    assert source_dialog.target_editor.validate(active_only=True) == (True, "")
-
-    upload_dialog = target_dialog.TargetDialog(session=object(), preferences=prefs)
-    assert upload_dialog.target_editor.allow_plain_group is False
-    upload_dialog.chat_id.setText(str(PLAIN_GROUP))
-    upload_dialog.topic_id.clear()
-    assert upload_dialog.target_editor.validate(active_only=True)[0] is False
+    assert offline_picker.source_mode is True
+    assert offline_picker._allow_plain_group is True
 
 
 def test_mixed_target_mode_allows_channel_group_and_topic_destinations(qt_app, pump, tmp_path):
@@ -976,3 +949,18 @@ def test_mixed_target_mode_allows_channel_group_and_topic_destinations(qt_app, p
         canonical_target({"target_mode": "forum_topic", "chat_id": GROUP, "forum_topic_id": 40}),
         {"chat_title": "摄影交流群", "topic_name": "柏林讨论"},
     )
+
+
+def test_pinned_channel_in_common_targets_selects_channel_directly(qt_app, tmp_path):
+    prefs_path = tmp_path / "ui.json"
+    prefs = UiPreferences(prefs_path)
+    prefs.remember_target(CHANNEL_TARGET)
+    prefs.save_target_label(CHANNEL_TARGET, chat_title="照片频道")
+    prefs.set_group_pinned(CHANNEL, "照片频道", pinned=True)
+    session = SimpleNamespace(target_client=lambda _: None)
+    picker = TargetPicker(session, None, prefs, lambda: False, target_mode="all")
+    assert picker.pinned.text() == "常用目标"
+    assert "照片频道" in picker.results.currentItem().text()
+    assert picker.choose.text() == "使用此频道"
+    picker.choose.click()
+    assert picker.selection[0] == CHANNEL_TARGET

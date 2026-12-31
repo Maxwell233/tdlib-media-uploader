@@ -130,7 +130,7 @@ class SourceCardTests(unittest.TestCase):
             emitted = []
             manager.pick_source_requested.connect(emitted.append)
             manager.pick_source_button.click()
-            self.assertEqual(emitted, ["forum_topic"])
+            self.assertEqual(emitted, ["all"])
             self.assertTrue(manager.source_combo.isHidden())
         finally:
             manager.close()

@@ -3,7 +3,7 @@
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QListWidgetItem, QPushButton,
+    QListWidgetItem, QMessageBox, QPushButton,
 )
 
 from ...config.snapshot import snapshot_config
@@ -13,29 +13,32 @@ from ..events import AuthBridge, GuiConsoleUI
 from ..integration import GuiCancelToken
 from .qr_login_dialog import QrLoginDialog
 from ..target_lookup import TargetLookupWorker, has_telegram_credentials
-from ...telegram.targets import TargetDirectory
+from ...telegram.targets import TargetDirectory, TargetRejected
 from ..theme import SPACE
 from .target_ui import target_buttons, target_layout, target_list, target_row
 
 
 class TargetPicker(QDialog):
     def __init__(self, session, config, preferences, can_login, parent=None, *,
-                 target_mode="forum_topic", allow_plain_group=False):
+                 target_mode="forum_topic", allow_plain_group=False, source_mode=False):
         super().__init__(parent)
         self._target_mode = target_mode
         self._all_targets = target_mode == "all"
         self._channel = target_mode == "channel"
         self._allow_plain_group = bool((allow_plain_group or self._all_targets) and not self._channel)
+        self.source_mode = bool(source_mode)
         self._chat_kind = "频道、群组和话题" if self._all_targets else ("频道" if self._channel else "群组")
-        self.setWindowTitle(
+        title = (
             "查找 Telegram 转发目标" if self._all_targets
             else ("查找 Telegram 频道" if self._channel else "查找 Telegram 群组和话题")
         )
+        self.setWindowTitle("查找 Telegram 来源" if self.source_mode else title)
         self.session = session
         self.config = snapshot_config(config, immutable=True)
         self.preferences = preferences
         self.can_login = can_login
         self.selection = None
+        self._pending_selection = None
         self._worker = None
         self._success = None
         self._closing = False
@@ -52,8 +55,8 @@ class TargetPicker(QDialog):
         self._topic_ids = set()
 
         layout = target_layout(
-            self, "查找频道、群组和话题" if self._all_targets
-            else ("查找频道" if self._channel else "查找群组和话题")
+            self, ("查找来源 · 频道、群组和话题" if self.source_mode else "查找频道、群组和话题")
+            if self._all_targets else ("查找频道" if self._channel else "查找群组和话题")
         )
         self.account = ElidedLabel()
         self.account.setObjectName("mutedLabel")
@@ -63,7 +66,7 @@ class TargetPicker(QDialog):
         self.all_chats = QPushButton(f"浏览{self._chat_kind}")
         self.all_chats.setToolTip(f"清除搜索条件，重新获取{self._chat_kind}")
         self.recent = QPushButton("最近目标")
-        self.pinned = QPushButton("常用群组")
+        self.pinned = QPushButton("常用目标")
         self.login = QPushButton("登录 Telegram")
         tabs = QFrame()
         tabs.setObjectName("segmentedFrame")
@@ -118,7 +121,7 @@ class TargetPicker(QDialog):
         self.more.setAutoDefault(False)
         self.create_topic = QPushButton("创建话题…")
         self.create_topic.setAutoDefault(False)
-        self.pin_group = QPushButton("固定此群组")
+        self.pin_group = QPushButton("固定此目标")
         self.pin_group.setAutoDefault(False)
         for button in (self.more, self.create_topic, self.pin_group):
             button.setObjectName("secondaryButton")
@@ -204,7 +207,7 @@ class TargetPicker(QDialog):
         self.pin_group.setEnabled(group is not None and not busy and current)
         if group is not None:
             pinned = group[0] in self.preferences.pinned_groups
-            self.pin_group.setText("取消固定" if pinned else "固定此群组")
+            self.pin_group.setText("取消固定" if pinned else "固定此目标")
         self.cancel.setEnabled(not self._creating_topic)
         self.login.setVisible(not connected)
         self.login.setEnabled(not busy)
@@ -285,13 +288,27 @@ class TargetPicker(QDialog):
         self._showing_pinned = True
         self._leave_topics()
         self.query.clear()
-        chats = tuple(self.preferences.pinned_groups.items())
+        known = {}
+        for target in self.preferences.recent_targets:
+            if not target.get("chat_id") or target.get("forum_topic_id"):
+                continue
+            if target.get("target_mode") == "channel":
+                known[target["chat_id"]] = (True, True)
+            elif target.get("target_mode") == "forum_topic":
+                known[target["chat_id"]] = (False, False)
+        for entry in self._chat_results:
+            if len(entry) >= 4 and (not entry[2] or entry[3]):
+                known[entry[0]] = (bool(entry[2]), bool(entry[3]))
+        chats = tuple(
+            (chat_id, title, *known.get(chat_id, (True, False)))
+            for chat_id, title in self.preferences.pinned_groups.items()
+        )
         self._show_chats(chats, selected_chat=selected_chat)
         if chats and self.results.currentItem() is None:
             self.results.setCurrentRow(0)
         self.status.setText(
-            "选择常用群组后，可直接创建话题或打开话题列表。"
-            if chats else "在群组列表中选中一个群组，再点击“固定此群组”。"
+            "选择常用目标后，可直接创建话题或打开话题列表。"
+            if chats else "在目标列表中选中一个频道或群组，再点击“固定此目标”。"
         )
 
     def _selected_group(self):
@@ -320,12 +337,12 @@ class TargetPicker(QDialog):
         try:
             self.preferences.set_group_pinned(chat_id, title, pinned=pin)
         except (OSError, RuntimeError, ValueError) as error:
-            self.status.setText(f"无法保存常用群组：{error}")
+            self.status.setText(f"无法保存常用目标：{error}")
             return
         if self._showing_pinned and self._chat is None:
             self._show_pinned(selected_chat=chat_id)
         self._update_controls()
-        self.status.setText(f"{'已固定' if pin else '已取消固定'}群组：{title}")
+        self.status.setText(f"{'已固定' if pin else '已取消固定'}目标：{title}")
 
     def _start(self, operation, success, *, login_ui=None, status="正在查询 Telegram…"):
         if self._worker is not None:
@@ -352,9 +369,49 @@ class TargetPicker(QDialog):
         if worker.cancelled.is_set():
             self.status.setText("已取消 Telegram 查询或登录")
         elif worker.error is not None:
+            if self.source_mode and isinstance(worker.error, TargetRejected):
+                self.status.setText(str(worker.error))
+                QMessageBox.warning(
+                    self, "来源不可用",
+                    f"当前登录账号无法读取该来源：{worker.error}\n\n"
+                    "可能原因：已退出该频道/群组、频道已删除，或最近目标来自其他账号。\n"
+                    "请重新在线选择来源，或点击「手动填写 ID」。",
+                )
+                return
+            if (self.source_mode and self._pending_selection
+                    and isinstance(worker.error, (TimeoutError, OSError, RuntimeError, ValueError))):
+                # Network/session errors degrade to cached names; the history
+                # scan verifies the source again before reading messages.
+                self.selection = self._pending_selection
+                self.accept()
+                return
             self.status.setText(str(worker.error))
         else:
             success(worker.result)
+
+    def _confirm_selection(self, target, names):
+        """Accept a target, verifying source accessibility first when needed."""
+        names = dict(names or {})
+        client = self._client() if self.source_mode else None
+        if client is None:
+            self.selection = target, names
+            self.accept()
+            return
+        self._pending_selection = target, names
+        self._start(
+            lambda cancelled: TargetLookupWorker.directory(client, cancelled).verify_source(target),
+            self._source_verified,
+            status="正在在线核对当前账号能否读取该来源…",
+        )
+
+    def _source_verified(self, verified):
+        target, names = self._pending_selection
+        verified_names = (verified[1] if verified else None) or {}
+        for key, value in verified_names.items():
+            if value:
+                names[key] = value
+        self.selection = target, names
+        self.accept()
 
     def _login(self):
         if self._client() is not None:
@@ -382,7 +439,7 @@ class TargetPicker(QDialog):
 
         def show_after_login(_result):
             if self._showing_pinned and self._chat is None:
-                self.status.setText("已连接 Telegram，可直接打开常用群组或创建话题。")
+                self.status.setText("已连接 Telegram，可直接打开常用目标或创建话题。")
             else:
                 self._search()
 
@@ -521,19 +578,16 @@ class TargetPicker(QDialog):
         chat_id = int(chat_text)
         title = str(chat_id)
         if self._channel:
-            self.selection = (
+            self._confirm_selection(
                 canonical_target({"target_mode": "channel", "channel_chat_id": chat_id}),
                 {"chat_title": title, "topic_name": ""},
             )
-            self.accept()
             return
         if has_topic and topic_id > 0:
-            self.selection = self._forum_selection(chat_id, title, topic_id, "")
-            self.accept()
+            self._confirm_selection(*self._forum_selection(chat_id, title, topic_id, ""))
             return
         if self._allow_plain_group and not self._all_targets:
-            self.selection = self._group_selection(chat_id, title)
-            self.accept()
+            self._confirm_selection(*self._group_selection(chat_id, title))
             return
         self.status.setText(
             "离线填写时无法区分频道与普通群组，请连接 Telegram 后核对目标类型；"
@@ -550,19 +604,16 @@ class TargetPicker(QDialog):
         is_forum = choice[2] if len(choice) > 2 else True
         is_channel = choice[3] if len(choice) > 3 else False
         if self._channel or (self._all_targets and is_channel):
-            self.selection = (
+            self._confirm_selection(
                 canonical_target({"target_mode": "channel", "channel_chat_id": chat_id}),
                 {"chat_title": title, "topic_name": ""},
             )
-            self.accept()
             return
         if has_topic and topic_id > 0:
-            self.selection = self._forum_selection(chat_id, title, topic_id, "")
-            self.accept()
+            self._confirm_selection(*self._forum_selection(chat_id, title, topic_id, ""))
             return
         if self._allow_plain_group and not is_forum:
-            self.selection = self._group_selection(chat_id, title)
-            self.accept()
+            self._confirm_selection(*self._group_selection(chat_id, title))
             return
         self._chat = chat_id, title
         self._local_list = False
@@ -616,8 +667,7 @@ class TargetPicker(QDialog):
 
     def _show_exact_topic(self, choice):
         chat_id, title, topic_id, name = choice
-        self.selection = self._forum_selection(chat_id, title, topic_id, name)
-        self.accept()
+        self._confirm_selection(*self._forum_selection(chat_id, title, topic_id, name))
 
     def _show_chats(self, chats, *, selected_chat=None):
         self._chat_results = chats
@@ -640,7 +690,8 @@ class TargetPicker(QDialog):
                 self.results.setCurrentRow(row)
         if chats:
             message = (
-                "选择频道后，返回上传目标窗口核对名称和 ID。" if self._channel else
+                ("选择频道后即可作为来源使用。" if self.source_mode
+                 else "选择频道后即可直接使用。") if self._channel else
                 "选择频道或普通群组，或打开带话题的群组再选择话题。"
                 if self._all_targets else
                 ("选择普通群组，或打开带话题的群组再选择话题。"
@@ -735,8 +786,7 @@ class TargetPicker(QDialog):
 
         def select_created(topic):
             topic_id, name = topic
-            self.selection = self._forum_selection(chat_id, title, topic_id, name)
-            self.accept()
+            self._confirm_selection(*self._forum_selection(chat_id, title, topic_id, name))
 
         self._creating_topic = True
         self._start(lambda _cancelled: client.create_forum_topic(chat_id, name), select_created,
@@ -763,8 +813,7 @@ class TargetPicker(QDialog):
             self.query.clear()
             self._search()
             return
-        self.selection = first, second
-        self.accept()
+        self._confirm_selection(first, second)
 
     def closeEvent(self, event):
         if self._worker is not None:

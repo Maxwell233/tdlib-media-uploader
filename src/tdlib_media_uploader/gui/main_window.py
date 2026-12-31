@@ -126,7 +126,7 @@ _write_config_values = write_config_values
 
 _SOURCE_CHAT_HINT = (
     "\n\n当前登录账号无法读取该聊天：可能已退出该频道/群组、聊天已删除，"
-    "或该「最近目标」来自其他账号。请点「选择来源…」里的「查找频道 / 查找群组和话题」按当前账号重新选择来源。"
+    "或该「最近目标」来自其他账号。请点「选择来源…」里的「查找目标」按当前账号重新选择来源。"
 )
 
 
@@ -178,7 +178,6 @@ def _rate_limit_options(config: Any = None) -> dict[str, float]:
 
 _prepare_qt_plugins()
 
-from .dialogs import TargetDialog
 from .dialogs.existing_toc_dialog import ExistingTocDialog
 from .dialogs.target_picker import TargetPicker
 from .dialogs.title_apply_dialog import TitleApplyDialog
@@ -351,6 +350,8 @@ class MainWindow(QMainWindow):
     def _window_title() -> str:
         if APP_VERSION == "2.5.51-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.51"
+        if APP_VERSION == "2.5.58-workbuddy":
+            return "TDLib Media Uploader · WorkBuddy版 v2.5.58"
         if APP_VERSION == "2.5.56-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.56"
         if APP_VERSION == "2.5.54-workbuddy":
@@ -2200,34 +2201,64 @@ class MainWindow(QMainWindow):
         if answer == QMessageBox.StandardButton.Yes:
             self._finish_cache_clear(("video_processed",), reset_scan=False)
 
+    def _pick_target(self, *, source_mode: bool = False):
+        """Open the single merged Telegram target picker used by every entry."""
+        preferences = self.nav_sidebar.preferences
+        dialog = TargetPicker(
+            self.telegram_session, config_service.get_config(), preferences,
+            can_login=lambda: self.worker is None, parent=self,
+            target_mode="all", source_mode=source_mode,
+        )
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selection = dialog.selection if accepted else None
+        dialog.deleteLater()
+        return selection
+
+    @staticmethod
+    def _remember_picked_target(preferences, target, names):
+        names = dict(names or {})
+        preferences.save_target_label(
+            target, chat_title=names.get("chat_title", ""), topic_name=names.get("topic_name", ""),
+        )
+        preferences.remember_target(target)
+
     def _edit_target(self, kind: str = "video"):
         kind = _require_kind(kind)
         if not self._can_change_configuration():
             return
         previous = canonical_target(_target_for(kind))
-        dialog = TargetDialog(
-            kind, self, session=self.telegram_session, config=config_service.get_config(),
-            preferences=self.nav_sidebar.preferences, can_login=lambda: self.worker is None,
-        )
         self._target_editor_open = True
         try:
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            selection = self._pick_target()
         finally:
             self._target_editor_open = False
             self.queue.schedule()
-        if accepted:
-            saved_kind = dialog.kind
-            page = self._upload_page(saved_kind)
-            changed = previous != canonical_target(_target_for(saved_kind))
-            if changed:
-                page.clear_scan_result()
-                self.home.clear_scan()
-            page.refresh_target_label()
-            self.settings_page.refresh()
-            self.task_page.refresh_target_labels()
-            message = "已更改，请重新扫描目录" if changed else "未变，已保留扫描结果"
-            self.statusBar().showMessage(f"{_kind_label(saved_kind)}上传目标{message}")
-        dialog.deleteLater()
+        if not selection:
+            return
+        target, names = selection
+        if target != previous:
+            section = f"telegram.{kind}"
+            values = {(section, "target_mode"): target["target_mode"]}
+            if target["target_mode"] == "channel":
+                values[(section, "channel_chat_id")] = int(target["chat_id"])
+            else:
+                values[(section, "chat_id")] = int(target["chat_id"])
+                values[(section, "forum_topic_id")] = int(target.get("forum_topic_id") or 0)
+            error = _write_config_values(values)
+            if error:
+                QMessageBox.critical(self, "保存失败", error)
+                return
+        self._remember_picked_target(self.nav_sidebar.preferences, target, names)
+        page = self._upload_page(kind)
+        changed = previous != canonical_target(_target_for(kind))
+        if changed:
+            page.clear_scan_result()
+            self.home.clear_scan()
+        page.refresh_target_label()
+        self.settings_page.refresh()
+        self.task_page.refresh_target_labels()
+        message = "已更改，请重新扫描目录" if changed else "未变，已保留扫描结果"
+        self.statusBar().showMessage(f"{_kind_label(kind)}上传目标{message}")
 
     # -- directory (TOC) messages --------------------------------------
     @staticmethod
@@ -2289,25 +2320,18 @@ class MainWindow(QMainWindow):
             online=False,
         )
 
-    def _pick_shared_source(self, mode: str):
+    def _pick_shared_source(self, mode: str = "all"):
         if self._toc_worker is not None or self._title_worker is not None:
             self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
             return
-        if mode not in {"channel", "forum_topic"}:
+        if mode not in {"all", "channel", "forum_topic"}:
             return
-        config = config_service.get_config()
-        preferences = self.nav_sidebar.preferences
-        dialog = TargetDialog(
-            "video", self, session=self.telegram_session, config=config,
-            preferences=preferences, can_login=lambda: self.worker is None,
-            source_mode=True, initial_mode=mode,
-        )
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        selection = dialog.selection if accepted else None
-        dialog.deleteLater()
+        selection = self._pick_target(source_mode=True)
         if not selection:
             return
         target, names = selection
+        preferences = self.nav_sidebar.preferences
+        self._remember_picked_target(preferences, target, names)
         page = self.title_page if self.message_manager.current_tab() == "title" else self.toc_page
         page.set_source_target(target, names)
         self.statusBar().showMessage("已选择来源：" + self.message_manager.source_name_label.text())
@@ -2316,41 +2340,19 @@ class MainWindow(QMainWindow):
         if self._toc_worker is not None or self._title_worker is not None:
             self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
             return
-        if mode not in {"channel", "forum_topic"}:
+        if mode not in {"all", "channel", "forum_topic"}:
             return
-        config = config_service.get_config()
         preferences = self.nav_sidebar.preferences
-        if purpose == "source":
-            dialog = TargetDialog(
-                "video", self, session=self.telegram_session, config=config,
-                preferences=preferences, can_login=lambda: self.worker is None,
-                source_mode=True, initial_mode=mode,
-            )
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
-            selection = dialog.selection if accepted else None
-            dialog.deleteLater()
-            if not selection:
-                return
-            target, names = selection
-            self.toc_page.set_source_target(target, names)
-            self.statusBar().showMessage("已选择目录来源：" + self.toc_page._source_label())
-            return
-        dialog = TargetPicker(
-            self.telegram_session, config, preferences,
-            can_login=lambda: self.worker is None, parent=self, target_mode=mode,
-        )
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        selection = dialog.selection if accepted else None
-        dialog.deleteLater()
+        selection = self._pick_target(source_mode=purpose == "source")
         if not selection:
             return
         target, names = selection
-        names = dict(names or {})
-        preferences.save_target_label(
-            target, chat_title=names.get("chat_title", ""), topic_name=names.get("topic_name", ""),
-        )
-        preferences.remember_target(target)
-        self.toc_page.set_dest_target(target, names)
+        self._remember_picked_target(preferences, target, names)
+        if purpose == "source":
+            self.toc_page.set_source_target(target, names)
+            self.statusBar().showMessage("已选择目录来源：" + self.toc_page._source_label())
+            return
+        self.toc_page.set_dest_target(target, dict(names or {}))
         self.statusBar().showMessage("已选择目录发送目标：" + preferences.format_target_summary(target))
 
     def _pick_forward_target(self):
@@ -2358,23 +2360,12 @@ class MainWindow(QMainWindow):
         if self._forward_worker is not None or self._download_worker is not None:
             self.statusBar().showMessage("媒体下载或消息转发任务正在运行，请稍候或先停止")
             return
-        config = config_service.get_config()
-        preferences = self.nav_sidebar.preferences
-        dialog = TargetPicker(
-            self.telegram_session, config, preferences,
-            can_login=lambda: self.worker is None, parent=self, target_mode="all",
-        )
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        selection = dialog.selection if accepted else None
-        dialog.deleteLater()
+        selection = self._pick_target()
         if not selection:
             return
         target, names = selection
-        names = dict(names or {})
-        preferences.save_target_label(
-            target, chat_title=names.get("chat_title", ""), topic_name=names.get("topic_name", ""),
-        )
-        preferences.remember_target(target)
+        preferences = self.nav_sidebar.preferences
+        self._remember_picked_target(preferences, target, names)
         label = preferences.format_target_summary(target)
         self.forward_page.set_target(target, label)
         self.settings_page.forward_options_panel.set_target(target, label)
@@ -2777,24 +2768,17 @@ class MainWindow(QMainWindow):
             return
         self.title_page.set_source_choices(self._toc_source_choices())
 
-    def _title_pick_source(self, mode: str):
+    def _title_pick_source(self, mode: str = "all"):
         if self._title_worker is not None or self._toc_worker is not None:
             self.statusBar().showMessage("目录消息或标题编辑任务正在处理中，请稍候或先停止")
             return
-        if mode not in {"channel", "forum_topic"}:
+        if mode not in {"all", "channel", "forum_topic"}:
             return
-        config = config_service.get_config()
-        dialog = TargetDialog(
-            "video", self, session=self.telegram_session, config=config,
-            preferences=self.nav_sidebar.preferences, can_login=lambda: self.worker is None,
-            source_mode=True, initial_mode=mode,
-        )
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        selection = dialog.selection if accepted else None
-        dialog.deleteLater()
+        selection = self._pick_target(source_mode=True)
         if not selection:
             return
         target, names = selection
+        self._remember_picked_target(self.nav_sidebar.preferences, target, names)
         self.title_page.set_source_target(target, names)
         self.statusBar().showMessage("已选择标题编辑来源：" + self.title_page._source_label())
 

@@ -755,15 +755,15 @@ def test_selecting_same_target_preserves_scan_but_switching_invalidates_it(windo
     monkeypatch.setattr(main_window, "_target_for", lambda _: dict(target))
     page = window.video_page
     original = page.result = {"plans": [], "target": dict(target)}
-    monkeypatch.setattr(main_window.TargetDialog, "exec", lambda _: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(main_window.MainWindow, "_pick_target", lambda *_a, **_kw: (dict(target), {}))
     window._edit_target("video")
     assert page.result is original
 
-    def change(_dialog):
+    def change(*_a, **_kw):
         target.update(channel_chat_id=-10033, chat_id=-10033)
-        return QDialog.DialogCode.Accepted
+        return dict(target), {}
 
-    monkeypatch.setattr(main_window.TargetDialog, "exec", change)
+    monkeypatch.setattr(main_window.MainWindow, "_pick_target", change)
     window._edit_target("video")
     assert page.result is None
     assert "重新扫描" in window.statusBar().currentMessage()

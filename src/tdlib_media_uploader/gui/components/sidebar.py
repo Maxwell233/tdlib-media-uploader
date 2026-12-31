@@ -216,6 +216,7 @@ class NavigationSidebar(QFrame):
             "2.5.32-workbuddy": "WorkBuddy版 v2.5.32",
             "2.5.51-workbuddy": "WorkBuddy版 v2.5.51",
             "2.5.52-workbuddy": "WorkBuddy版 v2.5.52",
+            "2.5.58-workbuddy": "WorkBuddy版 v2.5.58",
             "2.5.56-workbuddy": "WorkBuddy版 v2.5.56",
             "2.5.54-workbuddy": "WorkBuddy版 v2.5.54",
             "2.5.50-workbuddy": "WorkBuddy版 v2.5.50",
