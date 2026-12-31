@@ -36,7 +36,9 @@ class _ObservedSend:
 
     def flood_wait(self) -> float | None:
         delays = [row["retry_after"] for row in self.item_results
-                  if isinstance(row, Mapping) and row.get("error_code") in (420, 429)
+                  if isinstance(row, Mapping)
+                  and (row.get("error_code") in (420, 429)
+                       or (row.get("error_code") == 400 and (row.get("retry_after") or 0) > 0))
                   and type(row.get("retry_after")) in (int, float)
                   and math.isfinite(row["retry_after"]) and row["retry_after"] >= 0]
         if self.request_rejection is not None and self.request_rejection.rate_limited:
@@ -74,7 +76,14 @@ class _ObservedSend:
         delays = []
         for row in rows:
             code = row.get("error_code")
-            if type(code) is not int or not (code in {420, 429} or (allow_other_transient and (
+            limited_400 = (
+                code == 400
+                and type(row.get("retry_after")) in (int, float)
+                and math.isfinite(row["retry_after"])
+                and row["retry_after"] > 0
+                and "too many requests" in str(row.get("error") or "").lower()
+            )
+            if type(code) is not int or not (code in {420, 429} or limited_400 or (allow_other_transient and (
                 500 <= code <= 599 or (code == 0 and row.get("can_retry") is True)
             ))):
                 return None

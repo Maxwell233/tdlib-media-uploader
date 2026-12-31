@@ -31,6 +31,7 @@ STALL_WINDOW_SECONDS = 90.0
 STALL_MIN_PROGRESS_BYTES = 512 * 1024
 STALL_RESTART_MAX = 4
 STALL_RESTART_BACKOFF_SECONDS = (0.5, 1.0, 2.0, 4.0)
+DOWNLOAD_FINALIZE_TIMEOUT_SECONDS = 120.0
 DOWNLOAD_MAX_ATTEMPTS = 3
 DOWNLOAD_RETRY_BACKOFF_SECONDS = (3.0, 8.0, 20.0)
 STALE_TEMP_MAX_AGE_SECONDS = 30 * 60
@@ -371,6 +372,14 @@ def resolve_destination(
             candidate = root / f"{base}_{index}{ext}"
             if not candidate.exists():
                 break
+            # A previous download of this message may have been saved under a
+            # collision suffix because another message used the same filename.
+            # Recognise that complete copy instead of leaving a stale 99% state.
+            if (
+                skip_existing and item.size > 0 and candidate.is_file()
+                and candidate.stat().st_size == item.size
+            ):
+                return candidate, True
     return candidate, False
 
 
@@ -424,7 +433,80 @@ def _protected_cached_path(item: DownloadItem, options: DownloadOptions) -> Path
         rank = (info.st_mtime, str(path), path)
         if best is None or rank > best:
             best = rank
-    return best[2] if best is not None else None
+    return best[2] if best is not None else _complete_cached_file(item, options, expected)
+
+
+def _complete_cached_file(
+    item: DownloadItem,
+    options: DownloadOptions,
+    expected_size: int | None = None,
+    *,
+    size_fallback: bool = False,
+    min_mtime: float | None = None,
+) -> Path | None:
+    """Locate a completed file already written by TDLib into its cache dir.
+
+    TDLib appends disambiguating suffixes such as ``_(0)`` when a filename
+    already exists (e.g. ``1204 (2)_(0).mp4``), so exact-name lookup misses
+    files that are in fact fully downloaded.  Only files outside ``cache/temp``
+    are returned, and the byte size must match exactly.
+    """
+    expected = _int(expected_size) or _int(item.size)
+    if expected <= 0:
+        return None
+    cache = Path(options.cache_dir) if options.cache_dir else None
+    if cache is None or not cache.is_dir():
+        return None
+
+    candidates: list[tuple[float, str, Path]] = []
+
+    def _consider(path: Path, exact: bool = False) -> Path | None:
+        try:
+            path.relative_to(cache / "temp")
+        except ValueError:
+            pass
+        else:
+            return None
+        try:
+            info = path.stat()
+        except OSError:
+            return None
+        if not path.is_file() or info.st_size != expected:
+            return None
+        if min_mtime is not None and info.st_mtime + 60.0 < min_mtime:
+            return None
+        if exact:
+            return path
+        candidates.append((info.st_mtime, str(path), path))
+        return None
+
+    exact = Path(item.local_path) if item.local_path else None
+    if exact is not None:
+        hit = _consider(exact, exact=True)
+        if hit is not None:
+            return hit
+    for name in [n for n in (item.file_name, fallback_filename(item)) if n]:
+        base = sanitize_filename(name)
+        stem, dot, suffix = base.rpartition(".")
+        patterns = [base] + ([f"{stem}_*{suffix}"] if dot and stem else [])
+        for pattern in patterns:
+            try:
+                matches = list(cache.rglob(pattern))
+            except OSError:
+                continue
+            for found in matches:
+                hit = _consider(found, exact=True)
+                if hit is not None:
+                    return hit
+    if size_fallback:
+        try:
+            for found in cache.rglob("*"):
+                _consider(found)
+        except OSError:
+            pass
+    if candidates:
+        return max(candidates)[2]
+    return None
 
 
 def _file_state(update: Mapping[str, Any]) -> dict[str, Any]:
@@ -932,8 +1014,12 @@ def _restart_stalled_download(
     max_wait: float,
     cancel_exc: Callable[[str], BaseException],
     restart_index: int,
-) -> int:
-    """Cancel the stuck transfer and re-issue downloadFile from the real offset."""
+) -> tuple[int, int]:
+    """Cancel the stuck transfer and re-issue downloadFile from the real offset.
+
+    Returns ``(offset, active_file_id)``; TDLib may assign a new file_id when a
+    download is re-issued, so the caller must switch to it before polling.
+    """
     _persist_progress_checkpoint(
         item, options, states, lock, effective_id, {}, request=request,
     )
@@ -956,19 +1042,20 @@ def _restart_stalled_download(
         if checkpoint is not None and _restore_resume_temp(options, checkpoint):
             offset = max(offset, int(checkpoint["downloaded_size"]))
             with lock:
-                states[effective_id]["downloaded"] = offset
+                states.setdefault(effective_id, {})["downloaded"] = offset
     response = call_paced(
         request,
         {"@type": "downloadFile", "file_id": effective_id, "priority": 16,
          "offset": offset, "limit": 0, "synchronous": False},
         cancelled=cancelled, progress=progress, max_wait=max_wait, cancel_exc=cancel_exc,
     )
+    actual_id = _response_file_id(response)
     with lock:
-        states[effective_id] = _merge_state(
+        states[actual_id or effective_id] = _merge_state(
             states.get(effective_id),
             _file_state(response if isinstance(response, Mapping) else {}),
         )
-    return offset
+    return offset, actual_id or effective_id
 
 
 def _download_one(
@@ -993,13 +1080,30 @@ def _download_one(
         by_source=options.by_source, by_album=options.by_album,
         source_label=options.source_label, skip_existing=options.skip_existing,
     )
+    def _finish_without_download(target: Path, *, skipped: bool) -> tuple[Path | None, bool, str]:
+        # These fast paths copy/reuse an already complete file.  Clear any
+        # leftover checkpoint and report done so the UI never keeps a stale 99%.
+        clear_download_checkpoint(
+            options.cache_dir, item.message_id, item.file_id,
+            resume_dir=options.resume_dir, expected_size=item.size,
+        )
+        _emit_item_progress(
+            item_progress, item=item, state="done",
+            downloaded=_int(item.size), size=_int(item.size),
+        )
+        return target, skipped, ""
+
     if already:
-        return destination, True, ""
+        return _finish_without_download(destination, skipped=True)
+    cached_complete = _complete_cached_file(item, options)
+    if cached_complete is not None:
+        _copy_file(cached_complete, destination)
+        return _finish_without_download(destination, skipped=False)
     if options.protected_content:
         cached = _protected_cached_path(item, options)
         if cached is not None:
             _copy_file(cached, destination)
-            return destination, False, ""
+            return _finish_without_download(destination, skipped=False)
         # No complete local copy: fall back to the normal TDLib download path
         # instead of disabling downloads entirely.
         if progress is not None:
@@ -1073,6 +1177,7 @@ def _download_one(
             progress_window: list[tuple[float, int]] = [(started, initial)]
             speed_window: list[tuple[float, int]] = [(started, initial)]
             restarts = 0
+            final_wait_started: float | None = None
             while True:
                 if cancelled is not None and cancelled():
                     raise DownloadCancelled("已取消下载")
@@ -1097,8 +1202,42 @@ def _download_one(
                         states.get(effective_id),
                         _file_state(response if isinstance(response, Mapping) else {}),
                     )
-                    current_downloaded = _int(states[effective_id].get("downloaded"))
+                    current = states[effective_id]
+                    current_downloaded = _int(current.get("downloaded"))
+                    expected_size = _int(current.get("size")) or expected_size
                 now = _time.monotonic()
+                # TDLib can finish writing the final file under a disambiguated
+                # name (e.g. "1204 (2)_(0).mp4") while still reporting the old
+                # file_id as unfinished.  Treat a fully received byte count as
+                # finalization rather than a stall.
+                all_bytes_received = expected_size > 0 and current_downloaded >= expected_size
+                if all_bytes_received:
+                    final_path = _complete_cached_file(
+                        item, options, expected_size,
+                        size_fallback=True, min_mtime=started - 60.0,
+                    )
+                    if final_path is not None:
+                        state = {**current, "done": True, "path": str(final_path),
+                                 "downloaded": expected_size}
+                        with lock:
+                            states[effective_id] = state
+                        write_app_log(
+                            "INFO",
+                            f"TDLib 已落地完整文件：{item.file_name or item.message_id} "
+                            f"({final_path.name}, {expected_size} 字节)",
+                            source="download",
+                        )
+                        break
+                    if final_wait_started is None:
+                        final_wait_started = now
+                    elif now - final_wait_started >= DOWNLOAD_FINALIZE_TIMEOUT_SECONDS:
+                        raise TimeoutError(
+                            f"TDLib 已收齐 {expected_size} 字节，但等待最终文件生成超时"
+                            f"（{int(DOWNLOAD_FINALIZE_TIMEOUT_SECONDS)} 秒）；"
+                            "可先在 Telegram 客户端打开该消息后重试。"
+                        )
+                else:
+                    final_wait_started = None
                 if current_downloaded >= last_progress_bytes + STALL_MIN_PROGRESS_BYTES:
                     last_progress_bytes = current_downloaded
                     deadline = now + DOWNLOAD_TIMEOUT_SECONDS
@@ -1124,7 +1263,8 @@ def _download_one(
                     progress_window.pop(0)
                 window_start, window_bytes = progress_window[0]
                 if (
-                    now - window_start >= STALL_WINDOW_SECONDS
+                    not all_bytes_received
+                    and now - window_start >= STALL_WINDOW_SECONDS
                     and current_downloaded - window_bytes < STALL_MIN_PROGRESS_BYTES
                 ):
                     if restarts < STALL_RESTART_MAX and not (
@@ -1143,11 +1283,22 @@ def _download_one(
                             f"已下载 {current_downloaded}/{expected_size} 字节，第 {restarts} 次)",
                             source="download",
                         )
-                        offset = _restart_stalled_download(
+                        offset, new_id = _restart_stalled_download(
                             item, request, options, states, lock, effective_id,
                             cancelled=cancelled, progress=progress, max_wait=max_wait,
                             cancel_exc=cancel_exc, restart_index=restarts - 1,
                         )
+                        if new_id and new_id != effective_id:
+                            old_id = effective_id
+                            effective_id = new_id
+                            if on_file_id is not None:
+                                on_file_id(effective_id)
+                            with lock:
+                                old_state = states.pop(old_id, None)
+                                states[effective_id] = _merge_state(
+                                    old_state, states.get(effective_id),
+                                )
+                        final_wait_started = None
                         started = _time.monotonic()
                         deadline = started + DOWNLOAD_TIMEOUT_SECONDS
                         last_progress_bytes = offset

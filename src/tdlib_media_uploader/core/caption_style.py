@@ -97,6 +97,35 @@ def split_caption_segments(
     return lines[0], "\n".join(lines[1:])
 
 
+def split_caption_blocks(
+    text: str,
+    *,
+    include_filenames: bool = True,
+    numbered: bool = True,
+    split_mode: str = "auto",
+    middle_text: str = "",
+) -> tuple[str, str, str]:
+    """Split a caption into ``(heading, middle, filenames)``.
+
+    ``middle`` holds an unstyled block inserted between the styled group
+    heading and the styled filename list (e.g. a preserved original caption).
+    When *middle_text* is empty the result matches ``split_caption_segments``.
+    """
+    value = str(text or "")
+    middle = str(middle_text or "")
+    if middle:
+        pos = value.find(middle)
+        if pos >= 0:
+            heading = value[:pos].rstrip("\n")
+            filenames = value[pos + len(middle):].lstrip("\n")
+            return heading, middle, filenames
+    heading, rest = split_caption_segments(
+        value, include_filenames=include_filenames, numbered=numbered,
+        split_mode=split_mode,
+    )
+    return heading, "", rest
+
+
 def _span_entities(text: str, styles: Sequence[str], offset: int) -> list[dict]:
     trimmed = text.rstrip()
     length = utf16_units(trimmed)
@@ -121,15 +150,19 @@ def caption_entities(
     include_filenames: bool = True,
     numbered: bool = True,
     split_mode: str = "auto",
+    middle_text: str = "",
 ) -> list[dict]:
     """Build TDLib ``textEntity`` list for *text* using UTF-16 offsets."""
-    heading, filenames = split_caption_segments(
+    heading, middle, filenames = split_caption_blocks(
         text, include_filenames=include_filenames, numbered=numbered,
-        split_mode=split_mode,
+        split_mode=split_mode, middle_text=middle_text,
     )
     entities = _span_entities(heading, heading_styles, 0)
+    offset = utf16_units(heading)
+    if middle:
+        offset += utf16_units("\n") + utf16_units(middle)
     if filenames:
-        offset = utf16_units(heading) + utf16_units("\n")
+        offset += utf16_units("\n")
         entities.extend(_span_entities(filenames, filename_styles, offset))
     return entities[:MAX_ENTITIES]
 
@@ -142,6 +175,7 @@ def formatted_caption(
     include_filenames: bool = True,
     numbered: bool = True,
     split_mode: str = "auto",
+    middle_text: str = "",
 ) -> dict:
     """Return a TDLib ``formattedText`` payload with style entities."""
     return {
@@ -150,7 +184,7 @@ def formatted_caption(
         "entities": caption_entities(
             text, heading_styles, filename_styles,
             include_filenames=include_filenames, numbered=numbered,
-            split_mode=split_mode,
+            split_mode=split_mode, middle_text=middle_text,
         ),
     }
 
@@ -188,15 +222,18 @@ def caption_html(
     numbered: bool = True,
     split_mode: str = "auto",
     line_separator: str = "<br/>",
+    middle_text: str = "",
 ) -> str:
     """Render *text* as Qt rich text matching the Telegram style entities."""
-    heading, filenames = split_caption_segments(
+    heading, middle, filenames = split_caption_blocks(
         text, include_filenames=include_filenames, numbered=numbered,
-        split_mode=split_mode,
+        split_mode=split_mode, middle_text=middle_text,
     )
     parts = []
     if heading:
         parts.append(_wrap_html(heading, heading_styles).replace("\n", line_separator))
+    if middle:
+        parts.append(escape(middle).replace("\n", line_separator))
     if filenames:
         parts.append(_wrap_html(filenames, filename_styles).replace("\n", line_separator))
     return line_separator.join(parts) if parts else ""
@@ -223,5 +260,5 @@ __all__ = [
     "ENTITY_TYPES", "MAX_ENTITIES", "STYLE_LABELS", "STYLE_ORDER",
     "caption_entities", "caption_html", "formatted_caption",
     "formatted_caption_for_config", "normalize_styles",
-    "split_caption_segments", "utf16_units",
+    "split_caption_blocks", "split_caption_segments", "utf16_units",
 ]

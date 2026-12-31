@@ -27,6 +27,7 @@ from ..core.upload_journal import (
     CONFIRMED,
     FAILED,
     InflightJournal,
+    SUBMITTED,
     UNKNOWN,
     normalize_target,
 )
@@ -1035,6 +1036,26 @@ class TDJsonClient:
             f"{self.config.PROXY_SERVER}:{self.config.PROXY_PORT}"
         )
 
+    def _qr_login_enabled(self) -> bool:
+        mode = getattr(getattr(self, "ui", None), "qr_mode", None)
+        if mode is None:
+            return bool(getattr(self.config, "LOGIN_QR_ENABLED", True))
+        if isinstance(mode, str):
+            return mode.strip().lower() in {"qr", "true", "1", "yes"}
+        return bool(mode)
+
+    def _auth_deadline(self) -> float:
+        return time.monotonic() + (300 if self._qr_login_enabled() else 120)
+
+    def _hide_qr(self):
+        hide = getattr(getattr(self, "ui", None), "hide_qr", None)
+        if callable(hide):
+            hide()
+
+    def _request_qr_code(self):
+        self.request({"@type": "requestQrCodeAuthentication", "other_user_ids": []}, timeout=20)
+        self.ui.info("已生成扫码登录二维码，请使用已登录 Telegram 的设备扫码确认。")
+
     def login(self):
         try:
             self.request({"@type": "getOption", "name": "version"}, timeout=30)
@@ -1042,13 +1063,37 @@ class TDJsonClient:
             pass
 
         proxy_configured = False
-        auth_deadline = time.monotonic() + 120
+        auth_deadline = self._auth_deadline()
+        qr_waiting = False
+        qr_link_shown = ""
+        qr_refreshes = 0
+        qr_mode_switch_tried = False
         while True:
             self._raise_if_cancelled()
             if self._safe_stop_before_retry():
                 raise TDLibCancelled("等待 Telegram 登录时已停止")
+            if qr_waiting and not self._qr_login_enabled():
+                # The user chose "改用手机号登录" in the QR dialog.
+                self._hide_qr()
+                qr_waiting = False
+                qr_link_shown = ""
+                self.ui.info("已切换为手机号登录。")
+                if not qr_mode_switch_tried:
+                    qr_mode_switch_tried = True
+                    phone = self._prompt(
+                        "请输入 Telegram 手机号（国际格式，例如 +491234...）："
+                    )
+                    try:
+                        self.request({"@type": "setAuthenticationPhoneNumber", "phone_number": phone})
+                    except Exception:
+                        # TDLib may still hold the QR confirmation state; wait for
+                        # authorizationStateWaitPhoneNumber before submitting.
+                        self.ui.warning("等待 Telegram 切换到手机号验证状态，请稍候…")
+                    auth_deadline = self._auth_deadline()
+                    continue
             remaining = auth_deadline - time.monotonic()
             if remaining <= 0:
+                self._hide_qr()
                 raise TimeoutError("等待 TDLib 授权状态超时")
             try:
                 state = self.auth_queue.get(timeout=min(1, remaining))
@@ -1069,36 +1114,83 @@ class TDJsonClient:
                 proxy_configured = True
 
             if state_type == "authorizationStateWaitPhoneNumber":
+                if self._qr_login_enabled() and not qr_mode_switch_tried:
+                    if qr_waiting:
+                        self._hide_qr()
+                        qr_waiting = False
+                        qr_link_shown = ""
+                        qr_refreshes += 1
+                        if qr_refreshes <= 3:
+                            self.ui.info("二维码已过期，正在自动刷新…")
+                            self._request_qr_code()
+                            qr_waiting = True
+                            auth_deadline = self._auth_deadline()
+                            continue
+                        self.ui.warning("扫码登录多次过期，已切换为手机号登录。")
+                    else:
+                        self._request_qr_code()
+                        qr_waiting = True
+                        qr_refreshes = 0
+                        auth_deadline = self._auth_deadline()
+                        continue
+                else:
+                    self._hide_qr()
+                    qr_waiting = False
+                    qr_link_shown = ""
+                qr_mode_switch_tried = False
                 phone = self._prompt(
                     "请输入 Telegram 手机号（国际格式，例如 +491234...）："
                 )
                 self.request({"@type": "setAuthenticationPhoneNumber", "phone_number": phone})
             elif state_type == "authorizationStateWaitCode":
+                self._hide_qr()
+                qr_waiting = False
                 code = self._prompt("请输入 Telegram 登录验证码：")
                 self.request({"@type": "checkAuthenticationCode", "code": code})
             elif state_type == "authorizationStateWaitPassword":
+                self._hide_qr()
+                qr_waiting = False
                 password = self._prompt("请输入 Telegram 两步验证密码：", password=True)
                 self.request({"@type": "checkAuthenticationPassword", "password": password})
             elif state_type == "authorizationStateWaitEmailAddress":
+                self._hide_qr()
+                qr_waiting = False
                 email = self._prompt("请输入 Telegram 要求的邮箱地址：")
                 self.request({"@type": "setAuthenticationEmailAddress", "email_address": email})
             elif state_type == "authorizationStateWaitEmailCode":
+                self._hide_qr()
+                qr_waiting = False
                 code = self._prompt("请输入邮箱验证码：")
                 self.request({
                     "@type": "checkAuthenticationEmailCode",
                     "code": {"@type": "emailAddressAuthenticationCode", "code": code},
                 })
             elif state_type == "authorizationStateWaitOtherDeviceConfirmation":
-                self.ui.warning("请在已经登录 Telegram 的设备确认此次登录：")
-                if state.get("link"):
-                    self.ui.log(state["link"])
+                link = str(state.get("link") or "")
+                if not qr_waiting:
+                    self.ui.warning("请在已经登录 Telegram 的设备确认此次登录：")
+                    if link:
+                        self.ui.log(link)
+                else:
+                    self.ui.warning("请使用已登录 Telegram 的设备扫码确认此次登录：")
+                    if link and link != qr_link_shown:
+                        self.ui.log(link)
+                if link and link != qr_link_shown:
+                    show = getattr(self.ui, "show_qr", None)
+                    if callable(show):
+                        show(link)
+                qr_link_shown = link
+                qr_waiting = True
+                qr_refreshes = 0
             elif state_type == "authorizationStateReady":
+                self._hide_qr()
                 self.ui.success("TDLib 登录成功。")
                 return
             elif state_type == "authorizationStateClosed":
+                self._hide_qr()
                 raise RuntimeError("TDLib 已关闭。")
             # User input time does not consume the next network-state timeout.
-            auth_deadline = time.monotonic() + 120
+            auth_deadline = self._auth_deadline()
 
     def _prompt(self, text: str, *, password: bool = False) -> str:
         prompt = getattr(self.ui, "prompt", None)
@@ -1306,6 +1398,23 @@ class TDJsonClient:
                     raise SendResultUnknown("Telegram 返回的消息确认不完整", payload)
                 return payload
             if self.cancel_event.is_set():
+                # Updates already dispatched by TDLib may arrive just after the
+                # stop request. Give them a short grace window before declaring
+                # the delivery unknown and blocking the queue for manual review.
+                settle_deadline = time.monotonic() + 1.5
+                while settle_deadline > time.monotonic():
+                    with self.send_condition:
+                        for key in receipt_keys:
+                            update = self.send_events.pop(key, None)
+                            if update is not None:
+                                updates[key[1]] = update
+                    result = map_send_result(messages, updates.values())
+                    if not result.pending_ids:
+                        payload = result.as_dict()
+                        if on_result is not None:
+                            on_result(payload)
+                        return payload
+                    self.send_condition.wait(0.1)
                 raise SendResultUnknown("上传在 Telegram 状态确认前被取消", payload)
             with self.send_condition:
                 # A confirmation can arrive while the result callback writes
@@ -1840,8 +1949,11 @@ class TDJsonClient:
                 progress.register_messages(messages, items)
             def persist_delivery(value):
                 if journal_active:
+                    # Still inside the UNRESOLVED protection set, so a crash can
+                    # never cause a blind duplicate send, but an in-flight
+                    # attempt is not yet an "unknown / do not auto retry" result.
                     journal.update(
-                        selected_kind, album_key, UNKNOWN,
+                        selected_kind, album_key, SUBMITTED,
                         message_ids=value.get("message_ids"),
                         succeeded_ids=value.get("succeeded", []),
                         failed_ids=value.get("failed", []),

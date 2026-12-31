@@ -18,7 +18,11 @@ UNKNOWN = BatchStatus.UNKNOWN.value
 
 
 def flood_wait_seconds(code: int | None, message: str) -> float | None:
-    if code not in {420, 429}:
+    # TDLib reports rate limits for some message sends as
+    # "TDLib error 400: Too Many Requests: retry after N" instead of 420/429.
+    if code not in {400, 420, 429}:
+        return None
+    if code == 400 and "too many requests" not in str(message).lower():
         return None
     match = re.search(r"(?:FLOOD_WAIT_|retry after\s+)(\d+(?:\.\d+)?)", message, re.IGNORECASE)
     if match is None:
@@ -49,7 +53,8 @@ class SendRequestRejected(RuntimeError):
     @property
     def rate_limited(self) -> bool:
         return (
-            self.error_code in {420, 429}
+            (self.error_code in {420, 429}
+             or (self.error_code == 400 and "too many requests" in str(self).lower()))
             and self.retry_after is not None
             and math.isfinite(self.retry_after)
             and self.retry_after >= 0

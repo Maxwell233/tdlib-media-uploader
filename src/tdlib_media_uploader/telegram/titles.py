@@ -78,6 +78,7 @@ class TitleOptions:
     include_filenames: bool = True
     numbered: bool = True
     numbering_enabled: bool = True
+    keep_original_caption: bool = False
     prefix: str = "Album"
     start: int = 1
 
@@ -92,6 +93,7 @@ class TitleOptions:
             include_filenames=bool(self.include_filenames),
             numbered=bool(self.numbered),
             numbering_enabled=bool(self.numbering_enabled),
+            keep_original_caption=bool(self.keep_original_caption),
             prefix=prefix,
             start=max(1, min(9999, start)),
         )
@@ -103,6 +105,7 @@ class TitleOptions:
             "include_filenames": normalized.include_filenames,
             "numbered": normalized.numbered,
             "numbering_enabled": normalized.numbering_enabled,
+            "keep_original_caption": normalized.keep_original_caption,
             "prefix": normalized.prefix,
             "start": normalized.start,
         }
@@ -119,6 +122,7 @@ class TitleOptions:
             include_filenames=bool(value.get("include_filenames", defaults.include_filenames)),
             numbered=bool(value.get("numbered", defaults.numbered)),
             numbering_enabled=bool(value.get("numbering_enabled", defaults.numbering_enabled)),
+            keep_original_caption=bool(value.get("keep_original_caption", defaults.keep_original_caption)),
             prefix=value.get("prefix", defaults.prefix),
             start=value.get("start", defaults.start),
         ).normalized()
@@ -231,14 +235,24 @@ def _int(value: Any, default: int = 0) -> int:
         return default
 
 
-def _fit_description(text: str, budget: int) -> str:
+def _fit_description(text: str, budget: int, omission: str | None = None) -> str:
     budget = int(budget)
     if budget <= 0 or not text:
         return ""
     if len(text) <= budget:
         return text
-    omission = OMISSION_MARKER if budget >= len(OMISSION_MARKER) else "…"
-    return text[: max(0, budget - len(omission))].rstrip() + omission
+    marker = OMISSION_MARKER if omission is None else omission
+    if budget >= len(marker):
+        return text[: budget - len(marker)].rstrip() + marker
+    return text[: max(0, budget - 1)].rstrip() + "…"
+
+
+def clean_original_caption(value: Any) -> str:
+    """Normalise a message's existing caption for insertion into a new title."""
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    return "\n".join(line.strip() for line in text.split("\n")).strip()
 
 
 def title_base_label(options: TitleOptions, number: int) -> str:
@@ -257,25 +271,50 @@ def format_title_caption(
     include_filenames: bool = True,
     numbered: bool = True,
     numbering_enabled: bool = True,
+    keep_original_caption: bool = False,
+    original_caption: str = "",
     prefix: str = "Album",
     limit: int = DEFAULT_CAPTION_LIMIT,
 ) -> str:
-    """Render ``{prefix} N`` plus optional numbered file names within *limit*."""
+    """Render ``{prefix} N``, optional original caption and numbered file names.
+
+    When ``keep_original_caption`` is enabled the existing message caption is
+    inserted between the new group heading and the file-name list.  The total
+    length stays within *limit*, trimming the file list first and then the
+    preserved original caption.
+    """
     limit = max(8, int(limit or DEFAULT_CAPTION_LIMIT))
     number = max(1, _int(number, 1))
     label = " ".join(str(prefix or "").split()).strip()[:24] or "Album"
     base = f"{label} {number}" if include_title and numbering_enabled else (label if include_title else "")
+    original = clean_original_caption(original_caption) if keep_original_caption else ""
     names = [item.display_name for item in items]
     lines = [f"{index}. {name}" if numbered else name for index, name in enumerate(names, 1)]
-    description = "\n".join(lines)
-    if not include_filenames or not description:
-        return base[:limit]
-    if not base:
-        return _fit_description(description, limit)
-    remaining = limit - len(base) - 1
-    if remaining <= 0:
-        return base[:limit]
-    return f"{base}\n{_fit_description(description, remaining)}"
+    description = "\n".join(lines) if include_filenames else ""
+    blocks = [part for part in (base, original, description) if part]
+    if not blocks:
+        return ""
+    if len("\n".join(blocks)) <= limit:
+        return "\n".join(blocks)
+    head = base
+    extra_lines = len(blocks) - 1
+    budget = limit - len(head) - extra_lines
+    if budget <= 0:
+        return head[:limit]
+    mid = original
+    tail = description
+    if mid and tail:
+        if len(mid) + len(tail) > budget:
+            mid = _fit_description(mid, budget // 2, omission="…")
+            tail = _fit_description(tail, budget - len(mid))
+        else:
+            tail = _fit_description(tail, budget - len(mid))
+    elif mid:
+        mid = _fit_description(mid, budget, omission="…")
+        tail = ""
+    else:
+        tail = _fit_description(tail, budget)
+    return "\n".join(part for part in (head, mid, tail) if part)
 
 
 def group_kind(items: Sequence[TitleItem]) -> str:
@@ -384,6 +423,8 @@ def build_title_groups(
             number, items, include_title=options.include_title,
             include_filenames=options.include_filenames, numbered=options.numbered,
             numbering_enabled=options.numbering_enabled,
+            keep_original_caption=options.keep_original_caption,
+            original_caption=leader.caption,
             prefix=options.prefix, limit=limit,
         )
         groups.append(TitleGroup(
@@ -599,6 +640,7 @@ def edit_caption_query(
     chat_id: int, message_id: int, text: str, *, show_caption_above_media: bool = False,
     heading_styles: Any = (), filename_styles: Any = (),
     include_filenames: bool = True, numbered: bool = True,
+    middle_text: str = "",
 ) -> dict:
     """Build a TDLib ``editMessageCaption`` query for a media message."""
     from ..core.caption_style import formatted_caption
@@ -611,7 +653,7 @@ def edit_caption_query(
         "caption": formatted_caption(
             text, heading_styles, filename_styles,
             include_filenames=include_filenames, numbered=numbered,
-            split_mode="first_line",
+            split_mode="first_line", middle_text=middle_text,
         ),
         "show_caption_above_media": bool(show_caption_above_media),
     }
@@ -654,6 +696,7 @@ def apply_title_edits(
     filename_styles: Any = (),
     include_filenames: bool = True,
     numbered: bool = True,
+    keep_original_caption: bool = False,
     edit_interval: float = 0.0,
     max_rate_wait: float = DEFAULT_MAX_RATE_WAIT,
 ) -> dict[str, Any]:
@@ -732,10 +775,13 @@ def apply_title_edits(
             })
             continue
         show_above = bool(group.items[0].show_caption_above_media) if group.items else False
+        original = clean_original_caption(group.original_caption) if keep_original_caption else ""
+        middle_text = original if original and original in caption else ""
         query = edit_caption_query(
             chat_id, group.leader_id, caption, show_caption_above_media=show_above,
             heading_styles=heading_styles, filename_styles=filename_styles,
             include_filenames=include_filenames, numbered=numbered,
+            middle_text=middle_text,
         )
         try:
             _call(query)
@@ -803,6 +849,8 @@ def new_title_groups(groups: Sequence[TitleGroup], options: TitleOptions, *, lim
             number, group.items, include_title=options.include_title,
             include_filenames=options.include_filenames, numbered=options.numbered,
             numbering_enabled=options.numbering_enabled,
+            keep_original_caption=options.keep_original_caption,
+            original_caption=group.original_caption,
             prefix=options.prefix, limit=limit,
         )
         result.append(replace(
@@ -821,7 +869,8 @@ __all__ = [
     "DEFAULT_TITLE_HISTORY_LIMIT", "MAX_TITLE_HISTORY_LIMIT", "MEDIA_CONTENT_TYPES",
     "MEDIA_PLACEHOLDERS", "MEDIA_TYPE_LABELS", "MESSAGE_CAPTION_HARD_LIMIT", "SKIP_REASON_LABELS",
     "ScanScope", "TitleCancelled", "TitleExtraction", "TitleGroup", "TitleItem", "TitleOptions",
-    "apply_title_edits", "build_title_groups", "classify_edit_error", "edit_caption_query",
+    "apply_title_edits", "build_title_groups", "classify_edit_error", "clean_original_caption",
+    "edit_caption_query",
     "extract_title_history", "fetch_media_messages", "format_title_caption", "group_kind",
     "groups_to_json", "media_item_from_tdlib", "new_title_groups",
     "summarize_edit_result", "title_base_label",

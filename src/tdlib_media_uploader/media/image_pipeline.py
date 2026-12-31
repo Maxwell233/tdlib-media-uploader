@@ -515,6 +515,8 @@ def build_album_plans(images: list[Path], state=None, *, date_groups=None) -> li
                 runtime["IMAGE_SCAN_SNAPSHOTS"][key] = (int(snapshot[0]), int(snapshot[1]))
     plans = []
     batches = _image_batches(images, config.IMAGE_ALBUM_SIZE, date_groups)
+    custom_numbering = bool(getattr(config, "IMAGE_CAPTION_NUMBERING_ENABLED", False))
+    custom_prefix = str(getattr(config, "IMAGE_CAPTION_PREFIX", "Album") or "Album")
     for number, (date_label, album_paths) in enumerate(batches, config.IMAGE_ALBUM_NUMBER_START):
         group_label = date_label or f"Album {number}"
         key = album_key(
@@ -528,8 +530,13 @@ def build_album_plans(images: list[Path], state=None, *, date_groups=None) -> li
             path for path in album_paths
             if state is None or not state.is_completed(path)
         ]
-        record = store.get(key, date_label or str(number))
-        base_label = record["base_label"] if record["base_label"] != f"Album {number}" else str(number)
+        default_label = date_label or str(number)
+        record = store.get(key, default_label)
+        saved_base = record["base_label"]
+        if custom_numbering and saved_base in {default_label, str(number), f"Album {number}"}:
+            base_label = f"{custom_prefix} {number}"
+        else:
+            base_label = saved_base if saved_base != f"Album {number}" else str(number)
         caption = {
             "base_label": base_label,
             "custom_text": record["custom_text"],

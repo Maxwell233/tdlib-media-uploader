@@ -1176,51 +1176,12 @@ def _thumbnail_warning(message: str) -> None:
 
 THUMBNAIL_STYLES: tuple[tuple[str, str], ...] = (
     ("single", "单帧截图"),
-    ("grid4", "4 宫格（2×2）"),
-    ("grid9", "9 宫格（3×3）"),
 )
-_GRID_SIDES = {"grid4": 2, "grid9": 3}
 
 
 def _normalize_thumbnail_style(style=None) -> str:
-    raw = style if style is not None else getattr(cfg, "VIDEO_THUMBNAIL_STYLE", "single")
-    normalized = str(raw or "single").strip().lower()
-    return normalized if normalized in _GRID_SIDES or normalized == "single" else "single"
-
-
-def _grid_sample_times(start: float, duration: float | None, count: int) -> list[float]:
-    """Spread *count* frame timestamps evenly between *start* and video end."""
-    if duration is None or not math.isfinite(duration) or duration <= 0:
-        return [start] * count
-    end = max(start, duration - 0.05)
-    if end <= start:
-        return [start] * count
-    return [start + (end - start) * index / max(1, count - 1) for index in range(count)]
-
-
-def compose_thumbnail_grid(
-    frames,
-    *,
-    grid: int,
-    max_edge: int,
-    target_bytes: int,
-    dest_path: Path,
-) -> tuple[int, int]:
-    """Compose square *grid*×*grid* frames into a compressed JPEG thumbnail."""
-    cell = max(32, int(max_edge) // grid)
-    gap = 2
-    side = cell * grid + gap * (grid - 1)
-    canvas = Image.new("RGB", (side, side), (24, 28, 36))
-    for index, frame in enumerate(frames[: grid * grid]):
-        tile = ImageOps.fit(frame.convert("RGB"), (cell, cell), method=Image.Resampling.LANCZOS)
-        row, col = divmod(index, grid)
-        canvas.paste(tile, (col * (cell + gap), row * (cell + gap)))
-    canvas.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-    for quality in (85, 75, 65, 55, 45, 35, 25):
-        canvas.save(dest_path, "JPEG", quality=quality, optimize=True)
-        if dest_path.stat().st_size <= target_bytes:
-            break
-    return canvas.width, canvas.height
+    """Grid collages were removed; always use a single frame."""
+    return "single"
 
 
 def build_thumbnail(
@@ -1232,7 +1193,7 @@ def build_thumbnail(
     logical_path: Path | None = None,
     style=None,
 ):
-    """Create or reuse a cached thumbnail (single frame or 4/9-grid collage)."""
+    """Create or reuse a cached single-frame thumbnail."""
     config = pipeline_config(cfg)
 
     timestamp = _thumbnail_timestamp_seconds(timestamp_seconds)
@@ -1339,34 +1300,6 @@ def build_thumbnail(
                 if temp_path.stat().st_size <= target_bytes:
                     break
         return final_path, image.width, image.height
-
-    grid = _GRID_SIDES[thumb_style]
-    count = grid * grid
-    if duration_value is None or not math.isfinite(duration_value) or duration_value <= 0:
-        try:
-            probed = video_info(path, cancel_event=cancel_event)
-            duration_value = float(probed.get("duration", 0.0) or 0.0)
-        except Exception:  # noqa: BLE001 - duration is optional for grid sampling
-            duration_value = None
-        if duration_value is not None and timestamp >= duration_value and timestamp != 0.0:
-            timestamp = 0.0
-    times = _grid_sample_times(timestamp, duration_value, count)
-    with tempfile.TemporaryDirectory(prefix="thumb-grid-", dir=THUMB_CACHE_DIR) as frame_dir:
-        frames = []
-        for index, second in enumerate(times):
-            frame_path = Path(frame_dir) / f"frame_{index}.jpg"
-            if not extract(second, frame_path) and second != 0.0:
-                extract(0.0, frame_path)
-            if not frame_path.exists() or frame_path.stat().st_size <= 0:
-                raise RuntimeError(f"无法生成视频宫格预览图：{path}；FFmpeg：{last_error[:500]}")
-            with Image.open(frame_path) as tile:
-                frames.append(tile.convert("RGB"))
-        with atomic_artifact(final_path, suffix=".jpg") as temp_path:
-            width, height = compose_thumbnail_grid(
-                frames, grid=grid, max_edge=max_edge,
-                target_bytes=target_bytes, dest_path=temp_path,
-            )
-    return final_path, width, height
 
 
 def prepare_video(path: Path, cancel_event=None, *, thumbnail_style=None):
@@ -1735,6 +1668,9 @@ def build_album_plans(items, state=None) -> list[dict]:
     plans = []
     groups = make_groups(items)
     album_size = config.VIDEO_ALBUM_SIZE
+    custom_numbering = bool(getattr(config, "VIDEO_CAPTION_NUMBERING_ENABLED", False))
+    custom_prefix = str(getattr(config, "VIDEO_CAPTION_PREFIX", "Album") or "Album")
+    custom_start = int(getattr(config, "VIDEO_CAPTION_NUMBER_START", 1))
     for month_key in sorted(groups):
         month_items = groups[month_key]
         for start in range(0, len(month_items), album_size):
@@ -1742,11 +1678,14 @@ def build_album_plans(items, state=None) -> list[dict]:
             album_number = start // album_size + 1
             default_label = ""
             if include_group_title():
-                default_label = (
-                    f"Album {album_number}"
-                    if month_key == FORCED_GROUP_KEY
-                    else month_caption(month_key)
-                )
+                if custom_numbering:
+                    default_label = f"{custom_prefix} {custom_start + album_number - 1}"
+                else:
+                    default_label = (
+                        f"Album {album_number}"
+                        if month_key == FORCED_GROUP_KEY
+                        else month_caption(month_key)
+                    )
             pending = [
                 item for item in album_items
                 if state is None or not state.is_completed(item)

@@ -182,7 +182,7 @@ class TargetDirectory:
                     raise
         return chats
 
-    def _choice(self, chat, *, channels_only, allow_plain_group=False):
+    def _choice(self, chat, *, channels_only, allow_plain_group=False, mixed=False):
         from .tdlib_common import TDLibError
 
         if not isinstance(chat, dict):
@@ -192,15 +192,28 @@ class TargetDirectory:
         if type(chat_id) is not int or chat_type.get("@type") != "chatTypeSupergroup":
             return None
         channel = chat_type.get("is_channel") is True
+        title = str(chat.get("title") or chat_id)
+        if mixed:
+            if channel:
+                return chat_id, title, False, True
+            try:
+                group = self._supergroup(chat_type)
+                is_forum = group.get("is_forum") is True
+                if is_forum or allow_plain_group:
+                    return chat_id, title, is_forum, False
+            except TDLibError as exc:
+                if exc.code not in {400, 403, 404}:
+                    raise
+            return None
         if channel != channels_only:
             return None
         try:
             if channel:
-                return chat_id, str(chat.get("title") or chat_id), False
+                return chat_id, title, False
             group = self._supergroup(chat_type)
             is_forum = group.get("is_forum") is True
             if is_forum or (allow_plain_group and group.get("is_forum") is False):
-                return chat_id, str(chat.get("title") or chat_id), is_forum
+                return chat_id, title, is_forum
         except TDLibError as exc:
             if exc.code not in {400, 403, 404}:
                 raise
@@ -209,9 +222,10 @@ class TargetDirectory:
     def _chats(self, query, *, target_mode, allow_plain_group=False):
         from .tdlib_common import TDLibError
 
-        if target_mode not in {"channel", "forum_topic"}:
+        if target_mode not in {"channel", "forum_topic", "all"}:
             raise ValueError(f"未知 Telegram 目标类型：{target_mode}")
         channels_only = target_mode == "channel"
+        mixed = target_mode == "all"
         query = query.strip()
         link_chat_id = self._link_chat_id(query)
         if link_chat_id:
@@ -273,7 +287,10 @@ class TargetDirectory:
         for chat in candidates:
             if by_id and chat.get("id") != int(query):
                 continue
-            choice = self._choice(chat, channels_only=channels_only, allow_plain_group=allow_plain_group)
+            choice = self._choice(
+                chat, channels_only=channels_only,
+                allow_plain_group=allow_plain_group or mixed, mixed=mixed,
+            )
             if choice is not None:
                 choices.append(choice)
         return choices
@@ -281,15 +298,24 @@ class TargetDirectory:
     def chats(self, query, *, target_mode, allow_plain_group=False):
         """Return ``(chat_id, title)`` choices for a query."""
         return [
-            (chat_id, title)
-            for chat_id, title, _ in self._chats(
+            (choice[0], choice[1])
+            for choice in self._chats(
                 query, target_mode=target_mode, allow_plain_group=allow_plain_group,
             )
         ]
 
     def chats_with_kind(self, query, *, target_mode, allow_plain_group=False):
         """Return ``(chat_id, title, is_forum)`` choices for the picker."""
-        return self._chats(query, target_mode=target_mode, allow_plain_group=allow_plain_group)
+        return [
+            choice[:3]
+            for choice in self._chats(
+                query, target_mode=target_mode, allow_plain_group=allow_plain_group,
+            )
+        ]
+
+    def mixed_chats(self, query, *, allow_plain_group=True):
+        """Return ``(chat_id, title, is_forum, is_channel)`` for any destination."""
+        return self._chats(query, target_mode="all", allow_plain_group=allow_plain_group)
 
     def _resolve(self, value, *, target_mode, allow_plain_group=False):
         text = str(value or "").strip()
@@ -315,7 +341,16 @@ class TargetDirectory:
 
     def resolve_with_kind(self, value, *, target_mode, allow_plain_group=False):
         """Resolve one manual ID and include whether the group has topics."""
-        return self._resolve(value, target_mode=target_mode, allow_plain_group=allow_plain_group)
+        return [
+            choice[:3]
+            for choice in self._resolve(
+                value, target_mode=target_mode, allow_plain_group=allow_plain_group,
+            )
+        ]
+
+    def resolve_mixed(self, value, *, allow_plain_group=True):
+        """Resolve one manual ID as any channel/group with its kind flags."""
+        return self._resolve(value, target_mode="all", allow_plain_group=allow_plain_group)
 
     def resolve_topic(self, chat_id, topic_id):
         """Resolve an exact ``chat_id:topic_id`` pair to a forum topic choice.

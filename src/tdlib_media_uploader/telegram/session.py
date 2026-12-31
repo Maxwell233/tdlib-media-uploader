@@ -47,14 +47,29 @@ def _stopped(cancel_token):
     return cancel_token.is_cancelled() or cancel_token.stop_after_current()
 
 
-def _account_label(user):
+def _account_info(user):
+    """Return structured account details from a TDLib ``getMe`` response."""
     if not isinstance(user, dict) or not user.get("id"):
-        return ""
-    name = " ".join(str(user.get(field) or "").strip() for field in ("first_name", "last_name")).strip()
+        return {}
+    first = str(user.get("first_name") or "").strip()
+    last = str(user.get("last_name") or "").strip()
+    name = " ".join(filter(None, (first, last)))
     usernames = (user.get("usernames") or {}).get("active_usernames") or ()
-    username = usernames[0] if usernames else user.get("username")
+    username = str(usernames[0] if usernames else (user.get("username") or "")).strip()
     handle = f"@{username}" if username else f"ID {user['id']}"
-    return " · ".join(filter(None, (name, handle)))
+    label = " · ".join(filter(None, (name, handle)))
+    return {
+        "id": user["id"],
+        "first_name": first,
+        "last_name": last,
+        "display_name": name or f"Telegram 用户 {user['id']}",
+        "username": username,
+        "account_label": label,
+    }
+
+
+def _account_label(user):
+    return _account_info(user).get("account_label", "")
 
 
 class TDLibSessionManager:
@@ -72,6 +87,7 @@ class TDLibSessionManager:
         self._settings = None
         self._state = "disconnected"
         self._account_label = ""
+        self._account = {}
         self._on_connection_state = on_connection_state
         self._idle_ui = _IdleUI()
 
@@ -81,25 +97,46 @@ class TDLibSessionManager:
             return self._state
 
     @property
+    def lease_active(self):
+        with self._condition:
+            return self._lease_active
+
+    @property
     def account_label(self):
         with self._condition:
             return self._account_label
+
+    @property
+    def account(self):
+        with self._condition:
+            return dict(self._account)
 
     def _read_account(self, client):
         request = getattr(client, "request_target_info", None)
         if not callable(request) or self.account_label:
             return
         try:
-            label = _account_label(request({"@type": "getMe"}))
+            info = _account_info(request({"@type": "getMe"}))
         except Exception:
             # A failed display-name lookup must not interrupt a valid upload.
             return
+        if not info:
+            return
+        try:
+            user = request({"@type": "getUser", "user_id": info["id"]})
+            photo = (user.get("profile_photo") or {}) if isinstance(user, dict) else {}
+            small = photo.get("small") or {}
+            if small.get("id"):
+                info["avatar_file_id"] = small["id"]
+        except Exception:
+            pass
         with self._condition:
-            if not label or self._client is not client or not getattr(client, "authorization_ready", True):
+            if self._client is not client or not getattr(client, "authorization_ready", True):
                 return
             if self._state in {"closing", "authorization_required", "disconnected"}:
                 return
-            self._account_label = label
+            self._account = info
+            self._account_label = info["account_label"]
             state = self._state
         if self._on_connection_state is not None:
             self._on_connection_state(state)
@@ -135,6 +172,7 @@ class TDLibSessionManager:
                 self._settings = None
             if state in {"closing", "authorization_required", "disconnected"}:
                 self._account_label = ""
+                self._account = {}
             if state == self._state:
                 return
             self._state = state

@@ -302,18 +302,29 @@ def build_album_plans(groups, state=None) -> list[dict]:
     config = pipeline_config(cfg)
     plans = []
     store = CaptionStore("mixed")
+    custom_numbering = bool(getattr(config, "MIXED_CAPTION_NUMBERING_ENABLED", False))
+    custom_prefix = str(getattr(config, "MIXED_CAPTION_PREFIX", "Album") or "Album")
+    custom_start = int(getattr(config, "MIXED_CAPTION_NUMBER_START", 1))
+    album_counter = 0
     for group in groups:
         group_name = str(group["group_name"])
         items = list(group.get("items", []))
         for offset in range(0, len(items), config.MIXED_ALBUM_SIZE):
             album_items = items[offset:offset + config.MIXED_ALBUM_SIZE]
             number = offset // config.MIXED_ALBUM_SIZE + 1
+            album_counter += 1
             key = album_key("mixed", f"{group_name}:{number}", album_items, root=config.MIXED_DIR)
             pending = [item for item in album_items if state is None or not state.is_completed(item)]
             record = store.get(key, group_name)
-            base_label = record["base_label"] if config.MIXED_CAPTION_INCLUDE_GROUP_TITLE else ""
-            if config.MIXED_CAPTION_INCLUDE_GROUP_TITLE and not base_label:
-                base_label = group_name
+            if custom_numbering:
+                base_label = (
+                    f"{custom_prefix} {custom_start + album_counter - 1}"
+                    if config.MIXED_CAPTION_INCLUDE_GROUP_TITLE else ""
+                )
+            else:
+                base_label = record["base_label"] if config.MIXED_CAPTION_INCLUDE_GROUP_TITLE else ""
+                if config.MIXED_CAPTION_INCLUDE_GROUP_TITLE and not base_label:
+                    base_label = group_name
             plans.append({
                 "key": key,
                 "group_name": group_name,

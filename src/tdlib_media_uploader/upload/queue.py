@@ -208,11 +208,20 @@ class UploadTask:
         }
         final_plans = []
         skipped = set(preview.get("skipped_album_keys", ()))
+        skipped_files = {stable_path(path) for path in preview.get("skipped_file_keys", ())}
         include_filenames = bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAMES", False))
         include_numbers = bool(settings.get(f"{kind.upper()}_CAPTION_INCLUDE_FILENAME_NUMBERS", True))
         for plan in preview["plans"]:
             if plan.key in skipped:
                 continue
+            if skipped_files and plan.pending_items:
+                pending_items = tuple(
+                    item for item in plan.pending_items
+                    if stable_path(item.path) not in skipped_files
+                )
+                if len(pending_items) != len(plan.pending_items) and not pending_items:
+                    continue
+                plan = replace(plan, pending_items=pending_items)
             caption = captions.get(plan.key, plan.caption)
             if plan.pending_items:
                 try:
