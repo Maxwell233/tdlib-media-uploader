@@ -1,5 +1,12 @@
 # 更新记录
 
+## 2.5.60-workbuddy
+
+- 核对页两栏改为等宽（1:1）并调换位置：左「自动处理记录」、右「手动处理记录」。
+- 两栏「刷新列表」按钮统一移到卡片顶部标题行；选择框在上、处理记录在下，`QCheckBox#modeOptionCheck` 勾选框指示器与提示文字统一为 13px。
+- 自动处理历史与人工处理历史均支持双击行查看完整详情（`_show_history_entry`），详情文本可选中复制。
+- `tests/test_inflight_two_columns.py` 新增等宽/位置/顶部刷新与自动历史双击详情用例；`VERSION`、`sidebar.py`、`main_window.py`、`RELEASE_NOTES.md`、`source-release/make_source_zip.py` 同步至 `2.5.60-workbuddy`。
+
 ## 2.5.59-workbuddy
 
 - 核对页双栏二选一：`gui/pages/inflight.py` 改为左右两栏（7:5），左「手动处理记录」卡片内置 `manual_mode_check` 与待核对表（`self.table`）、人工处理历史表（`self.manual_history_table`）及全部手动操作按钮，右「自动处理记录」卡片内置 `auto_resend_check` 与系统自动重发历史（`self.auto_history_table`）及「刷新」；移除顶部紫色策略条与 `_show_history_dialog` 弹窗，`_on_mode_changed` 保证两卡互斥且始终选中一项；`gui/theme.py` 新增 `QCheckBox#modeOptionCheck` 统一选择条样式。

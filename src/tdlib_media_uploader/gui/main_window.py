@@ -350,6 +350,8 @@ class MainWindow(QMainWindow):
     def _window_title() -> str:
         if APP_VERSION == "2.5.51-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.51"
+        if APP_VERSION == "2.5.60-workbuddy":
+            return "TDLib Media Uploader · WorkBuddy版 v2.5.60"
         if APP_VERSION == "2.5.59-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.59"
         if APP_VERSION == "2.5.56-workbuddy":

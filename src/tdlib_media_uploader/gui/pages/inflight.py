@@ -89,9 +89,12 @@ class InflightPage(QWidget):
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(SPACE["sm"])
-        body.addWidget(self._build_manual_panel(), 7)
-        body.addWidget(self._build_auto_panel(), 5)
+        # Equal-width columns; automatic processing on the left, manual on the right.
+        body.addWidget(self._build_auto_panel(), 1)
+        body.addWidget(self._build_manual_panel(), 1)
         layout.addLayout(body, 1)
+        self._auto_history_entries: list[dict] = []
+        self._manual_history_entries: list[dict] = []
 
         self._auto_busy = False
 
@@ -133,6 +136,13 @@ class InflightPage(QWidget):
         self.manual_summary = QLabel("")
         self.manual_summary.setObjectName("mutedLabel")
         panel.header.addWidget(self.manual_summary)
+        # Refresh sits at the top of the card, above the mode choice and records.
+        self.refresh_button = QPushButton("刷新列表")
+        self.refresh_button.setObjectName("secondaryButton")
+        self.refresh_button.setIcon(get_svg_icon("refresh", size=12))
+        self.refresh_button.clicked.connect(self.reload_records)
+        panel.header.addWidget(self.refresh_button)
+
         self.manual_mode_check = QCheckBox("手动处理未确认记录（只读核对后人工确认）")
         self.manual_mode_check.setObjectName("modeOptionCheck")
         self.manual_mode_check.blockSignals(True)
@@ -202,17 +212,15 @@ class InflightPage(QWidget):
         self.manual_history_stack.addWidget(self.manual_history_empty)
         self.manual_history_stack.addWidget(self.manual_history_table)
         self.manual_history_stack.setCurrentWidget(self.manual_history_empty)
+        self.manual_history_table.cellDoubleClicked.connect(
+            lambda row, _c: self._show_history_entry(row, auto=False)
+        )
         panel.body.addWidget(self.manual_history_stack, 2)
 
         # Manual review actions belong inside the manual processing column.
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(SPACE["xs"])
-        self.refresh_button = QPushButton("刷新列表")
-        self.refresh_button.setObjectName("secondaryButton")
-        self.refresh_button.setIcon(get_svg_icon("refresh", size=12))
-        self.refresh_button.clicked.connect(self.reload_records)
-
         self.detail_button = QPushButton("查看详情")
         self.detail_button.setObjectName("secondaryButton")
         self.detail_button.setEnabled(False)
@@ -237,7 +245,6 @@ class InflightPage(QWidget):
         self.not_sent_button.setObjectName("dangerButton")
         self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
 
-        buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.detail_button)
         buttons.addWidget(self.auto_button)
         buttons.addWidget(self.auto_all_button)
@@ -250,8 +257,9 @@ class InflightPage(QWidget):
 
     def _build_auto_panel(self) -> QWidget:
         panel = Panel("自动处理记录", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
-        self.history_button = QPushButton("刷新")
-        self.history_button.setObjectName("ghostButton")
+        self.history_button = QPushButton("刷新列表")
+        self.history_button.setObjectName("secondaryButton")
+        self.history_button.setIcon(get_svg_icon("refresh", size=12))
         self.history_button.setToolTip("刷新自动处理与人工处理记录")
         self.history_button.clicked.connect(self.reload_records)
         panel.header.addWidget(self.history_button)
@@ -280,12 +288,16 @@ class InflightPage(QWidget):
         self.auto_history_stack.addWidget(self.auto_history_empty)
         self.auto_history_stack.addWidget(self.auto_history_table)
         self.auto_history_stack.setCurrentWidget(self.auto_history_empty)
+        self.auto_history_table.cellDoubleClicked.connect(
+            lambda row, _c: self._show_history_entry(row, auto=True)
+        )
         panel.body.addWidget(self.auto_history_stack, 1)
         return panel
 
     def _refresh_history_tables(self):
         """Populate both history tables with green processed / yellow pending pills."""
         manual = list(reversed(load_manual_history()))
+        self._manual_history_entries = manual
         self.manual_history_table.setRowCount(len(manual))
         for row, entry in enumerate(manual):
             values = [
@@ -317,6 +329,7 @@ class InflightPage(QWidget):
         )
 
         auto = list(reversed(load_history()))
+        self._auto_history_entries = auto
         self.auto_history_table.setRowCount(len(auto))
         for row, entry in enumerate(auto):
             action = str(entry.get("action", ""))
@@ -338,8 +351,11 @@ class InflightPage(QWidget):
                 self.auto_history_table.setItem(row, column, cell)
         apply_capped_column_widths(
             self.auto_history_table,
-            max_widths={1: 140, 2: 70, 3: 170, 4: 150, 5: 130, 6: 200},
+            max_widths={1: 118, 2: 66, 3: 150, 4: 150, 5: 200, 6: 200},
             min_widths={0: 72},
+        )
+        self.auto_history_table.horizontalHeader().setSectionResizeMode(
+            5, QHeaderView.ResizeMode.Stretch
         )
         self.auto_history_stack.setCurrentWidget(
             self.auto_history_table if auto else self.auto_history_empty
@@ -404,16 +420,18 @@ class InflightPage(QWidget):
         self.table.setColumnHidden(4, width < 680)   # 创建时间
         self.table.setColumnHidden(8, width < 720)   # 文件数
 
+        # Equal-width columns are narrower; prioritise status, summary and action.
         manual_width = self.manual_history_table.width()
-        self.manual_history_table.setColumnHidden(5, manual_width < 760)  # Telegram 目标
-        self.manual_history_table.setColumnHidden(6, manual_width < 620)  # 说明
-        self.manual_history_table.setColumnHidden(1, manual_width < 560)  # 时间
+        self.manual_history_table.setColumnHidden(5, manual_width < 780)  # Telegram 目标
+        self.manual_history_table.setColumnHidden(6, manual_width < 680)  # 说明
+        self.manual_history_table.setColumnHidden(1, manual_width < 640)  # 时间
+        self.manual_history_table.setColumnHidden(2, manual_width < 520)  # 媒体类型
 
         auto_width = self.auto_history_table.width()
-        self.auto_history_table.setColumnHidden(4, auto_width < 620)      # Telegram 目标
-        self.auto_history_table.setColumnHidden(1, auto_width < 560)      # 时间
-        self.auto_history_table.setColumnHidden(2, auto_width < 460)      # 媒体类型
-        self.auto_history_table.setColumnHidden(6, auto_width < 600)      # 次数/说明
+        self.auto_history_table.setColumnHidden(4, auto_width < 780)      # Telegram 目标
+        self.auto_history_table.setColumnHidden(6, auto_width < 680)      # 次数/说明
+        self.auto_history_table.setColumnHidden(1, auto_width < 640)      # 时间
+        self.auto_history_table.setColumnHidden(2, auto_width < 520)      # 媒体类型
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -612,6 +630,53 @@ class InflightPage(QWidget):
         layout.addWidget(buttons)
         dialog.exec()
 
+    def _show_history_entry(self, row: int, *, auto: bool):
+        """Show full details for a double-clicked automatic or manual history row."""
+        entries = self._auto_history_entries if auto else self._manual_history_entries
+        if row < 0 or row >= len(entries):
+            return
+        entry = entries[row]
+        action = str(entry.get("action", ""))
+        processed = True
+        if auto:
+            processed = not any(word in action for word in ("达到上限", "结案失败"))
+        fields = [
+            ("处理状态", "已处理" if processed else "未处理"),
+            ("时间", entry.get("time", "—")),
+            ("媒体类型", _kind_label(entry.get("kind", "unknown"))),
+            ("文件/Album", entry.get("album", "—")),
+        ]
+        if auto:
+            fields.extend([
+                ("Telegram 目标", entry.get("target", "—")),
+                ("系统处理", action or "—"),
+                (
+                    "次数/说明",
+                    f"第 {entry.get('attempt')} 次"
+                    if entry.get("attempt") else str(entry.get("detail", "—")),
+                ),
+            ])
+        else:
+            fields.extend([
+                ("处理动作", action or "—"),
+                ("Telegram 目标", entry.get("target", "—")),
+                ("说明", entry.get("detail", "—")),
+            ])
+        dialog = QDialog(self)
+        dialog.setWindowTitle("系统自动处理记录详情" if auto else "人工处理记录详情")
+        dialog.setMinimumSize(520, 300)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(10)
+        detail_box = QPlainTextEdit("\n".join(f"{label}：{value}" for label, value in fields))
+        detail_box.setReadOnly(True)
+        detail_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(detail_box, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
     def _emit_choice(self, sent: bool):
         if getattr(self, "_review_blocked", False):
             return
@@ -741,6 +806,7 @@ class InflightPage(QWidget):
         self.empty_state.refresh_theme()
         self.read_error.refresh_theme()
         self.refresh_button.setIcon(get_svg_icon("refresh", size=12))
+        self.history_button.setIcon(get_svg_icon("refresh", size=12))
         self.sent_button.setIcon(get_svg_icon("check", size=12, color=THEME.accent_text))
         for row in range(self.table.rowCount()):
             cell = self.table.item(row, 0)

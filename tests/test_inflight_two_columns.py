@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QFrame, QLabel, QPushButton
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QStackedWidget,
+)
 
 from tdlib_media_uploader.core.upload_journal import InflightJournal
 from tdlib_media_uploader.gui.pages.inflight import InflightPage
@@ -97,3 +99,55 @@ def test_two_cards_are_mutually_exclusive_and_actions_live_in_manual_card(qt_app
     assert page.auto_resend_check.isChecked()
     page.manual_mode_check.setChecked(True)
     assert not page.is_auto_resend() and not page.auto_resend_check.isChecked()
+
+
+def test_auto_left_manual_right_equal_width_with_top_refresh(qt_app):
+    page = InflightPage(load_on_init=False)
+    body = next(
+        page.layout().itemAt(i).layout()
+        for i in range(page.layout().count())
+        if isinstance(page.layout().itemAt(i).layout(), QHBoxLayout)
+    )
+    auto_panel = body.itemAt(0).widget()
+    manual_panel = body.itemAt(1).widget()
+    assert auto_panel.title_label.text() == "自动处理记录"
+    assert manual_panel.title_label.text() == "手动处理记录"
+    assert body.stretch(0) == body.stretch(1) == 1
+
+    assert page.history_button in auto_panel.findChildren(QPushButton)
+    assert page.refresh_button in manual_panel.findChildren(QPushButton)
+    assert page.history_button.text() == "刷新列表"
+    assert page.refresh_button.text() == "刷新列表"
+
+    for panel, check in ((auto_panel, page.auto_resend_check), (manual_panel, page.manual_mode_check)):
+        assert panel.body.itemAt(0).widget() is check
+        assert isinstance(panel.body.itemAt(1).widget(), QStackedWidget)
+
+
+def test_auto_history_double_click_shows_details(qt_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(ar, "state_path", lambda: tmp_path / "auto.json")
+    monkeypatch.setattr(mr, "state_path", lambda: tmp_path / "manual.json")
+    ar.append_history({
+        "kind": "video", "album": "001.mp4 等 4 个文件",
+        "action": "按未发送自动重发", "attempt": 1,
+        "target": "频道 · Chat ID -1001234567001",
+    })
+    page = InflightPage(load_on_init=False)
+    page.reload_records()
+    assert page.auto_history_table.rowCount() == 1
+
+    captured = {}
+
+    def fake_exec(dialog):
+        captured["title"] = dialog.windowTitle()
+        captured["text"] = "\n".join(
+            box.toPlainText() for box in dialog.findChildren(QPlainTextEdit)
+        )
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    page.auto_history_table.cellDoubleClicked.emit(0, 0)
+    assert captured["title"] == "系统自动处理记录详情"
+    assert "已处理" in captured["text"]
+    assert "001.mp4 等 4 个文件" in captured["text"]
+    assert "第 1 次" in captured["text"]

@@ -1018,7 +1018,13 @@ QCheckBox#modeOptionCheck {{
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['sm']}px;
     padding: 7px 10px;
+    font-size: {TYPE['body']}px;
     color: {p.text_secondary};
+}}
+QCheckBox#modeOptionCheck::indicator {{
+    width: 13px;
+    height: 13px;
+    border-radius: 4px;
 }}
 QCheckBox#modeOptionCheck:checked {{
     background-color: {p.info_bg};
