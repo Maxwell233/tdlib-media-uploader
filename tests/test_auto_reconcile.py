@@ -53,7 +53,7 @@ class FakeClient:
         return self.messages.get(mid)
 
 
-def _message(mid, chat_id=-1003719639714, content="messageVideo"):
+def _message(mid, chat_id=-1001234567007, content="messageVideo"):
     return {"@type": "message", "id": mid, "chat_id": chat_id,
             "content": {"@type": content}}
 
@@ -65,10 +65,10 @@ def _record(status=UNKNOWN, ids=(100, 101, 102)):
         "album_key": "album-1",
         "status": status,
         "target_mode": "channel",
-        "chat_id": -1003719639714,
-        "channel_chat_id": -1003719639714,
-        "target": {"target_mode": "channel", "chat_id": -1003719639714,
-                   "channel_chat_id": -1003719639714},
+        "chat_id": -1001234567007,
+        "channel_chat_id": -1001234567007,
+        "target": {"target_mode": "channel", "chat_id": -1001234567007,
+                   "channel_chat_id": -1001234567007},
         "message_ids": list(ids),
         "items": [{"path": f"d:\\video\\{i}.mp4"} for i in ids],
     }

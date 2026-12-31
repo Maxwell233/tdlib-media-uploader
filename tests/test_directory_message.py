@@ -21,14 +21,14 @@ from tdlib_media_uploader.telegram.tdlib_common import (
 )
 
 CHANNEL = {
-    "target_mode": "channel", "chat_id": -1006047192703,
-    "forum_topic_id": 0, "channel_chat_id": -1006047192703,
+    "target_mode": "channel", "chat_id": -1001234567001,
+    "forum_topic_id": 0, "channel_chat_id": -1001234567001,
 }
 TOPIC = {
-    "target_mode": "forum_topic", "chat_id": -1003495638417,
+    "target_mode": "forum_topic", "chat_id": -1001234567002,
     "forum_topic_id": 62468, "channel_chat_id": 0,
 }
-URL = "https://t.me/c/6047192703/1001"
+URL = "https://t.me/c/1234567001/1001"
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +136,7 @@ def test_extract_local_groups_offline_links_and_omissions(tmp_path):
     assert extraction.mode == "local" and extraction.scanned == 3 and extraction.count == 2
     assert extraction.omitted == 0 and extraction.warnings == ()
     first, second = extraction.groups
-    assert first.url == "https://t.me/c/6047192703/10"
+    assert first.url == "https://t.me/c/1234567001/10"
     assert first.for_album is True and first.subtitle.startswith("2 个文件 · 2026-10-03")
     # Dedupe: same title "2026-10" and different date/time.
     assert first.title != second.title
@@ -156,10 +156,10 @@ def test_extract_local_groups_offline_links_and_omissions(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_fallback_message_url():
-    assert toc.fallback_message_url(-1006047192703, 1001) == "https://t.me/c/6047192703/1001"
-    assert toc.fallback_message_url(-1006047192703, 1001, topic_id=77) == "https://t.me/c/6047192703/77/1001"
+    assert toc.fallback_message_url(-1001234567001, 1001) == "https://t.me/c/1234567001/1001"
+    assert toc.fallback_message_url(-1001234567001, 1001, topic_id=77) == "https://t.me/c/1234567001/77/1001"
     assert toc.fallback_message_url(-123456, 5) == ""
-    assert toc.fallback_message_url(-1006047192703, 0) == ""
+    assert toc.fallback_message_url(-1001234567001, 0) == ""
 
 
 def test_message_link_requests_and_retries_without_newer_fields():
@@ -171,7 +171,7 @@ def test_message_link_requests_and_retries_without_newer_fields():
             raise TDLibError(400, "Can't parse JSON object")
         return {"@type": "messageLink", "link": URL + "?single", "is_public": False}
 
-    link = toc.message_link(request, -1006047192703, 1001, for_album=True, in_thread=True)
+    link = toc.message_link(request, -1001234567001, 1001, for_album=True, in_thread=True)
     assert link == URL + "?single"
     assert len(queries) == 2
     assert queries[0]["for_album"] is True and queries[0]["in_message_thread"] is True
@@ -179,7 +179,7 @@ def test_message_link_requests_and_retries_without_newer_fields():
 
     with pytest.raises(TDLibError):
         toc.message_link(lambda query: (_ for _ in ()).throw(TDLibError(404, "Not Found")),
-                         -1006047192703, 1)
+                         -1001234567001, 1)
 
 
 def test_resolve_group_links_uses_fallback_and_reports_omitted():
@@ -194,10 +194,10 @@ def test_resolve_group_links_uses_fallback_and_reports_omitted():
         raise TDLibError(404, "message not found")
 
     resolved, omitted = toc.resolve_group_links(
-        groups, request=failing_request, chat_id=-1006047192703,
+        groups, request=failing_request, chat_id=-1001234567001,
     )
     assert [group.url for group in resolved] == [
-        "https://t.me/c/1/2", "https://t.me/c/6047192703/11",
+        "https://t.me/c/1/2", "https://t.me/c/1234567001/11",
     ]
     assert omitted == 0
 
@@ -216,7 +216,7 @@ def _groups(count: int, *, prefix: str = "分组") -> list[toc.TocGroup]:
         toc.TocGroup(
             key=f"k{index}", title=f"{prefix}{index + 1} 📺", message_id=100 + index, count=index + 1,
             subtitle=f"{index + 1} 个文件 · 2026-10-05", date_text="2026-10-05",
-            url=f"https://t.me/c/6047192703/{100 + index}", for_album=index % 2 == 0,
+            url=f"https://t.me/c/1234567001/{100 + index}", for_album=index % 2 == 0,
         )
         for index in range(count)
     ]
@@ -245,7 +245,7 @@ def test_compose_toc_builds_utf16_entities_and_validates():
     assert len(links) == 3
     for index, entity in enumerate(links):
         assert _slice_utf16(text, entity["offset"], entity["length"]) == f"分组{index + 1} 📺"
-        assert entity["type"]["url"] == f"https://t.me/c/6047192703/{100 + index}"
+        assert entity["type"]["url"] == f"https://t.me/c/1234567001/{100 + index}"
     # Entities are ordered and non-overlapping; emoji take two UTF-16 units.
     ranges = sorted((entity["offset"], entity["offset"] + entity["length"]) for entity in page.entities)
     assert all(a[1] <= b[0] for a, b in zip(ranges, ranges[1:]))
@@ -421,7 +421,7 @@ def test_extract_history_paginates_filters_topic_and_links():
             calls.append(("link", query["message_id"], query["in_message_thread"]))
             if query["message_id"] == 47:
                 raise TDLibError(404, "not found")
-            return {"link": f"https://t.me/c/3495638417/9/{query['message_id']}"}
+            return {"link": f"https://t.me/c/1234567002/9/{query['message_id']}"}
         raise AssertionError(kind)
 
     progress = []
@@ -436,9 +436,9 @@ def test_extract_history_paginates_filters_topic_and_links():
     ]
     first, second = extraction.groups
     # Album 5's leader (47) has no link from TDLib, so its in-thread fallback URL is used.
-    assert first.for_album is True and first.url == "https://t.me/c/3495638417/9/47"
+    assert first.for_album is True and first.url == "https://t.me/c/1234567002/9/47"
     assert first.subtitle.startswith("2 条消息") and first.date_text
-    assert second.for_album is False and second.url == "https://t.me/c/3495638417/9/50"
+    assert second.for_album is False and second.url == "https://t.me/c/1234567002/9/50"
     assert any("正在生成消息链接" in line or "已提取" in line for line in progress)
     assert calls == [("history", 0, 100), ("link", 47, True), ("link", 50, True)]
 
@@ -467,7 +467,7 @@ class _FakeTextClient:
         self.links.append(dict(query))
         if query["message_id"] == 901:
             raise TDLibError(404, "not found")
-        return {"link": f"https://t.me/c/3495638417/9/{query['message_id']}"}
+        return {"link": f"https://t.me/c/1234567002/9/{query['message_id']}"}
 
 
 def test_send_toc_document_sends_pages_and_reports_links():
@@ -479,8 +479,8 @@ def test_send_toc_document_sends_pages_and_reports_links():
     assert [item["message_id"] for item in result["sent_items"]] == [900 + i for i in range(1, len(document.pages) + 1)]
     assert result["pages"] == len(document.pages) and result["target"]["chat_id"] == TOPIC["chat_id"]
     topic_time = TOPIC["forum_topic_id"]
-    assert result["links"][0] == f"https://t.me/c/3495638417/{topic_time}/901"  # fallback on 404
-    assert result["links"][1] == "https://t.me/c/3495638417/9/902"  # link returned by TDLib
+    assert result["links"][0] == f"https://t.me/c/1234567002/{topic_time}/901"  # fallback on 404
+    assert result["links"][1] == "https://t.me/c/1234567002/9/902"  # link returned by TDLib
     for content, target, timeout in client.sent:
         toc.validate_toc_content(content)
         assert target == TOPIC and timeout is None
@@ -765,7 +765,7 @@ def test_toc_page_extract_preview_send_flow(qt_app, tmp_path):
     page.stop_button.click()
     assert events[-1] == "stop"
     page.set_busy(False)
-    page.apply_send_result({"message_ids": [1], "links": ["https://t.me/c/6047192703/10"]})
+    page.apply_send_result({"message_ids": [1], "links": ["https://t.me/c/1234567001/10"]})
     assert "已发送 1 条目录消息" in page.send_status.text() and "https://t.me" in page.send_status.text()
 
     assert page.refresh_theme() is None

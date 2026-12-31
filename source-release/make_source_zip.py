@@ -62,14 +62,9 @@ guide = """TDLib Media Uploader v2.5.55-workbuddy 源码包 - 给朋友的运行
 """
 
 TEXT_EXT = (".py", ".toml", ".md", ".txt", ".json", ".sh", ".spec", ".cfg", ".desktop", ".yml", ".yaml", ".ini")
-REDACTIONS = (
-    ("MyEdging [Fansone]", "示例频道 [Demo]"),
-    ("MyEdging", "示例频道"),
-    ("Myke New", "示例群组"),
-    ("3495638417", "1234567890"),
-    ("4401238272", "1234567891"),
-    ("62857", "12345"),
-)
+# 打包时脱敏规则：默认不硬编码任何真实账号/频道标识。
+# 如需对特定本地化文本脱敏，请在此追加 (原文, 占位值) 规则。
+REDACTIONS = ()
 
 
 def sanitize(text: str) -> str:
