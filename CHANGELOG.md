@@ -1,5 +1,13 @@
 # 更新记录
 
+## 2.5.59-workbuddy
+
+- 核对页双栏二选一：`gui/pages/inflight.py` 改为左右两栏（7:5），左「手动处理记录」卡片内置 `manual_mode_check` 与待核对表（`self.table`）、人工处理历史表（`self.manual_history_table`）及全部手动操作按钮，右「自动处理记录」卡片内置 `auto_resend_check` 与系统自动重发历史（`self.auto_history_table`）及「刷新」；移除顶部紫色策略条与 `_show_history_dialog` 弹窗，`_on_mode_changed` 保证两卡互斥且始终选中一项；`gui/theme.py` 新增 `QCheckBox#modeOptionCheck` 统一选择条样式。
+- 状态标签：三张表首列「处理状态」以 `THEME.success_bg/success_text` 渲染绿色「已处理」、`THEME.warning_bg/warning_text` 渲染黄色「未处理」；自动历史中「达到上限」「结案失败」判定为未处理；`refresh_theme` 同步重绘状态颜色。
+- 人工处理历史：`upload/manual_review.py` 新增 `load_history` / `append_history`（`data/state/manual_review_history.json`，保留 200 条）；`gui/main_window.py` `_reconcile_inflight` 成功后写入人工处理动作。
+- 布局收紧：底部操作按钮全部并入手动处理栏并紧凑左对齐；`_apply_column_visibility` 按各表实际宽度隐藏次要列；`self.table` 首列新增「处理状态」并携带 UserRole，其余列顺延一位；页面 `sizePolicy` 设为水平 Ignored，避免宽表撑大共享页面栈导致其他页面最小尺寸溢出。
+- 测试：`tests/test_inflight_two_columns.py` 覆盖双栏标题、互斥二选一、操作按钮归属、人工历史容量与绿/黄状态；`VERSION`、`sidebar.py`、`RELEASE_NOTES.md`、`gui/main_window.py`、`source-release/make_source_zip.py` 同步至 `2.5.59-workbuddy`。
+
 ## 2.5.58-workbuddy
 
 - 移除中间目标弹窗：删除 `gui/dialogs/target_dialog.py` 及其导出，`gui/main_window.py` 统一通过 `_pick_target` / `_remember_picked_target` 直接打开 `TargetPicker(target_mode="all")`；`_edit_target` 按媒体类型写回 `telegram.<kind>` 的活动目标字段、刷新扫描与标签，未变更目标仅刷新名称缓存。

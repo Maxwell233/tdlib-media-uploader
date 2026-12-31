@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...upload.auto_resend import AUTO_RESEND_LIMIT, load_history
+from ...upload.manual_review import load_history as load_manual_history
 from ..components.primitives import EmptyState, PageHeader, Panel
 from ..icons import get_svg_icon
 from ..theme import SPACE, THEME, status_color
@@ -56,35 +58,18 @@ class InflightPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
         layout.setSpacing(SPACE["md"])
+        # Do not let wide review tables inflate the shared stacked widget's
+        # minimum width (other pages must stay reachable at minimum window size).
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         self.header = PageHeader("核对与记录", "未确认上传", "尚未读取待核对记录。")
         self.hint = self.header.subtitle
         self.record_count: int | None = None
         layout.addWidget(self.header)
 
-        # Policy option lives on this page, not in the advanced settings.
-        policy_bar = QFrame()
-        policy_bar.setObjectName("bannerFrame")
-        policy_bar.setProperty("tone", "info")
-        policy_layout = QHBoxLayout(policy_bar)
-        policy_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
-        policy_layout.setSpacing(SPACE["md"])
+        # The two mutually exclusive mode choices live inside their own cards below.
         saved_options = preferences.get_inflight_options() if preferences is not None else {}
-        self.auto_resend_check = QCheckBox("未确认结果按未发送处理，自动重发")
-        self.auto_resend_check.setChecked(bool(saved_options.get("auto_resend", False)))
-        self.auto_resend_check.setToolTip(
-            "勾选后跳过 Telegram 只读核对：系统不确定是否送达时统一按未发送处理，"
-            "不弹核对提示并自动重新发送（可能产生重复消息）；同一范围最多自动重发 "
-            f"{AUTO_RESEND_LIMIT} 次以防死循环。"
-        )
-        self.history_button = QPushButton("自动处理记录")
-        self.history_button.setObjectName("secondaryButton")
-        self.history_button.clicked.connect(self._show_history_dialog)
-        policy_layout.addWidget(self.auto_resend_check)
-        policy_layout.addStretch(1)
-        policy_layout.addWidget(self.history_button)
-        layout.addWidget(policy_bar)
-        self.auto_resend_check.toggled.connect(self._on_policy_toggled)
+        self._saved_auto_resend = bool(saved_options.get("auto_resend", False))
 
         # Explanation banner
         banner = QFrame()
@@ -101,10 +86,68 @@ class InflightPage(QWidget):
         # The warning is only meaningful when there really are records to review.
         banner.setVisible(False)
 
-        panel = Panel("待核对记录")
-        self.table = QTableWidget(0, 9)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(SPACE["sm"])
+        body.addWidget(self._build_manual_panel(), 7)
+        body.addWidget(self._build_auto_panel(), 5)
+        layout.addLayout(body, 1)
+
+        self._auto_busy = False
+
+        self.table.itemSelectionChanged.connect(self._update_actions)
+        self._apply_policy_ui()
+        if load_on_init:
+            self.reload_records()
+
+    @staticmethod
+    def _set_state_cell(cell: QTableWidgetItem, processed: bool):
+        """Render a green '已处理' or yellow '未处理' status cell."""
+        cell.setText("已处理" if processed else "未处理")
+        cell.setForeground(QColor(THEME.success_text if processed else THEME.warning_text))
+        cell.setBackground(QColor(THEME.success_bg if processed else THEME.warning_bg))
+
+    @staticmethod
+    def _configure_history_table(table: QTableWidget, headers: list[str]):
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        table.setWordWrap(False)
+        table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(True)
+
+    @staticmethod
+    def _empty_hint(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("mutedLabel")
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        return label
+
+    def _build_manual_panel(self) -> QWidget:
+        panel = Panel("手动处理记录", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
+        self.manual_summary = QLabel("")
+        self.manual_summary.setObjectName("mutedLabel")
+        panel.header.addWidget(self.manual_summary)
+        self.manual_mode_check = QCheckBox("手动处理未确认记录（只读核对后人工确认）")
+        self.manual_mode_check.setObjectName("modeOptionCheck")
+        self.manual_mode_check.blockSignals(True)
+        self.manual_mode_check.setChecked(not self._saved_auto_resend)
+        self.manual_mode_check.blockSignals(False)
+        self.manual_mode_check.setToolTip("通过 Telegram 只读核实未确认的 Album，再人工确认是否送达。")
+        self.manual_mode_check.toggled.connect(
+            lambda checked: self._on_mode_changed(auto=False, checked=checked)
+        )
+        panel.body.addWidget(self.manual_mode_check)
+
+        self.table = QTableWidget(0, 10)
         self.table.setHorizontalHeaderLabels(
             [
+                "处理状态",
                 "媒体类型",
                 "文件/Album 摘要",
                 "状态",
@@ -122,6 +165,7 @@ class InflightPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -143,10 +187,24 @@ class InflightPage(QWidget):
         self.table_stack.addWidget(self.empty_state)
         self.table_stack.addWidget(self.read_error)
         self.table_stack.addWidget(self.table)
-        panel.body.addWidget(self.table_stack, 1)
-        layout.addWidget(panel, 1)
+        panel.body.addWidget(self.table_stack, 3)
 
-        # Action buttons
+        processed_title = QLabel("已处理 · 人工核对历史")
+        processed_title.setObjectName("mutedLabel")
+        panel.body.addWidget(processed_title)
+        self.manual_history_table = QTableWidget(0, 7)
+        self._configure_history_table(
+            self.manual_history_table,
+            ["处理状态", "时间", "媒体类型", "文件/Album", "处理动作", "Telegram 目标", "说明"],
+        )
+        self.manual_history_empty = self._empty_hint("暂无人工处理记录")
+        self.manual_history_stack = QStackedWidget()
+        self.manual_history_stack.addWidget(self.manual_history_empty)
+        self.manual_history_stack.addWidget(self.manual_history_table)
+        self.manual_history_stack.setCurrentWidget(self.manual_history_empty)
+        panel.body.addWidget(self.manual_history_stack, 2)
+
+        # Manual review actions belong inside the manual processing column.
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(SPACE["xs"])
@@ -160,15 +218,6 @@ class InflightPage(QWidget):
         self.detail_button.setEnabled(False)
         self.detail_button.clicked.connect(self._show_record_details)
 
-        self.sent_button = QPushButton("标记为已发送")
-        self.sent_button.setObjectName("primaryButton")
-        self.sent_button.setIcon(get_svg_icon("check", size=12, color=THEME.accent_text))
-        self.sent_button.clicked.connect(lambda: self._emit_choice(True))
-
-        self.not_sent_button = QPushButton("允许重新上传")
-        self.not_sent_button.setObjectName("dangerButton")
-        self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
-
         self.auto_button = QPushButton("自动核对")
         self.auto_button.setObjectName("secondaryButton")
         self.auto_button.setEnabled(False)
@@ -179,35 +228,154 @@ class InflightPage(QWidget):
         self.auto_all_button.setEnabled(False)
         self.auto_all_button.clicked.connect(self._request_auto_reconcile_all)
 
+        self.sent_button = QPushButton("标记为已发送")
+        self.sent_button.setObjectName("primaryButton")
+        self.sent_button.setIcon(get_svg_icon("check", size=12, color=THEME.accent_text))
+        self.sent_button.clicked.connect(lambda: self._emit_choice(True))
+
+        self.not_sent_button = QPushButton("允许重新上传")
+        self.not_sent_button.setObjectName("dangerButton")
+        self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
+
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.detail_button)
         buttons.addWidget(self.auto_button)
         buttons.addWidget(self.auto_all_button)
-        buttons.addStretch(1)
+        buttons.addSpacing(SPACE["sm"])
         buttons.addWidget(self.sent_button)
         buttons.addWidget(self.not_sent_button)
-        layout.addLayout(buttons)
-        self._auto_busy = False
+        buttons.addStretch(1)
+        panel.body.addLayout(buttons)
+        return panel
 
-        self.table.itemSelectionChanged.connect(self._update_actions)
-        self._apply_policy_ui()
-        if load_on_init:
-            self.reload_records()
+    def _build_auto_panel(self) -> QWidget:
+        panel = Panel("自动处理记录", padding=(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"]))
+        self.history_button = QPushButton("刷新")
+        self.history_button.setObjectName("ghostButton")
+        self.history_button.setToolTip("刷新自动处理与人工处理记录")
+        self.history_button.clicked.connect(self.reload_records)
+        panel.header.addWidget(self.history_button)
+        self.auto_resend_check = QCheckBox("未确认结果按未发送处理，自动重发")
+        self.auto_resend_check.setObjectName("modeOptionCheck")
+        self.auto_resend_check.blockSignals(True)
+        self.auto_resend_check.setChecked(self._saved_auto_resend)
+        self.auto_resend_check.blockSignals(False)
+        self.auto_resend_check.setToolTip(
+            "勾选后跳过 Telegram 只读核对：系统不确定是否送达时统一按未发送处理，"
+            "不弹核对提示并自动重新发送（可能产生重复消息）；同一范围最多自动重发 "
+            f"{AUTO_RESEND_LIMIT} 次以防死循环。"
+        )
+        self.auto_resend_check.toggled.connect(
+            lambda checked: self._on_mode_changed(auto=True, checked=checked)
+        )
+        panel.body.addWidget(self.auto_resend_check)
+
+        self.auto_history_table = QTableWidget(0, 7)
+        self._configure_history_table(
+            self.auto_history_table,
+            ["处理状态", "时间", "媒体类型", "文件/Album", "Telegram 目标", "系统处理", "次数/说明"],
+        )
+        self.auto_history_empty = self._empty_hint("暂无系统自动处理记录")
+        self.auto_history_stack = QStackedWidget()
+        self.auto_history_stack.addWidget(self.auto_history_empty)
+        self.auto_history_stack.addWidget(self.auto_history_table)
+        self.auto_history_stack.setCurrentWidget(self.auto_history_empty)
+        panel.body.addWidget(self.auto_history_stack, 1)
+        return panel
+
+    def _refresh_history_tables(self):
+        """Populate both history tables with green processed / yellow pending pills."""
+        manual = list(reversed(load_manual_history()))
+        self.manual_history_table.setRowCount(len(manual))
+        for row, entry in enumerate(manual):
+            values = [
+                "已处理",
+                entry.get("time", ""),
+                _kind_label(entry.get("kind", "unknown")),
+                entry.get("album", ""),
+                entry.get("action", ""),
+                entry.get("target", ""),
+                entry.get("detail", ""),
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value))
+                cell.setToolTip(str(value))
+                if column == 0:
+                    self._set_state_cell(cell, True)
+                self.manual_history_table.setItem(row, column, cell)
+        apply_capped_column_widths(
+            self.manual_history_table,
+            max_widths={1: 140, 2: 70, 3: 180, 4: 110, 5: 150, 6: 220},
+            min_widths={0: 72},
+        )
+        self.manual_history_stack.setCurrentWidget(
+            self.manual_history_table if manual else self.manual_history_empty
+        )
+        self.manual_summary.setText(
+            f"未处理 {self.record_count or 0} · 已处理 {len(manual)}"
+            if self.record_count is not None else f"已处理 {len(manual)}"
+        )
+
+        auto = list(reversed(load_history()))
+        self.auto_history_table.setRowCount(len(auto))
+        for row, entry in enumerate(auto):
+            action = str(entry.get("action", ""))
+            processed = not any(word in action for word in ("达到上限", "结案失败"))
+            values = [
+                "已处理" if processed else "未处理",
+                entry.get("time", ""),
+                _kind_label(entry.get("kind", "unknown")),
+                entry.get("album", ""),
+                entry.get("target", ""),
+                action,
+                f"第 {entry.get('attempt', '—')} 次" if entry.get("attempt") else str(entry.get("detail", "")),
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value))
+                cell.setToolTip(str(value))
+                if column == 0:
+                    self._set_state_cell(cell, processed)
+                self.auto_history_table.setItem(row, column, cell)
+        apply_capped_column_widths(
+            self.auto_history_table,
+            max_widths={1: 140, 2: 70, 3: 170, 4: 150, 5: 130, 6: 200},
+            min_widths={0: 72},
+        )
+        self.auto_history_stack.setCurrentWidget(
+            self.auto_history_table if auto else self.auto_history_empty
+        )
 
     def is_auto_resend(self) -> bool:
         return self.auto_resend_check.isChecked()
 
     def _on_policy_toggled(self, checked: bool):
+        """Backward-compatible alias for the auto-resend mode checkbox."""
+        self._on_mode_changed(auto=True, checked=checked)
+
+    def _on_mode_changed(self, auto: bool, checked: bool):
+        """Two cards are mutually exclusive; exactly one mode stays selected."""
+        source = self.auto_resend_check if auto else getattr(self, "manual_mode_check", None)
+        other = getattr(self, "manual_mode_check", None) if auto else getattr(self, "auto_resend_check", None)
+        if not checked:
+            if source is not None and not source.isChecked():
+                source.blockSignals(True)
+                source.setChecked(True)
+                source.blockSignals(False)
+            return
+        if other is not None and other.isChecked():
+            other.blockSignals(True)
+            other.setChecked(False)
+            other.blockSignals(False)
         if self.preferences is not None:
             from ...upload.auto_resend import reset_all_counts
 
             options = self.preferences.get_inflight_options()
-            options["auto_resend"] = bool(checked)
+            options["auto_resend"] = bool(auto)
             self.preferences.save_inflight_options(options)
             # Switching policy starts a fresh automatic-resend budget.
             reset_all_counts()
         self._apply_policy_ui()
-        self.resend_policy_changed.emit(bool(checked))
+        self.resend_policy_changed.emit(bool(auto))
 
     def _apply_policy_ui(self):
         auto_resend = self.is_auto_resend()
@@ -221,64 +389,35 @@ class InflightPage(QWidget):
             "核实不出结果时再人工核对整组文件，选择「标记为已发送」或「允许重新上传」。"
         )
         for button in (self.auto_button, self.auto_all_button):
-            button.setEnabled(not auto_resend and button.isEnabled())
             button.setToolTip(
-                "自动重发模式下不执行只读核对；取消上方勾选后可手动核对。"
+                "自动重发模式下不执行只读核对；切换到「手动处理」后可手动核对。"
                 if auto_resend else ""
             )
         self._update_actions()
 
-    def _show_history_dialog(self):
-        """Show the log of system-handled automatic resends."""
-        entries = list(reversed(load_history()))
-        dialog = QDialog(self)
-        dialog.setWindowTitle("系统自动处理记录")
-        dialog.setMinimumSize(720, 380)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(10)
-        if not entries:
-            layout.addWidget(QLabel("暂无系统自动重发记录。"))
-        else:
-            table = QTableWidget(len(entries), 6)
-            table.setHorizontalHeaderLabels(
-                ["时间", "媒体类型", "文件/Album", "Telegram 目标", "系统处理", "次数/说明"]
-            )
-            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            table.setAlternatingRowColors(True)
-            for row, entry in enumerate(entries):
-                values = [
-                    entry.get("time", ""),
-                    entry.get("kind", ""),
-                    entry.get("album", ""),
-                    entry.get("target", ""),
-                    entry.get("action", ""),
-                    f"第 {entry.get('attempt', '—')} 次" if entry.get("attempt") else str(entry.get("detail", "")),
-                ]
-                for column, value in enumerate(values):
-                    cell = QTableWidgetItem(str(value))
-                    cell.setToolTip(str(value))
-                    table.setItem(row, column, cell)
-            table.horizontalHeader().setStretchLastSection(True)
-            apply_capped_column_widths(table, max_widths={0: 140, 1: 80, 2: 200, 3: 180, 4: 160, 5: 220})
-            layout.addWidget(table, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        dialog.exec()
+    def _apply_column_visibility(self):
+        """Hide secondary columns per panel width so primary columns stay readable."""
+        width = self.table.width()
+        self.table.setColumnHidden(9, width < 900)   # 错误信息
+        self.table.setColumnHidden(5, width < 820)   # 最后更新
+        self.table.setColumnHidden(7, width < 760)   # 源文件目录/路径
+        self.table.setColumnHidden(4, width < 680)   # 创建时间
+        self.table.setColumnHidden(8, width < 720)   # 文件数
+
+        manual_width = self.manual_history_table.width()
+        self.manual_history_table.setColumnHidden(5, manual_width < 760)  # Telegram 目标
+        self.manual_history_table.setColumnHidden(6, manual_width < 620)  # 说明
+        self.manual_history_table.setColumnHidden(1, manual_width < 560)  # 时间
+
+        auto_width = self.auto_history_table.width()
+        self.auto_history_table.setColumnHidden(4, auto_width < 620)      # Telegram 目标
+        self.auto_history_table.setColumnHidden(1, auto_width < 560)      # 时间
+        self.auto_history_table.setColumnHidden(2, auto_width < 460)      # 媒体类型
+        self.auto_history_table.setColumnHidden(6, auto_width < 600)      # 次数/说明
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Timestamps and the error column stay reachable through "查看详情";
-        # dropping them keeps the primary columns readable without scrolling.
-        width = event.size().width()
-        self.table.setColumnHidden(3, width < 1180)
-        self.table.setColumnHidden(4, width < 1180)
-        self.table.setColumnHidden(8, width < 1240)
-        # File count is secondary; hiding it on narrower pages avoids a
-        # horizontal scrollbar while every essential column stays readable.
-        self.table.setColumnHidden(7, width < 980)
+        self._apply_column_visibility()
 
     @staticmethod
     def _item_paths(record: Mapping) -> list[str]:
@@ -546,6 +685,7 @@ class InflightPage(QWidget):
             self.banner.setVisible(False)
             self.read_error.set_text("读取未确认记录失败", str(exc) or type(exc).__name__)
             self.table_stack.setCurrentWidget(self.read_error)
+            self._refresh_history_tables()
             self._update_actions()
             self.records_changed.emit(None)
             return
@@ -556,6 +696,7 @@ class InflightPage(QWidget):
             paths = self._item_paths(record)
             raw_status = str(record.get("status", "")).upper()
             values = [
+                "未处理",
                 _kind_label(record.get("kind", "unknown")),
                 self._summary(record),
                 self._status_text(raw_status),
@@ -571,16 +712,18 @@ class InflightPage(QWidget):
                 cell.setToolTip(str(value))
                 if column == 0:
                     cell.setData(Qt.ItemDataRole.UserRole, record)
-                if column == 2:
+                    self._set_state_cell(cell, False)
+                if column == 3:
                     cell.setForeground(QColor(status_color(raw_status)))
                 self.table.setItem(row, column, cell)
         apply_capped_column_widths(
             self.table,
-            max_widths={1: 170, 3: 140, 4: 140, 5: 140, 6: 180, 8: 220},
-            min_widths={0: 70, 2: 128, 7: 48},
+            max_widths={2: 170, 4: 140, 5: 140, 6: 140, 7: 180, 9: 220},
+            min_widths={0: 72, 1: 70, 3: 128, 8: 48},
         )
-        self._update_actions()
         self.record_count = len(records)
+        self._refresh_history_tables()
+        self._update_actions()
         self.header.set_subtitle(
             (
                 f"当前有 {len(records)} 条未确认记录，系统将按未发送自动重发。"
@@ -589,6 +732,7 @@ class InflightPage(QWidget):
             )
             if records else "没有未确认上传记录。"
         )
+        self._apply_column_visibility()
         self.records_changed.emit(self.record_count)
 
     def refresh_theme(self):
@@ -599,8 +743,25 @@ class InflightPage(QWidget):
         self.refresh_button.setIcon(get_svg_icon("refresh", size=12))
         self.sent_button.setIcon(get_svg_icon("check", size=12, color=THEME.accent_text))
         for row in range(self.table.rowCount()):
-            record = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-            self.table.item(row, 2).setForeground(QColor(status_color(record.get("status", ""))))
+            cell = self.table.item(row, 0)
+            record = cell.data(Qt.ItemDataRole.UserRole) if cell is not None else None
+            if cell is not None:
+                self._set_state_cell(cell, False)
+            if isinstance(record, dict) and self.table.item(row, 3) is not None:
+                self.table.item(row, 3).setForeground(QColor(status_color(record.get("status", ""))))
+        for row in range(self.manual_history_table.rowCount()):
+            cell = self.manual_history_table.item(row, 0)
+            if cell is not None:
+                self._set_state_cell(cell, True)
+        for row in range(self.auto_history_table.rowCount()):
+            cell = self.auto_history_table.item(row, 0)
+            action = self.auto_history_table.item(row, 5)
+            processed = (
+                not any(word in action.text() for word in ("达到上限", "结案失败"))
+                if action is not None else True
+            )
+            if cell is not None:
+                self._set_state_cell(cell, processed)
 
 
 __all__ = ["InflightPage"]

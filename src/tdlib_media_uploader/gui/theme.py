@@ -1013,6 +1013,18 @@ QCheckBox, QRadioButton {{
 }}
 QCheckBox:hover, QRadioButton:hover {{ color: {p.text_primary}; }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {p.text_dim}; }}
+QCheckBox#modeOptionCheck {{
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['sm']}px;
+    padding: 7px 10px;
+    color: {p.text_secondary};
+}}
+QCheckBox#modeOptionCheck:checked {{
+    background-color: {p.info_bg};
+    border: 1px solid {rgba(p.info, 0.35)};
+    color: {p.text_primary};
+}}
 {_checkbox_indicator(p, assets)}
 QRadioButton::indicator {{
     width: 16px;

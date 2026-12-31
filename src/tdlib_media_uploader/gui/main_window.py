@@ -350,8 +350,8 @@ class MainWindow(QMainWindow):
     def _window_title() -> str:
         if APP_VERSION == "2.5.51-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.51"
-        if APP_VERSION == "2.5.58-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.58"
+        if APP_VERSION == "2.5.59-workbuddy":
+            return "TDLib Media Uploader · WorkBuddy版 v2.5.59"
         if APP_VERSION == "2.5.56-workbuddy":
             return "TDLib Media Uploader · WorkBuddy版 v2.5.56"
         if APP_VERSION == "2.5.54-workbuddy":
@@ -1879,6 +1879,19 @@ class MainWindow(QMainWindow):
                 f"{exc}\n\n记录仍会保留，以避免重复上传。",
             )
             return
+        try:
+            from ..upload.manual_review import append_history as append_manual_history
+
+            paths = self.inflight_page._item_paths(record)
+            append_manual_history({
+                "kind": kind,
+                "album": self.inflight_page._summary(record),
+                "target": self.inflight_page._target_text(record),
+                "action": "标记为已发送" if sent else "允许重新上传",
+                "detail": self.inflight_page._source_text(paths),
+            })
+        except (OSError, ValueError, TypeError):
+            pass
         self.inflight_page.reload_records()
         self.queue.refresh_reviews(record)
         page = self._upload_page(kind)

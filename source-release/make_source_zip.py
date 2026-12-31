@@ -4,8 +4,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 out_dir = root / "source-release"
-out = out_dir / "TDLib.Media.Uploader-v2.5.58-workbuddy-source.zip"
-inner = "TDLib.Media.Uploader-v2.5.58-workbuddy-src"
+out = out_dir / "TDLib.Media.Uploader-v2.5.59-workbuddy-source.zip"
+inner = "TDLib.Media.Uploader-v2.5.59-workbuddy-src"
 
 dirs = ["src", "tests", "assets", "resources", "packaging", ".github"]
 files = [
@@ -19,7 +19,7 @@ files = [
 skip_parts = {"__pycache__", ".pytest_cache", ".git", ".venv", "data", "build", "dist"}
 skip_suffix = (".pyc", ".pyo", ".exe", ".dll", ".so", ".dylib", ".db", ".log")
 
-guide = """TDLib Media Uploader v2.5.58-workbuddy 源码包 - 给朋友的运行说明
+guide = """TDLib Media Uploader v2.5.59-workbuddy 源码包 - 给朋友的运行说明
 ================================================================
 
 一、这个包里有什么
@@ -32,7 +32,7 @@ guide = """TDLib Media Uploader v2.5.58-workbuddy 源码包 - 给朋友的运行
 
 二、只想用软件（推荐给普通朋友）
 不需要源码。直接拿发布包：
-  TDLib.Media.Uploader-v2.5.58-workbuddy-windows-x64.zip
+  TDLib.Media.Uploader-v2.5.59-workbuddy-windows-x64.zip
 解压到任意可写目录，运行「TDLib Media Uploader.exe」即可，首次启动在设置里
 填写自己的 Telegram API ID / API Hash 并登录（https://my.telegram.org/）。
 
