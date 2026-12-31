@@ -293,7 +293,7 @@ class UploadQueue:
         for task in isolated:
             if task.target != candidate.target:
                 continue
-            protected = task.indexed("protected_paths", lambda: frozenset(stable_path(i.path) for i in task.items))
+            protected = task.indexed("protected_paths", lambda task=task: frozenset(stable_path(i.path) for i in task.items))
             if not candidate.pending_paths.isdisjoint(protected):
                 return True
         return False
