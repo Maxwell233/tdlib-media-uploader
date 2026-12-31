@@ -63,7 +63,7 @@ class InflightPage(QWidget):
         banner = QFrame()
         banner.setObjectName("bannerFrame")
         banner.setProperty("tone", "warning")
-        banner_layout = QVBoxLayout(banner)
+        self.banner_layout = banner_layout = QVBoxLayout(banner)
         banner_layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["sm"])
         banner_text = QLabel(
             tr("未收到确认的媒体组可能已经送达。为避免重复发送，请先在 Telegram 核对整组文件。\n"

@@ -27,7 +27,20 @@ tdlib-media-uploader
 
 All packages support `--self-test` without signing in. On minimal Debian desktops, install `fonts-noto-cjk` to display Chinese. Optional ExifTool support is available through `libimage-exiftool-perl`. Removing the app with `sudo apt remove tdlib-media-uploader` keeps your personal data.
 
-### Downloads and forwarding in 2.2.2
+### Working with 2.2.3
+
+- Sign in by phone or scan a locally generated QR code in Telegram Settings → Devices. Switch between channels, supergroups, topics and chats in the message picker.
+- Pick or drop multiple files from one folder. **Filter files** lets you exclude and restore individual files before queueing. Exclusion leaves files and prior receipts intact.
+- Enable **Find matches automatically** on the review page for read-only suggestions. Verify matches manually. A missing match never triggers a resend.
+- Interrupted download and forwarding scans resume from local SQLite pages for the same account, chat, topic and filters. Completed scans clear their checkpoints. Scans discard checkpoints older than seven days. Use **Fresh scan** to include messages received since the interruption.
+- Include all scanned members of selected albums, or regroup photos and videos by destination in Copy or Auto mode. Choose a maximum group size from 2 to 10. A single remaining item is sent separately. Partially delivered groups pause while independent messages continue. On resume, you can retry undelivered members individually. Unknown deliveries still require review. Forwarding cooldowns are saved per account across restarts.
+- Custom pacing adjusts batch size and delay. Albums stay together by default. Auto fallback and edited standalone messages run individually. **Prepend** preserves the original video caption and its formatting.
+
+### Queue recovery in 2.2.3
+
+Exit and back up the entire `data` folder before upgrading. Startup checks existing receipts and checkpoints for tasks awaiting review. Resume or skip verified tasks in Task Center. Use **Isolate task** to keep an uncertain delivery protected while other independent tasks run. Check the destination before confirming delivery.
+
+### Downloads and forwarding
 
 In Message management, select a source and switch to Download or Forward before scanning. Paste one Telegram link per line to fetch specific messages from that source. Scan by album and select the whole group to include all members.
 

@@ -390,7 +390,8 @@ class HistoryPage(QWidget):
             if hasattr(host, "queue") and (host.worker or host.scanners or host.queue.committing
                     or host.automation.job or host.queue.recovery_busy or host._target_check_worker
                     or host._cache_clear_worker or host.messages_page.worker or not host._can_clear_all()):
-                raise ValueError(label("请先等待任务结束", "Wait for tasks to finish"))
+                self.set_write_notice(label("请先等待任务结束或处理未完成任务", "Finish or resolve open tasks first"))
+                return
             _read_legacy()
             _load_history()
         except (OSError, ValueError) as exc:

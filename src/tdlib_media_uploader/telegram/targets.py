@@ -156,7 +156,7 @@ class TargetDirectory:
         try:
             response = self.request({"@type": "searchPublicChats", "query": query})
         except TDLibError as exc:
-            if exc.code == 429:
+            if exc.code in (420, 429) or exc.retry_after is not None:
                 raise
             return {"chat_ids": ()}
         return response if isinstance(response, dict) else {}
@@ -171,9 +171,10 @@ class TargetDirectory:
         linked = self._link_chat_id(query)
         if linked:
             query = str(linked)
-        by_id = query.startswith("-") and query.isascii() and query[1:].isdigit()
+        numeric = query[1:] if query.startswith("-") else query
+        by_id = (query.startswith("-") or target_mode == "chat") and numeric.isascii() and numeric.isdigit()
         if by_id:
-            if len(query) > 20 or not -(2**63) <= int(query) < 0:
+            if len(query) > 20 or not -(2**63) <= int(query) < 2**63 or int(query) == 0:
                 return []
             ids = [int(query)]
         elif query:

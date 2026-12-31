@@ -5,7 +5,7 @@ from ...i18n import tr
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QComboBox, QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListWidgetItem, QPushButton,
 )
 
@@ -20,7 +20,7 @@ from .target_ui import target_buttons, target_layout, target_list, target_row
 
 
 class TargetPicker(QDialog):
-    def __init__(self, session, config, preferences, can_login, parent=None, *, target_mode="forum_topic"):
+    def __init__(self, session, config, preferences, can_login, parent=None, *, target_mode="forum_topic", allow_switch=False):
         super().__init__(parent)
         self._target_mode = target_mode
         self._direct = target_mode in {"supergroup", "chat"}
@@ -84,6 +84,14 @@ class TargetPicker(QDialog):
         self.search = QPushButton(tr("搜索"))
         self.search.setObjectName("secondaryButton")
         self.search.setAutoDefault(False)
+        self.mode_box = QComboBox()
+        for title, key in [("频道", "channel"), ("超级群", "supergroup"),
+                           ("群组话题", "forum_topic"), ("普通会话", "chat")]:
+            self.mode_box.addItem(tr(title), key)
+        self.mode_box.setCurrentIndex(self.mode_box.findData(target_mode))
+        self.mode_box.setVisible(allow_switch)
+        self.mode_box.currentIndexChanged.connect(self._change_mode)
+        search_row.addWidget(self.mode_box)
         search_row.addWidget(self.query, 1)
         search_row.addWidget(self.search)
         layout.addLayout(search_row)
@@ -144,6 +152,26 @@ class TargetPicker(QDialog):
             if self._client() is not None:
                 self._search()
 
+    def _change_mode(self):
+        if self._worker:
+            return
+        self._target_mode = self.mode_box.currentData()
+        self._direct = self._target_mode in {"supergroup", "chat"}
+        self._channel = self._target_mode != "forum_topic"
+        self._chat_kind = self.mode_box.currentText()
+        self.setWindowTitle(tr('查找 Telegram {0}').format(self._chat_kind))
+        self.layout().itemAt(0).widget().title.setText(tr('查找{0}').format(self._chat_kind))
+        self.all_chats.setText(tr('浏览{0}').format(self._chat_kind))
+        self.all_chats.setToolTip(tr('清除搜索条件，重新获取{0}').format(self._chat_kind))
+        self.results.setToolTip(tr("双击即可选择") if self._channel else tr("双击群组打开话题列表，双击话题即可选择"))
+        self.pinned.setHidden(self._channel)
+        self.recent.setHidden(self._direct)
+        self._chat_results = []
+        self._chat_query = ""
+        self._show_recent()
+        if self._client() is not None:
+            self._search()
+
     def _client(self):
         return self.session.target_client(self.config)
 
@@ -176,6 +204,7 @@ class TargetPicker(QDialog):
 
     def _update_controls(self, *_):
         busy = self._worker is not None
+        self.mode_box.setEnabled(not busy)
         connected = self._client() is not None
         account = getattr(self.session, "account_label", "") if connected else ""
         self.account.setText(tr('当前账号 · {0}').format(account) if account else "")
@@ -299,6 +328,9 @@ class TargetPicker(QDialog):
             return
         self._success = success
         self._worker = TargetLookupWorker(operation, self, login_ui=login_ui)
+        if login_ui is not None:
+            from .qr_login import LoginChoice
+            self._worker.login_dialog = LoginChoice(self, login_ui.auth_bridge, self._worker)
         self._worker.finished.connect(self._finished)
         self.status.setText(status)
         self._update_controls()

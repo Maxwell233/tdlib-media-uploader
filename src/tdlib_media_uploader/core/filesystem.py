@@ -16,6 +16,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from contextvars import ContextVar
+from types import SimpleNamespace
 from typing import Callable, Iterable
 
 from .concurrency import (
@@ -471,6 +473,24 @@ def _entry_suffix(name: str) -> str:
     return name[dot:] if 0 < dot < len(name) - 1 else ""
 
 
+selected_paths = ContextVar("selected_paths", default=None)
+
+
+def _selected_entries(directory, **_):
+    selected = selected_paths.get()
+    if selected is None:
+        yield from iter_directory_entries_with_retry(directory, **_)
+        return
+    seen = set()
+    for path in selected:
+        key = stable_path(path)
+        if stable_path(path.parent) != stable_path(directory):
+            raise ValueError("Selected files must share one source directory")
+        if key not in seen:
+            seen.add(key)
+            yield SimpleNamespace(path=str(path), name=path.name, stat=path.stat)
+
+
 def iter_files(
     root,
     extensions: Iterable[str] | str | None,
@@ -515,7 +535,7 @@ def iter_files(
             warnings.append(tr('跳过符号链接或 junction：{0}').format(directory))
             continue
         try:
-            for entry in iter_directory_entries_with_retry(
+            for entry in _selected_entries(
                 directory,
                 attempts=discovery_attempts,
                 initial_delay=discovery_initial_delay,
@@ -542,7 +562,8 @@ def iter_files(
                         warnings.append(tr('跳过符号链接或 junction：{0}').format(entry.path))
                         continue
                     if stat.S_ISDIR(info.st_mode):
-                        stack.append(entry.path)
+                        if selected_paths.get() is None:
+                            stack.append(entry.path)
                         continue
                     if accepted is not None and _entry_suffix(entry.name).casefold() not in accepted:
                         continue

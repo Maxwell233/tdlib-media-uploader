@@ -48,7 +48,7 @@ def protection_for(task, runtime_paths, *, cancel_event=None, database=None):
     return journal.unresolved_for_items(task.kind, _snapshots(task), target=target)
 
 
-def _checkpoint_paths(task, runtime_paths, *, cancel_event=None, database=None):
+def _checkpoint_paths(task, runtime_paths, *, cancel_event=None, database=None, repair_paths=None):
     state = UploadState(
         kind=task.kind, source_root=task.source_root, target=dict(task.target),
         state_dir=getattr(runtime_paths, f"{task.kind.upper()}_STATE_DIR"), create=False, database=database,
@@ -57,6 +57,8 @@ def _checkpoint_paths(task, runtime_paths, *, cancel_event=None, database=None):
     if (data.get("kind") != task.kind or data.get("source_root") != stable_path(task.source_root)
             or data.get("target") != task.target):
         raise ValueError(tr('上传断点的来源、媒体类型或 Telegram 目标不匹配：{0}').format(state.path))
+    if repair_paths:
+        state.repair_queue_spelling(_snapshots(task), repair_paths)
     records = data["completed"]
     confirmed = set()
     for item in _snapshots(task):

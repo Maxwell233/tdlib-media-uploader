@@ -747,11 +747,16 @@ class TDJsonClient:
                 self._configure_proxy()
                 proxy_configured = True
 
+            bridge = getattr(self.ui, "auth_bridge", None)
+            qr = getattr(bridge, "supports_qr", False) is True
+            if qr and state_type != "authorizationStateWaitOtherDeviceConfirmation":
+                bridge.qr_changed.emit("")
             if state_type == "authorizationStateWaitPhoneNumber":
-                phone = self._prompt(
-                    tr("请输入 Telegram 手机号（国际格式，例如 +491234...）：")
-                )
-                self.request({"@type": "setAuthenticationPhoneNumber", "phone_number": phone})
+                phone = self._prompt("__login_method__" if qr else tr("请输入 Telegram 手机号（国际格式，例如 +491234...）："))
+                if qr and phone == "qr":
+                    self.request({"@type": "requestQrCodeAuthentication", "other_user_ids": []}, timeout=20)
+                else:
+                    self.request({"@type": "setAuthenticationPhoneNumber", "phone_number": phone})
             elif state_type == "authorizationStateWaitCode":
                 code = self._prompt(tr("请输入 Telegram 登录验证码："))
                 self.request({"@type": "checkAuthenticationCode", "code": code})
@@ -769,8 +774,8 @@ class TDJsonClient:
                 })
             elif state_type == "authorizationStateWaitOtherDeviceConfirmation":
                 self.ui.warning(tr("请在已经登录 Telegram 的设备确认此次登录："))
-                if state.get("link"):
-                    self.ui.log(state["link"])
+                if qr and state.get("link"):
+                    bridge.qr_changed.emit(state["link"])
             elif state_type == "authorizationStateReady":
                 self.ui.success(tr("TDLib 登录成功。"))
                 return

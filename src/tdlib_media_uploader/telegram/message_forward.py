@@ -2,23 +2,35 @@
 
 import time
 from .transfers import wait
+from .send_result import rate_limit_error
 from .tdlib_common import TDLibError
 from ..i18n import label as L
 
 
+def _route(item):
+    target = item.get("destination") or {}
+    return target.get("chat_id"), target.get("forum_topic_id") or 0
+
+
 def batches(items, limit):
     block: list[dict] = []
-    for item in sorted(items, key=lambda x: x["mid"]):
+    for item in sorted(items, key=lambda x: ((x.get("bundle") or [x["mid"]])[0], x["mid"])):
         if block and (
-            item.get("destination") != block[0].get("destination")
-            or item["album"] != block[0]["album"]
-            or (not item["album"] and len(block) >= limit)
+            _route(item) != _route(block[0])
+            or item.get("bundle") != block[0].get("bundle")
+            or not item.get("bundle") and item["album"] != block[0]["album"]
+            or (not item.get("bundle") and not item["album"] and len(block) >= limit)
         ):
             yield block
             block = []
         block.append(item)
     if block:
         yield block
+
+
+def forget_receipt(client, job, temporary):
+    with client.send_condition:
+        client.send_events.pop((job["target"]["chat_id"], temporary), None)
 
 
 def receipt(client, job, temporary, stop, timeout):
@@ -69,7 +81,7 @@ def strategies(job, batch, pairs):
     from .transfers import accessible
 
     auto = job["mode"] == "auto"
-    edited = any("out" in i for i in batch)
+    edited = any("out" in i or i.get("bundle") for i in batch)
     if (
         not edited
         and (auto or job["mode"] == "forward")
@@ -117,7 +129,9 @@ def rejected_for_content(error):
 class ForwardPace:
     """Per-run pacing. A send with an ambiguous outcome is never retried here."""
 
-    def __init__(self, base):
+    def __init__(self, base, journal, account):
+        self.journal = journal
+        self.account = account
         self.base = self.interval = base
         self.streak = 0
         self.cooldown = 0
@@ -126,7 +140,7 @@ class ForwardPace:
     def rejected(self, error, report):
         self.clean = False
         self.streak = 0
-        if error.code not in (420, 429):
+        if not rate_limit_error(error.code, error.message):
             return
         if not self.cooldown:
             self.interval = max(self.base, min(10, max(1, self.interval * 2)))
@@ -135,6 +149,7 @@ class ForwardPace:
                 + f"{self.interval:.1f} s"
             )
         self.cooldown = max(self.cooldown, error.retry_after or 5)
+        self.journal.limit_forwarding(self.account, error.retry_after or 5)
 
     def after_batch(self):
         if self.clean and self.interval > self.base:
@@ -196,10 +211,21 @@ def submit(client, journal, job, batch, stop, report, timeout, pace):
         except (ValueError, OSError, TDLibError) as exc:
             if stop() or isinstance(exc, InterruptedError):
                 return False
-            if isinstance(exc, TDLibError) and exc.code in (420, 429):
+            if isinstance(exc, TDLibError) and rate_limit_error(exc.code, exc.message):
                 raise
             pace.clean = False
             pace.streak = 0
+            # A local rejection happened before submission. Keep true albums atomic.
+            if len(batch) > 1 and not batch[0]["album"] and not batch[0].get("bundle"):
+                for index, single in enumerate(batch):
+                    if index:
+                        delay = pace.after_batch()
+                        if delay > 600:
+                            return False
+                        wait(delay, stop, report)
+                    if not submit(client, journal, job, [single], stop, report, timeout, pace):
+                        return False
+                return True
             for item in batch:
                 journal.update(job, item, "failed", exc)
             return True
@@ -225,7 +251,7 @@ def submit(client, journal, job, batch, stop, report, timeout, pace):
             if not isinstance(exc, TDLibError) or not rejected:
                 raise
             pace.rejected(exc, report)
-            if exc.code in (420, 429):
+            if rate_limit_error(exc.code, exc.message):
                 delay = max(1, pace.cooldown)
                 if delay > 600 or retries >= 3:
                     raise
@@ -292,6 +318,7 @@ def submit(client, journal, job, batch, stop, report, timeout, pace):
             result = receipt(client, job, temporary, stop, end - time.monotonic())
             if not confirm(journal, job, item, result):
                 return False
+            forget_receipt(client, job, temporary)
             if result.get("failed"):
                 error = result["failed"]
                 if refused_content(error):
@@ -300,7 +327,9 @@ def submit(client, journal, job, batch, stop, report, timeout, pace):
             # Individual members may already have succeeded. Leave the failed
             # members in the journal and honor the wait before any new batch.
             return True
-        if refused and len(modes) > 1 and query["@type"] == "forwardMessages":
+        if refused and len(modes) > 1 and job["mode"] == "auto":
+            if batch[0].get("bundle") and len(refused) != len(batch):
+                return True
             batch = refused
             skipped.add(mode)
             continue
@@ -309,32 +338,62 @@ def submit(client, journal, job, batch, stop, report, timeout, pace):
 
 
 def forward(client, journal, job, stop, report, *, timeout=30):
+    from .forward_plan import resume_items
+
     session = getattr(client, "receipt_session", None)
-    ready = []
+    pace = ForwardPace(job.get("interval", 0.6), journal, job["account"])
     blocked = False
+    blocked_bundle = False
     rows = journal.rows(job)
+    limited = set()
     for item, status, _, remote, token in rows:
-        if status == "unknown":
-            task = scoped(job, item)
-            if not (
-                session
-                and token == session
-                and remote
-                and confirm(journal, task, item, receipt(client, task, remote, stop, 0))
-            ):
+        if status != "unknown":
+            continue
+        task = scoped(job, item)
+        result = session and token == session and remote and receipt(client, task, remote, stop, 0)
+        if result and result.get("failed"):
+            error = result["failed"]
+            if rate_limit_error(error.get("code"), error.get("message")):
+                pace.rejected(TDLibError(error["code"], error.get("message", "")), report)
+                limited.update(item.get("bundle") or [item["mid"]])
+        if not confirm(journal, task, item, result):
+            if item.get("bundle"):
+                blocked_bundle = True
+            else:
                 blocked = True
-        elif status != "done":
-            ready.append(item)
+        else:
+            forget_receipt(client, task, remote)
     if blocked:
         raise ValueError(L("请先核对未确认的转发", "Review unknown sends first"))
-    count = len(rows) - len(ready)
+    if any(row[1] == "unknown" for row in rows):
+        rows = journal.rows(job)
+    ready, partial = resume_items(rows, job.get("retry_partial", False))
+    ready = [i for i in ready if i["mid"] not in limited]
+    if blocked_bundle:
+        notice = L("未确认的重组相册已暂停，请先核对", "Unconfirmed albums paused for review")
+        if not ready:
+            raise ValueError(notice)
+        report(notice)
+    if partial and not job.get("retry_partial"):
+        message = L("重组相册已有部分成功，可在队列中单独重试剩余消息",
+                    "Partially delivered album. Retry remaining messages separately in the queue.")
+        if not ready:
+            raise ValueError(message)
+        report(message)
+    delay = max(pace.cooldown, journal.forward_delay(job["account"]))
+    if ready and delay:
+        if delay > 600:
+            raise ValueError(L("限流等待超过 10 分钟，请稍后继续", "Rate limit exceeds 10 minutes. Resume later."))
+        wait(delay, stop, report)
+        pace.cooldown = 0
+    count = sum(row[1] == "done" for row in rows)
     # Never group unrelated messages in a sendMessageAlbum fallback.
     limit = (
         1
         if job["mode"] == "auto" or any("out" in i for i in ready)
         else max(1, min(100, job.get("batch", 5)))
     )
-    pace = ForwardPace(job.get("interval", 0.6))
+    remaining = len(ready)
     for batch in batches(ready, limit):
         if stop():
             return
@@ -343,7 +402,8 @@ def forward(client, journal, job, stop, report, *, timeout=30):
             return
         count += len(batch)
         report(f"{count} / {len(rows)}")
-        if count < len(rows):
+        remaining -= len(batch)
+        if remaining:
             delay = pace.after_batch()
             if delay > 600:
                 raise ValueError(

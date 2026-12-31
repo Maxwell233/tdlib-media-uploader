@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
 from typing import Any
 from ..core.models import BatchStatus, UploadBatchResult
-from ..telegram.send_result import SendRequestRejected, _as_id, is_file_reference_rejection
+from ..telegram.send_result import rate_limit_error, SendRequestRejected, _as_id, is_file_reference_rejection
 
 
 def _parse_ids(values: Any) -> tuple[tuple[int, ...], bool]:
@@ -38,7 +38,7 @@ class _ObservedSend:
 
     def flood_wait(self) -> float | None:
         delays = [row["retry_after"] for row in self.item_results
-                  if isinstance(row, Mapping) and row.get("error_code") in (420, 429)
+                  if isinstance(row, Mapping) and rate_limit_error(row.get("error_code"), row.get("error"))
                   and type(row.get("retry_after")) in (int, float)
                   and math.isfinite(row["retry_after"]) and row["retry_after"] >= 0]
         if self.request_rejection is not None and self.request_rejection.rate_limited:
@@ -76,7 +76,7 @@ class _ObservedSend:
         delays = []
         for row in rows:
             code = row.get("error_code")
-            if type(code) is not int or not (code in {420, 429} or (allow_other_transient and (
+            if type(code) is not int or not (rate_limit_error(code, row.get("error")) or (allow_other_transient and (
                 500 <= code <= 599 or (code == 0 and row.get("can_retry") is True)
             ))):
                 return None

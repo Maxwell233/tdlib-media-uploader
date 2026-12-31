@@ -224,6 +224,11 @@ def scan_mixed_groups(cancel_event=None) -> list[dict]:
     except TimeoutError:
         runtime["LAST_SCAN_WARNINGS"].append(tr("目录扫描已取消"))
         return []
+    from ..core.filesystem import selected_paths
+    if selected_paths.get() is not None:
+        name = root.name or str(root)
+        items = _group_items(root, name, cancel_event=cancel_event)
+        return [{"group_name": name, "group_path": root, "items": items}] if items else []
     groups = []
     directories = []
     root_files = []

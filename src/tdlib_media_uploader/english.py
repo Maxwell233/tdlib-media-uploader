@@ -1289,6 +1289,7 @@ ENGLISH = {
     "月份": "Month",
     "仅补空标题": "Fill empty",
     "追加": "Append",
+    "前置": "Prepend",
     "替换": "Replace",
     "不支持的模板变量或格式 {{{0}}}": "Unsupported field or format {{{0}}}",
     "目录条目缺少标题或链接": "Missing title or link",

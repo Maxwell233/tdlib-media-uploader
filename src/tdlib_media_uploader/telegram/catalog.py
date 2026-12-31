@@ -128,6 +128,12 @@ def caption_change(group, options, limit, index=0):
         text = original + "\n\n" + text
         entities = list(item.caption.get("entities", [])) + [
             dict(e, offset=e["offset"] + units(original) + 2) for e in entities]
+    if original and options["policy"] == "前置":
+        if original == text or original.startswith(text + "\n"):
+            return None, tr("已追加过")
+        entities.extend(dict(e, offset=e["offset"] + units(text) + 2)
+                        for e in item.caption.get("entities", []))
+        text += "\n\n" + original
     if len(entities) > 100:
         from ..i18n import label
         return None, label("格式标记超过 100 个", "Over 100 formatting entities")

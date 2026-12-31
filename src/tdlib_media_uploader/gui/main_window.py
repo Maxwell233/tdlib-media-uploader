@@ -10,6 +10,7 @@ from __future__ import annotations
 from ..i18n import tr, label as L
 
 from functools import partial
+from pathlib import Path
 import sys
 
 
@@ -281,6 +282,7 @@ class MainWindow(QMainWindow):
             self._profile_popup(page)
             page.set_target_label_provider(prefs.get_target_label)
             page.scan_requested.connect(self._scan)
+            page.files_requested.connect(self._scan)
             page.scan_cancel_requested.connect(self._stop_scan)
             page.reset_state_requested.connect(self._reset_upload_state)
             page.start_requested.connect(self._start_upload)
@@ -419,7 +421,7 @@ class MainWindow(QMainWindow):
             self.upload_hub.set_current_kind(kind)
             self._save_source_path(kind, record["source_dir"], rescan=True)
 
-    def _scan(self, kind: str):
+    def _scan(self, kind: str, selected=None):
         if self._cache_clear_worker is not None:
             self.statusBar().showMessage(tr("请等待缓存清理结束，或先取消清理"))
             return False
@@ -435,9 +437,23 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("配置不可用，请检查设置"))
             return False
         target = _target_for(kind)
-        root = _source_root_for(kind)
-        frozen = snapshot_config(config, kind, target, immutable=True)
+        root = Path(selected[0]).parent if selected else _source_root_for(kind)
+        frozen = snapshot_config(config, kind, target, immutable=True,
+                                 overrides={KIND_PATH_KEYS[kind]: root} if selected else None)
         runner = partial(_scan_result, config=frozen, target=target, source_root=root)
+        if selected:
+            from ..core.filesystem import selected_paths
+            scan = runner
+            paths = tuple(map(Path, selected))
+
+            def runner(*args, **kwargs):
+                token = selected_paths.set(paths)
+                try:
+                    result = scan(*args, **kwargs)
+                    result["picked_files"] = len(paths)
+                    return result
+                finally:
+                    selected_paths.reset(token)
         worker = ScanWorker(kind, scan_runner=runner)
         self.scanners[kind] = worker
         self._upload_page(kind).set_scanning(True)
@@ -668,7 +684,7 @@ class MainWindow(QMainWindow):
         blocked = bool(
             self.queue.store.error
             or self.queue.store.blocked_reason
-            or any(t.status in ACTION_REQUIRED for t in unresolved)
+            or any(t.status in ACTION_REQUIRED and t.outcome != "ISOLATED" for t in unresolved)
         )
         self.nav_sidebar.set_badge(
             "task",
@@ -755,7 +771,10 @@ class MainWindow(QMainWindow):
                 scope, _ = result.task.album_retry_policy(result.task.retry_album_key)
                 if scope == "album":
                     retry_msg = tr("已验证所选 Album。继续队列后将重试该 Album 中所有未确认文件。")
+            from ..i18n import label
             message = {
+                "isolate": label("任务已隔离。可以继续其他独立任务，原发送记录仍需核对。",
+                                 "Task isolated. Resume independent tasks and review the original delivery separately."),
                 "restore": tr("任务已恢复到原位置。请选择继续队列。"),
                 "recheck": tr("记录已核对。请选择恢复或跳过此任务。"),
                 "skip": tr("已跳过未完成的上传任务。请选择继续队列。"),
@@ -776,6 +795,16 @@ class MainWindow(QMainWindow):
             return
         task = next((task for task in self.queue.store.tasks if task.task_id == task_id), None)
         if task is None:
+            return
+        if task.status is TaskStatus.NEEDS_REVIEW:
+            from ..i18n import label
+            answer = QMessageBox.question(
+                self, label("隔离待核对任务", "Isolate task"),
+                label("保留发送保护和核对记录，允许继续其他独立任务？此操作不会重发或确认任何文件。",
+                      "Keep delivery protection and allow independent tasks to run? No files will be resent or confirmed."),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes and self._queue_recovery_allowed():
+                self.queue.isolate(task_id)
             return
         answer = QMessageBox.question(
             self, tr("跳过未完成任务"), tr('跳过 {0} 的任务？其余未上传文件将留在原目录。').format(task.source_root),
@@ -1087,6 +1116,8 @@ class MainWindow(QMainWindow):
             session_manager=self.telegram_session,
             queue_task_id=task.task_id,
         )
+        from .dialogs.qr_login import LoginChoice
+        worker.login_dialog = LoginChoice(self, auth_bridge, worker)
         worker.wait_for_scheduler = True
         auth_bridge.requested.connect(
             lambda prompt, password, w=worker: self._show_auth_dialog(w, prompt, password),

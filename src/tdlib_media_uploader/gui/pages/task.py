@@ -409,11 +409,14 @@ class TaskPage(QWidget):
         actions.setSpacing(6)
         actions.addStretch(1)
         self.queue_restore = QPushButton(tr("重新验证并恢复"))
+        from ...i18n import label
         self.queue_skip = QPushButton(tr("跳过此任务"))
+        self.queue_isolate = QPushButton(label("隔离此任务", "Isolate task"))
+        self.queue_isolate.clicked.connect(lambda: self.queue_skip_requested.emit(self._selected_task()))
         self.queue_recheck = QPushButton(tr("重新核对状态"))
         self.queue_inflight = QPushButton(tr("前往未确认上传"))
         self.queue_cancel = QPushButton(tr("取消检查"))
-        for button in (self.queue_restore, self.queue_skip, self.queue_recheck,
+        for button in (self.queue_restore, self.queue_skip, self.queue_isolate, self.queue_recheck,
                        self.queue_inflight, self.queue_cancel):
             button.setObjectName("secondaryButton")
             actions.addWidget(button)
@@ -505,6 +508,9 @@ class TaskPage(QWidget):
         review = status is TaskStatus.NEEDS_REVIEW
         self.queue_restore.setVisible(recoverable and not self._queue_recovering)
         self.queue_restore.setEnabled(recoverable and self._queue_actions_allowed)
+        isolate = review and self._queue_tasks[selected].outcome != "ISOLATED"
+        self.queue_isolate.setVisible(isolate and not self._queue_recovering)
+        self.queue_isolate.setEnabled(isolate and self._queue_actions_allowed)
         self.queue_skip.setVisible(recoverable and not self._queue_recovering)
         self.queue_skip.setEnabled(recoverable and self._queue_actions_allowed)
         self.queue_recheck.setVisible(review and not self._queue_recovering)
@@ -681,7 +687,7 @@ class TaskPage(QWidget):
         row.setData(1, Qt.ItemDataRole.UserRole, outcome)
         row.setText(1, status)
         row.setForeground(1, QColor(status_color(status)))
-        row.setText(3, f"{done}/{len(plan.items)}")
+        row.setText(3, "—" if outcome.status is AlbumStatus.UNKNOWN and done == len(plan.items) else f"{done}/{len(plan.items)}")
         row.setToolTip(4, outcome.error or "")
 
     @Slot(str, bool)
@@ -724,6 +730,9 @@ class TaskPage(QWidget):
                 state = tr("等待验证")
             if task.status is TaskStatus.PENDING and task.schedule.label():
                 state = task.schedule.label()
+            if task.status is TaskStatus.NEEDS_REVIEW and task.outcome == "ISOLATED":
+                from ...i18n import label
+                state = label("已隔离 · 待核对", "Isolated · Review")
             status_tooltip = task.error or state
             if task.task_id == self._active_task_id and self._cooldown_seconds:
                 state = tr("冷却中")

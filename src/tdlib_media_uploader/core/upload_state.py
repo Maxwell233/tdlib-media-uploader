@@ -225,6 +225,35 @@ class UploadState:
                     raise LegacyCheckpointError(tr('旧断点路径存在歧义，请核对后重置：{0}').format(path))
         return signature
 
+    def repair_queue_spelling(self, items, confirmed):
+        """Recover Windows checkpoints written from normalized v2.2.2 journal paths."""
+        import os
+        if os.name != "nt" or self.database is None:
+            return
+        records = self.data["completed"]
+        changes = {}
+        for item in items:
+            path = item["path"]
+            normalized = stable_path(path)
+            if normalized not in confirmed:
+                continue
+            signature = self.signature(item)
+            if signature in records:
+                continue
+            legacy = self.signature(dict(item, path=normalized))
+            record = records.get(legacy)
+            if record and record.get("relative_path") == relative_media_path(normalized, self.source_root):
+                changes[signature] = dict(record, relative_path=relative_media_path(path, self.source_root))
+        if not changes:
+            return
+        # The caller holds the recovery write transaction. Keep legacy rows intact.
+        with self.database.write() as connection:
+            connection.executemany(
+                "INSERT INTO checkpoint_items VALUES (?, ?, ?)",
+                ((self._source_key, key, encode_record(row)) for key, row in changes.items()),
+            )
+        records.update(changes)
+
     def is_completed(self, item_or_path) -> bool:
         try:
             with self.lock:

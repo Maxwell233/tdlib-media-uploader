@@ -228,7 +228,7 @@ def clear(db):
                "WHERE json_valid(metadata) AND json_extract(metadata,'$.attempt_id') IS NOT NULL)")
     db.execute("DELETE FROM watch_file_snapshots WHERE state!='baseline'")
     db.execute("UPDATE watch_rules SET settings=json_set(settings,'$.enabled',json('false')),due=0")
-    db.execute("DELETE FROM catalog_jobs")
+    # Pending catalog updates belong to message management and survive history clearing.
 
 
 def stats():

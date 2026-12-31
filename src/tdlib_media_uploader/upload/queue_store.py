@@ -17,7 +17,7 @@ from .queue import (
     ACTION_REQUIRED, ACTIVE, RECOVERABLE, AlbumOutcome, AlbumStatus, TaskStatus, UploadTask, finish_task, now,
     retry_failed_album, skip_album,
 )
-from .queue_recovery import recover_task, review_matches_task, verify_delivery, verify_task
+from .queue_recovery import _checkpoint_paths, recover_task, review_matches_task, verify_delivery, verify_task
 
 
 class QueueRecoveryConflict(ValueError):
@@ -85,9 +85,32 @@ class UploadQueue:
                     recover = lambda task: recover_task(task, runtime_paths=runtime_paths, database=self.database)
                 recovered = tuple(recover(task) if task.status in ACTIVE else task for task in tasks)
                 self._commit(recovered, True)
+            if self.database is not None:
+                self._recover_receipts()
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
             self.paused = True
             self.error = tr('无法恢复上传队列（{0}）：{1}').format(path, exc)
+
+    def _recover_receipts(self):
+        # Only settle completed unknown albums backed by durable queue receipts.
+        # Leave genuinely uncertain deliveries paused for manual reconciliation.
+        for task in self.tasks:
+            if task.status is not TaskStatus.NEEDS_REVIEW:
+                continue
+            unknown = {o.album_key for o in task.album_outcomes if o.status is AlbumStatus.UNKNOWN}
+            if not unknown:
+                continue
+            try:
+                with self.database.read() as conn:
+                    rows = conn.execute("SELECT paths FROM queue_album_receipts WHERE task_id=?", (task.task_id,))
+                    paths_seen = {path for (raw,) in rows for path in json.loads(raw)}
+                    if any(stable_path(i.path) not in paths_seen for plan in task.plans
+                           if plan.key in unknown for i in plan.pending_items):
+                        continue
+                self.recheck(task.task_id)
+            except (ValueError, RuntimeError, OSError):
+                # No inferred deliveries. Manual recheck exposes the specific error.
+                continue
 
     def _read_legacy(self):
         try:
@@ -185,7 +208,7 @@ class UploadQueue:
         return tuple(tasks)
 
     @staticmethod
-    def _incorporate_receipts(connection, task):
+    def _incorporate_receipts(connection, task, *, verified_paths=None):
         rows = connection.execute(
             "SELECT album_key, paths FROM queue_album_receipts WHERE task_id=?", (task.task_id,)
         ).fetchall()
@@ -203,6 +226,8 @@ class UploadQueue:
                     or len(set(paths)) != len(paths)):
                 raise ValueError(tr('上传回执与原始任务不一致，请核对：{0} / {1}').format(task.task_id, key))
             confirmed.update(paths)
+            if verified_paths is not None:
+                verified_paths.update(paths)
         return task.with_confirmed_paths(tuple(sorted(confirmed)))
 
     @property
@@ -236,7 +261,9 @@ class UploadQueue:
 
     @_queue_write
     def enqueue(self, task, *, watch_rule=None):
-        if any(entry.status in ACTIVE | {TaskStatus.PENDING} and entry.overlaps(task) for entry in self.tasks):
+        if self._isolated_overlap(task, self._isolated_tasks()) or any(
+            entry.status in ACTIVE | {TaskStatus.PENDING} and entry.overlaps(task) for entry in self.tasks
+        ):
             from ..i18n import label
             raise ValueError(label("同一目标已有文件范围重叠的任务", "A task for this destination already contains these files"))
         if task.status is not TaskStatus.PENDING or any(entry.task_id == task.task_id for entry in self.tasks):
@@ -244,7 +271,8 @@ class UploadQueue:
         self._commit((*self.tasks, task), self.paused, watch_rule=watch_rule)
 
     def _review_task(self):
-        return next((task for task in self.tasks if task.status is TaskStatus.NEEDS_REVIEW), None)
+        return next((task for task in self.tasks
+                     if task.status is TaskStatus.NEEDS_REVIEW and task.outcome != "ISOLATED"), None)
 
     @property
     def blocked_reason(self):
@@ -256,10 +284,31 @@ class UploadQueue:
             return tr('队列无法继续。请选择恢复或跳过 {0} 的任务。').format(first.source_root)
         return None
 
+    def _isolated_tasks(self):
+        return tuple(task for task in self.tasks
+                     if task.status is TaskStatus.NEEDS_REVIEW and task.outcome == "ISOLATED")
+
+    @staticmethod
+    def _isolated_overlap(candidate, isolated):
+        for task in isolated:
+            if task.target != candidate.target:
+                continue
+            protected = task.indexed("protected_paths", lambda: frozenset(stable_path(i.path) for i in task.items))
+            if not candidate.pending_paths.isdisjoint(protected):
+                return True
+        return False
+
+    def _eligible_tasks(self):
+        isolated = self._isolated_tasks()
+        for task in self.tasks:
+            if task.status is TaskStatus.PENDING and self._isolated_overlap(task, isolated):
+                continue
+            yield task
+
     def _head(self):
         from datetime import datetime
         instant = datetime.now()
-        return next((task for task in self.tasks if task.status in RECOVERABLE or
+        return next((task for task in self._eligible_tasks() if task.status in RECOVERABLE or
                      task.status is TaskStatus.PENDING and task.schedule.ready(instant)), None)
 
     @_queue_write
@@ -275,7 +324,7 @@ class UploadQueue:
             return None
         from .schedule import choose
         from itertools import takewhile
-        available = takewhile(lambda t: t.status not in RECOVERABLE, self.tasks)
+        available = takewhile(lambda t: t.status not in RECOVERABLE, self._eligible_tasks())
         return choose(t for t in available if t.status is TaskStatus.PENDING)
 
     @_queue_write
@@ -317,7 +366,8 @@ class UploadQueue:
                 self._check_revision(revision)
                 saved = self._read_database(connection)
                 if (saved is None or saved["paused"] is not self.paused
-                        or self._database_tasks(connection, saved) != self.tasks):
+                        or self._database_tasks(connection, saved) != tuple(
+                            self._incorporate_receipts(connection, task) for task in self.tasks)):
                     raise self._disk_conflict(tr("磁盘上的队列状态已变化"))
                 for task, expected in verified:
                     if verify_delivery(task, self.runtime_paths, database=self.database) != expected:
@@ -391,6 +441,12 @@ class UploadQueue:
                 progress = lambda _message, _cancelable: None
             progress(tr("正在验证任务…"), True)
             raise_if_cancelled(cancel_event=cancel_event)
+            if action == "isolate":
+                task = self._action_task(subject, {TaskStatus.NEEDS_REVIEW})
+                isolated = replace(task, outcome="ISOLATED")
+                self._commit_recovery(tuple(isolated if t is task else t for t in self.tasks),
+                                      [], revision, cancel_event, progress)
+                return isolated
             if action == "refresh_reviews":
                 updates = self._review_updates(subject, cancel_event, progress)
                 result = None
@@ -418,6 +474,15 @@ class UploadQueue:
             entry.status is TaskStatus.PENDING and entry.overlaps(task) for entry in self.tasks
         ):
             raise ValueError(tr("队列中有重叠的等待任务，请先移除重复项"))
+        if task.status is TaskStatus.NEEDS_REVIEW and self.database is not None:
+            # A manual decision or late receipt may have arrived after the UI loaded.
+            # Validate the receipt against this manifest before accepting any paths.
+            with self.database.write() as conn:
+                verified_paths = set()
+                task = self._incorporate_receipts(conn, task, verified_paths=verified_paths)
+                if verified_paths:
+                    _checkpoint_paths(task, self.runtime_paths, cancel_event=cancel_event,
+                                      database=self.database, repair_paths=verified_paths)
         confirmed = verify_task(
             task, self.runtime_paths, verify_source=action == "restore",
             cancel_event=cancel_event, progress=progress, database=self.database,
@@ -463,10 +528,11 @@ class UploadQueue:
                        error=tr("发送记录和断点已核对。请选择恢复或跳过此任务。"))
 
     def _review_updates(self, record, cancel_event, progress):
+        records = record if isinstance(record, tuple) else (record,)
         updates = {}
         for task in self.tasks:
             raise_if_cancelled(cancel_event=cancel_event)
-            if task.status is TaskStatus.NEEDS_REVIEW and review_matches_task(record, task):
+            if task.status is TaskStatus.NEEDS_REVIEW and any(review_matches_task(r, task) for r in records):
                 try:
                     updates[task.task_id] = self._recover_task("recheck", task.task_id, cancel_event, progress)
                 except CancellationRequested:

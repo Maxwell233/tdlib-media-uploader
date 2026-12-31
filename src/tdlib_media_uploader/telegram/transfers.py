@@ -27,7 +27,7 @@ def request(client, query, stop, progress, *, timeout=600):
         try:
             return client.request_target_info(query, cancelled=stop)
         except TDLibError as exc:
-            if exc.code not in (420, 429):
+            if exc.code not in (420, 429) and exc.retry_after is None:
                 raise
             delay = max(1, exc.retry_after or backoff)
             if time.monotonic() + delay > deadline:
@@ -85,6 +85,16 @@ def visible(raw, source):
     )
 
 
+def forwardable(raw):
+    kind = raw["content"]["@type"]
+    return kind not in {
+        "messagePaidMedia", "messageInvoice", "messageUnsupported", "messageExpiredPhoto", "messageExpiredVideo",
+        "messageExpiredVideoNote", "messageExpiredVoiceNote", "messagePinMessage",
+        "messageScreenshotTaken", "messageCall", "messageContactRegistered",
+        "messageBasicGroupChatCreate", "messageSupergroupChatCreate",
+    } and not kind.startswith(("messageForumTopic", "messageChat", "messageVideoChat"))
+
+
 def scan(
     client,
     source,
@@ -97,7 +107,7 @@ def scan(
     since=None,
     until=None,
     kinds=(),
-    interval=0.2,
+    interval=0.2, journal=None, restart=False, completed_scans=None,
 ):
     from .media_download import media_file_info
 
@@ -110,11 +120,32 @@ def scan(
         query.update({"@type": "getChatHistory", "only_local": False})
     cursor = 0
     results: list[dict] = []
-    seen: set[tuple[str, int]] = set()
+    key = hashlib.sha256(json.dumps([
+        account, source["chat_id"], topic, download, maximum, single,
+        str(since), str(until), sorted(kinds),
+    ]).encode()).hexdigest()
+
+    def finish():
+        if journal and not stop():
+            if completed_scans is None:
+                journal.clear_scan(key)
+            else:
+                completed_scans.append(key)
+        return account, results
+
+    if journal:
+        if restart:
+            journal.clear_scan(key)
+        cursor, results = journal.load_scan(key)
+        if cursor:
+            progress(L("恢复扫描，已有 ", "Resuming scan from ") + str(len(results)))
+    seen = {("album", i["album"]) if i["album"] and not single
+            else ("message", i["mid"]) for i in results}
     while not stop():
         page = request(client, dict(query, from_message_id=cursor), stop, progress)[
             "messages"
         ]
+        start = len(results)
         before = cursor
         for raw in page:
             if cursor and raw["id"] >= cursor:
@@ -124,8 +155,10 @@ def scan(
                 continue
             day = datetime.fromtimestamp(raw["date"]).date()
             if since and day < since:
-                return account, results
+                return finish()
             if until and day > until:
+                continue
+            if not download and not forwardable(raw):
                 continue
             item = describe(raw)
             if download and (
@@ -138,12 +171,14 @@ def scan(
                 else ("message", cursor)
             )
             if maximum and len(seen) >= maximum and group not in seen:
-                return account, results
+                return finish()
             seen.add(group)
             results.append(item)
         progress(len(results))
         if before == cursor:
-            break
+            return finish()
+        if journal:
+            journal.save_scan(key, cursor, results[start:])
         wait(interval, stop, progress)
     return account, results
 
@@ -233,7 +268,8 @@ def linked(client, source, links, stop, report, *, download, kinds=()):
             not media_file_info(raw) or kinds and raw["content"]["@type"] not in kinds
         ):
             continue
-        found[raw["id"]] = describe(raw)
+        if download or forwardable(raw):
+            found[raw["id"]] = describe(raw)
         report(len(found))
     return account, list(found.values())
 
@@ -244,6 +280,9 @@ class Journal:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             db.executescript("""
+            CREATE TABLE IF NOT EXISTS forward_limits(account INTEGER PRIMARY KEY, deadline REAL);
+            CREATE TABLE IF NOT EXISTS scans(key TEXT PRIMARY KEY, cursor INTEGER, stamp INTEGER);
+            CREATE TABLE IF NOT EXISTS scan_items(key TEXT, mid INTEGER, data TEXT, PRIMARY KEY(key,mid));
             CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, created INTEGER, options TEXT);
             CREATE TABLE IF NOT EXISTS members(
                 job TEXT, mid INTEGER, item TEXT, status TEXT, detail TEXT DEFAULT '',
@@ -258,6 +297,40 @@ class Journal:
     def db(self):
         with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
             yield db
+
+    def limit_forwarding(self, account, delay):
+        with self.db() as db:
+            db.execute("INSERT INTO forward_limits VALUES (?,?) ON CONFLICT(account) "
+                       "DO UPDATE SET deadline=max(deadline,excluded.deadline)",
+                       (account, time.time() + delay))
+
+    def forward_delay(self, account):
+        with self.db() as db:
+            row = db.execute("SELECT deadline FROM forward_limits WHERE account=?", (account,)).fetchone()
+        return max(0, row[0] - time.time()) if row else 0
+
+    def clear_scan(self, key):
+        with self.db() as db:
+            db.execute("DELETE FROM scan_items WHERE key=?", (key,))
+            db.execute("DELETE FROM scans WHERE key=?", (key,))
+
+    def load_scan(self, key):
+        with self.db() as db:
+            cutoff = int(time.time()) - 7 * 86400
+            db.execute("DELETE FROM scan_items WHERE key IN (SELECT key FROM scans WHERE stamp<?)", (cutoff,))
+            db.execute("DELETE FROM scans WHERE stamp<?", (cutoff,))
+            row = db.execute("SELECT cursor FROM scans WHERE key=?", (key,)).fetchone()
+            if not row:
+                return 0, []
+            return row[0], [json.loads(data) for data, in db.execute(
+                "SELECT data FROM scan_items WHERE key=? ORDER BY mid DESC", (key,)
+            )]
+
+    def save_scan(self, key, cursor, items):
+        with self.db() as db:
+            db.executemany("INSERT OR REPLACE INTO scan_items VALUES (?,?,?)",
+                           ((key, i["mid"], json.dumps(i)) for i in items))
+            db.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?)", (key, cursor, int(time.time())))
 
     def add(self, options, items):
         job: dict = dict(options, id=uuid4().hex)

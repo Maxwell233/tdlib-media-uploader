@@ -203,7 +203,7 @@ class Progress:
         self.on_progress = on_progress
         self.dirty = {}
         self.report = report
-        self.total = sum(i["size"] for i, *_ in rows)
+        self.total = sum(i["size"] for i, *_ in rows) if all(i["size"] for i, *_ in rows) else 0
         self.counts = {i["mid"]: i["size"] if s == "done" else 0 for i, s, *_ in rows}
         self.lock = threading.Lock()
         self.last = time.monotonic()
@@ -228,9 +228,11 @@ class Progress:
             if self.on_progress:
                 self.on_progress(size, self.total, self.speed, self.dirty)
                 self.dirty = {}
+            total = f"{self.total / 2**20:.1f}" if self.total else "?"
+            expected = f"{item['size'] / 2**20:.1f}" if item["size"] else "?"
             self.report(
-                f"{size / 2**20:.1f} / {self.total / 2**20:.1f} MiB   ·   {self.speed / 2**20:.2f} MiB/s"
-                f"   ·   #{item['mid']} {amount / 2**20:.1f} / {item['size'] / 2**20:.1f} MiB"
+                f"{size / 2**20:.1f} / {total} MiB   ·   {self.speed / 2**20:.2f} MiB/s"
+                f"   ·   #{item['mid']} {amount / 2**20:.1f} / {expected} MiB"
             )
 
 
@@ -364,6 +366,37 @@ def download(client, journal, job, stop, report, *, on_progress=None, on_status=
         raise ValueError(str(folder))
     folder.mkdir(parents=True, exist_ok=True)
     rows = journal.rows(job)
+    def lookup(item):
+        keys = [identity(job, item)]
+        if item["uid"] and item["size"]:
+            keys.append(identity(job, dict(item, size=0)))
+        with journal.db() as db:
+            for key in keys:
+                saved = db.execute("SELECT path,checksum FROM downloads WHERE identity=?", (key,)).fetchone()
+                if saved:
+                    return saved
+        return None
+
+    def verified(saved, size):
+        if not saved:
+            return False
+        path = Path(saved[0])
+        return (path.parent == folder and path.is_file() and not path.is_symlink()
+                and (not size or path.stat().st_size == size) and digest(path, stop) == saved[1])
+
+    for item, status, *_ in rows:
+        if stop():
+            return
+        if status == "done":
+            try:
+                if verified(lookup(item), item["size"]):
+                    continue
+            except InterruptedError:
+                return
+            except OSError:
+                pass
+            journal.update(job, item, "pending")
+    rows = journal.rows(job)
     meter = Progress(rows, report, on_progress)
     locks = [threading.Lock() for _ in range(32)]
     from ..config import paths
@@ -390,17 +423,10 @@ def download(client, journal, job, stop, report, *, on_progress=None, on_status=
             info = media_file_info(raw)
             if not info or not info["file_id"]:
                 raise ValueError("Missing media")
-            with journal.db() as db:
-                saved = db.execute(
-                    "SELECT path,checksum FROM downloads WHERE identity=?", (key,)
-                ).fetchone()
+            saved = lookup(item)
             if saved and job.get("skip", True) and info["uid"]:
                 prior = Path(saved[0])
-                if (
-                    prior.parent == folder
-                    and prior.is_file()
-                    and digest(prior, stop) == saved[1]
-                ):
+                if verified(saved, info["size"]):
                     journal.update(job, item, "done", prior)
                     meter.update(item, prior.stat().st_size, final=True)
                     return

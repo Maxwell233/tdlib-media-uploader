@@ -17,8 +17,13 @@ FAILED = BatchStatus.FAILED.value
 UNKNOWN = BatchStatus.UNKNOWN.value
 
 
+def rate_limit_error(code, message=""):
+    return code in (420, 429) or (code == 400 and bool(re.search(
+        r"\btoo many requests\b.*?retry after\s+\d+", str(message), re.I)))
+
+
 def flood_wait_seconds(code: int | None, message: str) -> float | None:
-    if code not in {420, 429}:
+    if not rate_limit_error(code, message):
         return None
     match = re.search(r"(?:FLOOD_WAIT_|retry after\s+)(\d+(?:\.\d+)?)", message, re.IGNORECASE)
     if match is None:
@@ -49,7 +54,7 @@ class SendRequestRejected(RuntimeError):
     @property
     def rate_limited(self) -> bool:
         return (
-            self.error_code in {420, 429}
+            rate_limit_error(self.error_code, str(self))
             and self.retry_after is not None
             and math.isfinite(self.retry_after)
             and self.retry_after >= 0

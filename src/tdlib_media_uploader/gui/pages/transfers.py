@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QProgressBar,
@@ -109,7 +110,7 @@ class TransferPage(QWidget):
             self.update_mode()
             self.pace = QComboBox()
             self.pace.addItems(
-                [L("快速", "Fast"), L("均衡", "Balanced"), L("保守", "Slow")]
+                [L("快速", "Fast"), L("均衡", "Balanced"), L("保守", "Slow"), L("自定义", "Custom")]
             )
             self.pace.setCurrentIndex(cfg.get("pace", 1))
             self.dest = QComboBox()
@@ -126,8 +127,32 @@ class TransferPage(QWidget):
             self.dest.currentIndexChanged.connect(self.reset_target)
             bar = line(body, self.dest, self.label)
             action(bar, L("选择目标", "Destination"), self.pick)
-            line(body, self.method, self.remove, self.pace)
+            self.whole = QCheckBox(L("整组选中扫描结果", "Include scanned album members"))
+            self.whole.toggled.connect(self.changed)
+            line(body, self.method, self.remove, self.pace, self.whole)
+            self.custom_batch = QSpinBox()
+            self.custom_batch.setRange(1, 50)
+            self.custom_batch.setValue(cfg.get("custom_batch", 5))
+            self.custom_batch.setPrefix(L("每批最多 ", "Batch max "))
+            self.custom_delay = QDoubleSpinBox()
+            self.custom_delay.setRange(0.1, 60)
+            self.custom_delay.setSingleStep(0.1)
+            self.custom_delay.setValue(cfg.get("custom_delay", 0.6))
+            self.custom_delay.setPrefix(L("间隔 ", "Delay "))
+            self.custom_delay.setSuffix(" s")
+            self.bundle = QCheckBox(L("按目标重组照片和视频", "Regroup photos/videos by target"))
+            self.bundle_size = QSpinBox()
+            self.bundle_size.setRange(2, 10)
+            self.bundle_size.setValue(10)
+            self.bundle_size.setEnabled(False)
+            self.bundle.toggled.connect(self.bundle_size.setEnabled)
+            line(body, self.bundle, self.bundle_size, self.custom_batch, self.custom_delay)
+            for box in (self.custom_batch, self.custom_delay):
+                self.pace.currentIndexChanged.connect(lambda index, w=box: w.setVisible(index == 3))
+                box.setVisible(self.pace.currentIndex() == 3)
         extras = line(body)
+        self.restart = QCheckBox(L("忽略扫描断点", "Fresh scan"))
+        extras.addWidget(self.restart)
         self.protection = QLabel()
         self.protection.setToolTip(
             L(
@@ -311,11 +336,14 @@ class TransferPage(QWidget):
         token = self.generation
         kind = self.types.currentData()
         frozen = dict(source)
+        restart = self.restart.isChecked()
+        completed_scans = []
 
         def done(data):
             if token != self.generation or self.owner.source != frozen:
                 return
-            self.account, self.results, protected = data
+            self.account, self.results, protected, caption_limit = data
+            self.owner.caption_limit = caption_limit
             if protected is not None:
                 self.protection.setText(
                     L("受保护聊天", "Protected chat")
@@ -344,6 +372,8 @@ class TransferPage(QWidget):
             self.page.setSuffix(f" / {self.page.maximum()}")
             self.page.setValue(1)
             self.select("none")
+            for key in completed_scans:
+                self.journal.clear_scan(key)
 
         def scan_source(client, stop, report):
             from ...telegram.tdlib_common import TDLibError
@@ -362,14 +392,16 @@ class TransferPage(QWidget):
                     client, frozen, options["links"], stop, report, **args
                 )
             else:
-                data = transfers.scan(client, frozen, stop, report, **args, **options)
-            return (*data, protected)
+                data = transfers.scan(client, frozen, stop, report, journal=self.journal, restart=restart, completed_scans=completed_scans, **args, **options)
+            return (*data, protected, getattr(client, "caption_length_limit", None) or 1024)
 
         self.owner._run(scan_source, done)
 
     def select(self, mode):
         if mode == "invert":
             self.checked = {i["mid"] for i in self.results} - self.checked
+        elif mode == "empty":
+            self.checked = {i["mid"] for i in self.results if not i["text"].strip()}
         elif mode == "all":
             self.checked = {i["mid"] for i in self.results}
         else:
@@ -420,6 +452,13 @@ class TransferPage(QWidget):
         self.tree.blockSignals(False)
         self.changed()
 
+    def selected_items(self):
+        items = [i for i in self.results if i["mid"] in self.checked]
+        if self.download or not self.whole.isChecked():
+            return items
+        albums = {i["album"] for i in items if i["album"]}
+        return [i for i in self.results if i["mid"] in self.checked or i["album"] in albums]
+
     def changed(self, *_):
         for mid, row in self.shown.items():
             (
@@ -428,14 +467,19 @@ class TransferPage(QWidget):
                 else self.checked.discard
             )(mid)
         self.go.setEnabled(bool(self.checked))
-        self.owner.status.setText(
-            L("已选 ", "Selected ") + f"{len(self.checked)} / {len(self.results)}"
-        )
+        count = len(self.checked)
+        extra = 0
+        if not self.download and self.whole.isChecked():
+            extra = len(self.selected_items()) - count
+        status_text = L("已选 ", "Selected ") + f"{count} / {len(self.results)}"
+        if extra:
+            status_text += L(" · 整组补选 ", " · Album additions ") + str(extra)
+        self.owner.status.setText(status_text)
         self.owner.page_number.hide()
 
     def submit(self):
         try:
-            items = [i for i in self.results if i["mid"] in self.checked]
+            items = self.selected_items()
             if not items or self.source != self.owner.source:
                 raise ValueError(L("请重新扫描", "Scan again"))
             if self.download:
@@ -457,11 +501,13 @@ class TransferPage(QWidget):
                 options = dict(cfg, directory=str(folder))
             else:
                 speed = self.pace.currentIndex()
-                batch, interval = [(10, 0.2), (5, 0.6), (2, 1.2)][speed]
+                batch, interval = [(10, 0.2), (5, 0.6), (2, 1.2),
+                                   (self.custom_batch.value(), self.custom_delay.value())][speed]
                 cfg = dict(
                     mode=self.method.currentData(),
                     remove_caption=self.remove.isEnabled() and self.remove.isChecked(),
-                    pace=speed,
+                    pace=speed, custom_batch=self.custom_batch.value(),
+                    custom_delay=self.custom_delay.value(),
                 )
                 count = len(items)
                 items = forward_plan.plan(
@@ -475,6 +521,10 @@ class TransferPage(QWidget):
                     caption_limit=self.owner.caption_limit,
                     text_limit=self.owner.text_limit,
                 )
+                if self.bundle.isChecked():
+                    if cfg["mode"] == "forward":
+                        raise ValueError(L("重组需要副本或自动回退", "Regrouping requires Copy or Auto"))
+                    items = forward_plan.regroup(items, self.bundle_size.value())
                 if cfg["mode"] == "forward" and any("out" in i for i in items):
                     raise ValueError(
                         L(
@@ -549,10 +599,12 @@ class TransferPage(QWidget):
         if kind == "progress":
             current, total, speed, updates = payload
             self.meter.show()
-            self.meter.setValue(min(1000, int(1000 * current / max(total, 1))))
-            self.meter.setFormat(
-                f"%p%  ·  {current / 2**20:.1f} / {total / 2**20:.1f} MiB  ·  {speed / 2**20:.2f} MiB/s"
-            )
+            self.meter.setRange(0, 1000 if total else 0)
+            if total:
+                self.meter.setValue(min(1000, int(1000 * current / total)))
+                self.meter.setFormat(
+                    f"%p%  ·  {current / 2**20:.1f} / {total / 2**20:.1f} MiB  ·  {speed / 2**20:.2f} MiB/s"
+                )
             if not self.matching_task:
                 return
             self.ticks.update(updates)
@@ -674,7 +726,28 @@ class TransferPage(QWidget):
             job = jobs.currentData()
             if not job:
                 return
-            items = [i for i, state, *_ in self.journal.rows(job) if state != "done"]
+            rows = self.journal.rows(job)
+            if self.download:
+                items = [i for i, *_ in rows]
+            else:
+                items, partial = forward_plan.resume_items(rows)
+                if partial:
+                    answer = QMessageBox.question(
+                        dialog, L("部分送达", "Partial delivery"),
+                        L("是否将部分送达相册的剩余成员逐条重试？选择否将跳过这些相册，继续其他消息。",
+                          "Retry remaining album members individually? No skips these albums and continues other messages."),
+                        QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No)
+                    if answer == QMessageBox.Cancel:
+                        return
+                    if answer == QMessageBox.Yes:
+                        items, _ = forward_plan.resume_items(rows, True)
+                        job = dict(job, retry_partial={i["mid"] for i in items if len(i.get("bundle", ())) == 1})
+                # Unknown receipts can still settle during resume. Show the original members.
+                unresolved = {i["mid"] for i, state, *_ in rows if state == "unknown"}
+                if unresolved:
+                    job = dict(job, review_count=len(unresolved))
+                items.extend(i for i, state, *_ in rows if state != "done" and
+                             not unresolved.isdisjoint(i.get("bundle") or [i["mid"]]))
             if items and self.confirm(job, items):
                 dialog.accept()
                 self.start(job)

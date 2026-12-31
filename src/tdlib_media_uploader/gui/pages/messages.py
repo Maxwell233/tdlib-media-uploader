@@ -215,7 +215,7 @@ class MessagesPage(QWidget):
 
     def _edit_tab(self):
         layout = self._tab(tr("视频标题管理"), self.edits)
-        self.policy = combo("仅补空标题", "追加", "替换")
+        self.policy = combo("仅补空标题", "追加", "替换", "前置")
         self.style = combo(tr("首个文件名"), tr("全部文件名"), tr("编号清单"), tr("自定义模板"))
         self.style.setCurrentIndex(2)
         self.pattern = QLineEdit("{numbered_filenames}")
@@ -318,15 +318,20 @@ class MessagesPage(QWidget):
         self.status.setText(tr("选择来源和范围后扫描。日期使用本机时区。"))
 
     def _pick(self, source, *, transfer=None):
-        mode = (transfer.dest if transfer else self.source_mode if source else self.dest_mode).currentData()
+        selector = transfer.dest if transfer else self.source_mode if source else self.dest_mode
+        mode = selector.currentData()
         key = {"频道": "channel", "超级群": "supergroup", "群组话题": "forum_topic", "普通会话": "chat"}[mode]
         host = self.host
         picker = TargetPicker(host.telegram_session, config_service.get_config(), host.nav_sidebar.preferences,
-                              lambda: host.worker is None, self, target_mode=key)
+                              lambda: host.worker is None, self, target_mode=key, allow_switch=True)
         host._target_editor_open = True
         try:
             if picker.exec() == QDialog.DialogCode.Accepted:
                 target, names = picker.selection
+                for title, value_key in {"频道":"channel", "超级群":"supergroup", "群组话题":"forum_topic", "普通会话":"chat"}.items():
+                    if target.get("target_mode") == value_key:
+                        selector.setCurrentIndex(selector.findData(title))
+                        break
                 name = " / ".join(filter(None, (names.get("chat_title"), names.get("topic_name"))))
                 value = dict(target, name=name)
                 if source:

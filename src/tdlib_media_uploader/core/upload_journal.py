@@ -439,7 +439,9 @@ class InflightJournal:
             path = source.get("path")
             if path is None:
                 continue
-            value = {"path": stable_path(path)}
+            # Keep the original spelling for case-sensitive checkpoint signatures.
+            # Indexes and overlap checks still use stable_path.
+            value = {"path": str(Path(path).absolute())}
             for source_key, target_key in (
                 ("scan_size", "size"),
                 ("scan_mtime_ns", "mtime_ns"),

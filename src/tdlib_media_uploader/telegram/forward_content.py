@@ -89,7 +89,7 @@ def content_for(job, item, raw, mode, client, stop, report):
         }
     text = caption(job, item, content)
     above = bool(content.get("show_caption_above_media"))
-    if mode == "copy" and not item["album"]:
+    if mode == "copy" and not item["album"] and not item.get("bundle"):
         return {
             "@type": "inputMessageForwarded",
             "from_chat_id": raw["chat_id"],
@@ -158,7 +158,7 @@ def content_for(job, item, raw, mode, client, stop, report):
 
 def build_request(client, job, batch, raws, mode, stop, report):
     dest = destination(job["target"])
-    if mode == "forward" or mode == "copy" and not any("out" in i for i in batch):
+    if mode == "forward" or mode == "copy" and not any("out" in i or i.get("bundle") for i in batch):
         return {
             "@type": "forwardMessages",
             **dest,
@@ -171,7 +171,7 @@ def build_request(client, job, batch, raws, mode, stop, report):
         kinds = {i["kind"] for i in batch}
         if (
             len(batch) > 10
-            or not batch[0]["album"]
+            or not (batch[0]["album"] or batch[0].get("bundle"))
             or not (
                 kinds <= {"messageVideo", "messagePhoto"}
                 or kinds == {"messageDocument"}

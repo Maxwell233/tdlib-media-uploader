@@ -84,14 +84,13 @@ class QueueController(QObject):
         if self.worker is not None:
             self.set_paused(False)
             return
-        tasks = self.store.tasks
         head = self.store._head()
         resumable = head is not None and (
             head.status is TaskStatus.INTERRUPTED
             or head.status is TaskStatus.FAILED and head.paused_by_policy
         )
         if (resumable
-                and not any(task.status is TaskStatus.NEEDS_REVIEW for task in tasks)):
+                and self.store._review_task() is None):
             self._resume_after_recovery = self.restore(head.task_id)
             return
         self.set_paused(False)
@@ -118,6 +117,9 @@ class QueueController(QObject):
 
     def refresh_reviews(self, record):
         return self._start_recovery("refresh_reviews", deepcopy(record))
+
+    def isolate(self, task_id):
+        return self._start_recovery("isolate", task_id)
 
     def skip(self, task_id):
         return self._start_recovery("skip", task_id)

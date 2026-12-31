@@ -63,7 +63,7 @@ def edit(item, settings, overrides, primary, remove):
         if settings.get("find"):
             text = text.replace(settings["find"], settings.get("replace", ""))
         text = expand(settings.get("template") or "{text}", item, text)
-    if text == original:
+    if text == original and not (remove and original and item["kind"] != "messageText"):
         return None
     if item["kind"] not in EDITABLE:
         raise ValueError(
@@ -140,3 +140,48 @@ def plan(
             L("规则已跳过全部选中消息", "Rules skipped all selected messages")
         )
     return prepared
+
+
+def regroup(items, size):
+    """Preserve source order within each destination after routing."""
+    if not 2 <= size <= 10:
+        raise ValueError("Invalid album size")
+    destinations = defaultdict(list)
+    result = []
+    for item in sorted(items, key=lambda x: x["mid"]):
+        if item["kind"] not in ("messagePhoto", "messageVideo"):
+            raise ValueError(L("重组仅支持照片和视频", "Only photos and videos can be regrouped"))
+        target = item.get("destination") or {}
+        row = dict(item)
+        destinations[target.get("chat_id"), target.get("forum_topic_id") or 0].append(row)
+        result.append(row)
+    for group in destinations.values():
+        for start in range(0, len(group), size):
+            block = group[start:start + size]
+            if len(block) > 1:
+                ids = [row["mid"] for row in block]
+                for row in block:
+                    row["bundle"] = ids
+    return result
+
+
+def resume_items(rows, retry_partial=False):
+    """Never include delivered members or split a bundle with unresolved receipts."""
+    done = {i["mid"] for i, state, *_ in rows if state == "done"}
+    unknown = {i["mid"] for i, state, *_ in rows if state == "unknown"}
+    items = []
+    partial = 0
+    for item, state, *_ in rows:
+        if state in ("done", "unknown"):
+            continue
+        bundle = item.get("bundle")
+        if bundle:
+            if not unknown.isdisjoint(bundle):
+                continue
+            if not done.isdisjoint(bundle):
+                partial += 1
+                if not retry_partial or (retry_partial is not True and item["mid"] not in retry_partial):
+                    continue
+                item = dict(item, bundle=[item["mid"]])
+        items.append(item)
+    return items, partial

@@ -311,6 +311,13 @@ def preview(page, job, items):
         + L(" 条，跳过 ", " messages, skipped ")
         + str(job.get("skipped", 0)),
     )
+    if job.get("review_count"):
+        note(body, L("待核对消息不会自动重发 · ", "Unconfirmed messages won't be resent automatically · ")
+             + str(job["review_count"]))
+    bundles = {tuple(i["bundle"]) for i in items if len(i.get("bundle", ())) > 1}
+    if bundles:
+        singles = sum(len(i.get("bundle", ())) < 2 for i in items)
+        note(body, L("重组相册 / 单条发送", "New albums / singles") + f"  {len(bundles)} / {singles}")
     targets = QPlainTextEdit()
     targets.setReadOnly(True)
     targets.setMaximumHeight(90)
@@ -342,6 +349,7 @@ def preview(page, job, items):
         target = destination(i.get("destination") or job["target"])
         description.setText(
             f"#{i['mid']} · {i['name'] or i['kind']} → {target}"
+            + (L(" · 新相册 ", " · New album ") + ", ".join(map(str, i["bundle"])) if len(i.get("bundle", ())) > 1 else "")
             + L("\n原文 → 转发内容", "\nOriginal → Outgoing")
         )
         original = dict(text=i["text"], entities=i.get("entities", []))

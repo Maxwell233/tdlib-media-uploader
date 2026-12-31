@@ -15,6 +15,9 @@ class AuthBridge(QObject):
     """Bridge authentication prompts from a worker thread to the GUI."""
 
     requested = Signal(str, bool)
+    qr_changed = Signal(str)
+    phone_requested = Signal()
+    supports_qr = False
 
     def __init__(self):
         super().__init__()
@@ -29,7 +32,10 @@ class AuthBridge(QObject):
                 return ""
             self._event = event
             self._value = ""
-        self.requested.emit(prompt, password)
+        if self.supports_qr and prompt == "__login_method__":
+            self.phone_requested.emit()
+        else:
+            self.requested.emit(prompt, password)
         event.wait(3600)
         with self._lock:
             value = self._value

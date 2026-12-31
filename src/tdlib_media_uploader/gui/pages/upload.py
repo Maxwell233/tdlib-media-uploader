@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from ...i18n import tr
+from ...i18n import tr, label as L
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -103,6 +103,7 @@ class UploadPage(QWidget):
 
     start_requested = Signal(str)
     path_selected = Signal(str, str)
+    files_requested = Signal(str, object)
     scan_requested = Signal(str)
     scan_cancel_requested = Signal(str)
     reset_state_requested = Signal(str)
@@ -176,7 +177,20 @@ class UploadPage(QWidget):
         source_row.addWidget(source_lbl)
         source_row.addWidget(self.source_edit, 1)
         source_row.addWidget(browse)
+        self.files_button = QPushButton(L("选择文件", "Pick files"))
+        self.files_button.clicked.connect(self._pick_files)
+        source_row.addWidget(self.files_button)
+        self.filter_button = QPushButton(L("筛选文件", "Filter files"))
+        self.filter_button.setEnabled(False)
+        self.filter_button.clicked.connect(self._select_files)
+        source_row.addWidget(self.filter_button)
+        self.setAcceptDrops(True)
         st_card.body.addLayout(source_row)
+        self.selection_note = QLabel()
+        self.selection_note.setTextFormat(Qt.PlainText)
+        self.selection_note.setWordWrap(True)
+        self.selection_note.hide()
+        st_card.body.addWidget(self.selection_note)
 
         target_row = QHBoxLayout()
         target_row.setContentsMargins(0, 0, 0, 0)
@@ -276,6 +290,7 @@ class UploadPage(QWidget):
         preview_container.body.addLayout(filters)
 
         self.tree = QTreeView()
+        self.tree.setTextElideMode(Qt.ElideMiddle)
         self._preview_model = PreviewTreeModel(self._load_file_rows, self.tree)
         self._preview_filter = PreviewTreeFilter(self._preview_model, self._file_matches, self.tree)
         self.tree.setModel(self._preview_filter)
@@ -433,6 +448,60 @@ class UploadPage(QWidget):
         self.source_edit.setText(self.services.path_text(self._cfg(path_name, "")))
         self.refresh_target_label()
 
+    def _pick_files(self):
+        files, _ = self.services.file_dialog_class.getOpenFileNames(
+            self, L("选择媒体文件", "Choose media files"), self.source_edit.text())
+        if files:
+            self.files_requested.emit(self.kind, files)
+
+    def dragEnterEvent(self, event):
+        urls = event.mimeData().urls()
+        if not self._scanning and urls and all(url.isLocalFile() for url in urls):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        files = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
+        if self._scanning or not files:
+            return
+        if len(files) == 1 and files[0].is_dir():
+            self.path_selected.emit(self.kind, str(files[0]))
+        elif len({p.parent for p in files}) == 1 and all(p.is_file() for p in files):
+            self.files_requested.emit(self.kind, files)
+        else:
+            self.status_label.setText(L("请选择同一目录下的文件", "Choose files from one directory"))
+            return
+        event.acceptProposedAction()
+
+    def _select_files(self):
+        from ..dialogs.file_selection import select_files
+        current = self.result
+        if not current or self._scanning or self._running:
+            return
+        revision = self.draft_revision
+        result = select_files(self, current, _item_path)
+        if result is None or self.result is not current or revision != self.draft_revision:
+            return
+        # A filter rebuilds the tree but must not reset delivery evidence.
+        state = current.get("_delivery_state", ({}, {}, {}))
+        for saved, live, visible in (
+            (state[0], self._file_delivery, self._path_to_album_key),
+            (state[1], self._file_errors, self._path_to_album_key),
+            (state[2], self._album_issues, self._album_rows),
+        ):
+            for key in visible:
+                saved.pop(key, None)
+            saved.update(live)
+        result["_delivery_state"] = state
+        self.set_result(result, caption_limit=self.caption_limit)
+        self._file_delivery.update(state[0])
+        self._file_errors.update(state[1])
+        self._album_issues.update(state[2])
+        self._apply_album_updates(set(result["completed_paths"]), set(result["skipped_album_keys"]),
+                                  set(self._album_rows))
+        self._update_scan_summary_chips_and_labels(self.result)
+        if n := len(result["excluded_paths"]):
+            self.filter_button.setText(L("已排除 ", "Excluded ") + str(n))
+
     def _browse(self):
         path = self.services.file_dialog_class.getExistingDirectory(
             self,
@@ -451,6 +520,7 @@ class UploadPage(QWidget):
 
     def set_scanning(self, active: bool):
         self._scanning = active
+        self.files_button.setEnabled(not active)
         self.scan_button.setText(tr("停止扫描") if active else tr("扫描目录"))
         self._refresh_scan_action()
         self.reset_state_button.setEnabled(not active and not self._running)
@@ -813,6 +883,13 @@ class UploadPage(QWidget):
                 normalized_completed_paths.append(stable)
         result["completed_paths"] = normalized_completed_paths
         self.result = result
+        self.selection_note.setVisible(bool(result.get("picked_files")))
+        if result.get("picked_files"):
+            self.selection_note.setText(L("本次仅扫描所选文件，目录设置不变 · ", "Selected files only. Folder setting unchanged · ")
+                                        + str(result["source_dir"]))
+            self.reset_state_button.setEnabled(False)
+        self.filter_button.setEnabled(not self._running and bool(result.get("plans")))
+        self.filter_button.setText(L("筛选文件", "Filter files"))
         self._scan_cancelled = False
         self._scan_error = None
         self._preview_source_root = Path(result["source_dir"]) if result.get("source_dir") else None
@@ -1243,8 +1320,10 @@ class UploadPage(QWidget):
         if has_pending or key in skipped:
             skip_action = menu.addAction(tr("恢复此 Album（纳入本次入队）") if key in skipped else tr("跳过此 Album（暂不入队）"))
         leaf_path = self._selected_leaf_path(QModelIndex(index))
-        open_action = copy_action = None
+        open_action = copy_action = filter_action = None
         if leaf_path:
+            filter_action = menu.addAction(L("筛选本次上传文件…", "Filter files for this upload…"))
+            filter_action.setEnabled(not self._running)
             menu.addSeparator()
             open_action = menu.addAction(tr("打开所在目录"))
             open_action.setEnabled(existing_directory_for(leaf_path) is not None)
@@ -1254,6 +1333,8 @@ class UploadPage(QWidget):
             self._edit_album(QModelIndex(index))
         elif skip_action is not None and action == skip_action:
             self._toggle_album_skip(QModelIndex(index))
+        elif filter_action is not None and action == filter_action:
+            self._select_files()
         elif open_action is not None and action == open_action:
             open_in_file_manager(leaf_path)
         elif copy_action is not None and action == copy_action:
@@ -1378,6 +1459,10 @@ class UploadPage(QWidget):
         self._filter_preview()
 
     def clear_scan_result(self):
+        self.selection_note.hide()
+        self.reset_state_button.setEnabled(not self._scanning and not self._running)
+        self.filter_button.setEnabled(False)
+        self.filter_button.setText(L("筛选文件", "Filter files"))
         self.result = None
         self.draft_revision = 0
         self._scan_cancelled = False
@@ -1397,7 +1482,9 @@ class UploadPage(QWidget):
 
     def set_running(self, active: bool):
         self._running = active
-        self.reset_state_button.setEnabled(not active and not self._scanning)
+        self.filter_button.setEnabled(not active and not self._scanning and bool((self.result or {}).get("plans")))
+        self.filter_button.setToolTip(L("上传结束后可筛选文件", "Filter files after uploading") if active else "")
+        self.reset_state_button.setEnabled(not active and not self._scanning and not (self.result or {}).get("picked_files"))
 
     def set_queue_immediate(self, immediate: bool):
         self.start_button.setText(tr("立即上传") if immediate else tr("加入上传队列"))
