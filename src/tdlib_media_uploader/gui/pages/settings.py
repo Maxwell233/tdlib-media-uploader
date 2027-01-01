@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -12,8 +13,12 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QFrame,
     QScrollArea,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +43,29 @@ from ..settings import (
     TelegramPanel,
     UploadPanel,
 )
+
+
+_DIRTY_NAV_ROLE = Qt.ItemDataRole.UserRole + 51
+
+
+class _SettingsNavDelegate(QStyledItemDelegate):
+    """Draw a small warning dot on categories with unsaved changes."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        if index.data(_DIRTY_NAV_ROLE):
+            opt = QStyleOptionViewItem(option)
+            self.initStyleOption(opt, index)
+            text_rect = opt.widget.style().subElementRect(
+                QStyle.SubElement.SE_ItemViewItemText, opt, opt.widget
+            ) if opt.widget is not None else option.rect
+            x = min(text_rect.right() + 10, option.rect.right() - 10)
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(THEME.warning))
+            painter.drawEllipse(QPointF(x, option.rect.center().y()), 3.2, 3.2)
+            painter.restore()
 
 
 class SettingsPage(QWidget):
@@ -83,7 +111,9 @@ class SettingsPage(QWidget):
         # Left sub-navigation
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("settingsNav")
-        self.nav_list.setFixedWidth(148)
+        self.nav_list.setFixedWidth(164)
+        self.nav_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.nav_list.setItemDelegate(_SettingsNavDelegate(self.nav_list))
         self.nav_list.setAccessibleName("设置分类")
         self.nav_list.setIconSize(QSize(16, 16))
 
@@ -144,17 +174,20 @@ class SettingsPage(QWidget):
             self.clear_video_processed_requested.emit
         )
 
-        # Bottom right action bar
-        actions_bar = QHBoxLayout()
-        actions_bar.setContentsMargins(0, SPACE["2xs"], SPACE["xs"], 0)
+        # Bottom docked save card (always visible, never pushed off-screen)
+        save_bar = QFrame()
+        save_bar.setObjectName("settingsSaveBar")
+        actions_bar = QHBoxLayout(save_bar)
+        actions_bar.setContentsMargins(SPACE["sm"], SPACE["xs"], SPACE["sm"], SPACE["xs"])
         actions_bar.setSpacing(SPACE["xs"])
 
         self.save_status_label = ElidedLabel()
         self.save_status_label.setObjectName("saveStatusLabel")
         actions_bar.addWidget(self.save_status_label, 1)
 
-        self.btn_revert = QPushButton("恢复")
+        self.btn_revert = QPushButton("放弃更改")
         self.btn_revert.setObjectName("secondaryButton")
+        self.btn_revert.setMinimumHeight(32)
         self.btn_revert.setEnabled(False)
         self.btn_revert.setToolTip("放弃尚未保存的修改")
         self.btn_revert.clicked.connect(self.revert_changes)
@@ -162,6 +195,8 @@ class SettingsPage(QWidget):
 
         self.btn_save = QPushButton("保存更改")
         self.btn_save.setObjectName("primaryButton")
+        self.btn_save.setMinimumWidth(112)
+        self.btn_save.setMinimumHeight(32)
         self.btn_save.setEnabled(False)
         self.btn_save.setToolTip("保存更改（Ctrl+S）")
         self.btn_save.clicked.connect(self.save_changes)
@@ -172,7 +207,8 @@ class SettingsPage(QWidget):
         self.save_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.save_shortcut.activated.connect(self.save_changes)
 
-        right_layout.addLayout(actions_bar)
+        right_layout.addWidget(save_bar, 0)
+        self.save_bar = save_bar
         body_layout.addWidget(right_container, 1)
         layout.addLayout(body_layout, 1)
 
@@ -194,13 +230,26 @@ class SettingsPage(QWidget):
         return self.env_panel.env_labels
 
     def _on_dirty_changed(self, _dirty: bool):
-        has_dirty = any(p.is_dirty() for p in self.panels)
+        dirty_panels = [p for p in self.panels if p.is_dirty()]
+        has_dirty = bool(dirty_panels)
         self.btn_save.setEnabled(has_dirty)
         self.btn_revert.setEnabled(has_dirty)
+        self.btn_save.setText(f"保存更改（{len(dirty_panels)} 类）" if has_dirty else "保存更改")
+        for row, panel in enumerate(self.panels):
+            item = self.nav_list.item(row)
+            if item is None:
+                continue
+            dirty = panel.is_dirty()
+            item.setData(_DIRTY_NAV_ROLE, dirty)
+            label = self.SETTINGS_CATEGORIES[row][0]
+            item.setToolTip(f"{label}：有未保存的更改" if dirty else label)
+        self.nav_list.viewport().update()
         status = self.save_status_label.property("status")
         if has_dirty:
             if not self.save_status_label.text() or status in ("", "muted", "success"):
-                self._set_status("有未保存的更改，点击「保存更改」后生效", "warning")
+                names = "、".join(self.SETTINGS_CATEGORIES[self.panels.index(p)][0] for p in dirty_panels[:3])
+                more = f" 等 {len(dirty_panels)} 类" if len(dirty_panels) > 3 else ""
+                self._set_status(f"{names}{more}有未保存更改", "warning")
         elif status == "warning":
             self._set_status("", "")
 

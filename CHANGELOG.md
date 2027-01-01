@@ -1,5 +1,13 @@
 # 更新记录
 
+## 2.5.62-workbuddy
+
+- 防横向截断：10 个设置子面板与 `upload.py` 的 `QScrollArea` 统一 `setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)`；`message_manager.py` 将 `scan_status` 移到独立状态行；`scan_scope.py` 下拉宽度按 `fontMetrics` 计算；`main_window.py` `stack.setMinimumWidth(0)`；`environment_license_panel.py` `repo_link.setWordWrap(True)`。
+- 悬浮窗：`gui/floating_monitor.py` 重写为四行信息架构 + `paintEvent` 圆角抗锯齿卡片（支持浅色/深色 `THEME`）+ 文字小按钮（`compact_button`/`open_main_button`/`hide_button`，避开 `close_button` 命名）+ `set_compact`/`toggle_compact` 双击折叠 + `refresh_theme()` 并接入 `main_window.refresh_theme`；`theme.py` 新增 `floatingMonitor`/`floatingProgress`/`floatingChipButton` QSS。
+- 设置页：`gui/pages/settings.py` 增加 `_SettingsNavDelegate` 与 `_DIRTY_NAV_ROLE` 绘制未保存橙点（`nav_list` 宽 164、横向禁滚）；底部 `settingsSaveBar` 吸底卡片，`btn_save` 显示脏分类数、`btn_revert` 改「放弃更改」。`upload_panel.py` 顶栏合并、按钮改名 `视频参数/图片参数/混合参数`、数字框恢复 `UpDownArrows`。
+- 标题样式：`caption_styles.py` `CaptionStyleRow` 保留 `QCheckBox` 字典接口，样式改 `captionStyleChip` 胶囊开关；`directory_title_panel.py` 预览改 `previewCard` 卡片（`title_preview_label.text()` 格式保持不变）。
+- 未确认与概览：`inflight.py` 外边距收窄、手动 5 按钮分两行、历史标题说明更新；`theme.py` `assets.py` 新增 `radio-unchecked`/`radio-checked` 矢量 SVG（`_mode_radio_indicator` 带无资源回退）；`home.py` 快捷操作改 `compactButton`、3+3 卡片 `resizeEvent` 自适应折行、去重复信号连接；版本同步 `2.5.62-workbuddy`。
+
 ## 2.5.61-workbuddy
 
 - B 组转发防重复：`telegram/message_forward.py` 新增 `ForwardResult.uncertain` / `partial_albums`，`_is_uncertain_submit_error` 区分「提交结果未确认」（超时、断连、5xx 等）与确定性业务错误；删除非 Album 超时逐条重发；未确认批次与部分送达 Album 的已发源 ID 写入 `done_ids` / `on_batch_done`；`gui/main_window.py` `_forward_finished` 检测未确认或部分 Album 时取消自动关窗并弹出防重复指引。

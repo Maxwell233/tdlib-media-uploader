@@ -223,12 +223,16 @@ class MessageManagerPage(QWidget):
         scan_row = QHBoxLayout()
         scan_row.setContentsMargins(0, 0, 0, 0)
         scan_row.setSpacing(SPACE["xs"])
-        scan_row.addWidget(self.scan_bar)
+        scan_row.addWidget(self.scan_bar, 1)
         scan_row.addWidget(self.extract_button)
         scan_row.addWidget(self.options_toggle)
-        scan_row.addWidget(self.scan_status, 1)
         self.scan_row = scan_row
         scan_card.body.addLayout(scan_row)
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(SPACE["xs"])
+        status_row.addWidget(self.scan_status, 1)
+        scan_card.body.addLayout(status_row)
         root.addWidget(scan_card)
 
         # Step 2: after scanning, choose to edit titles or generate a directory.

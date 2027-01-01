@@ -41,6 +41,7 @@ class EnvironmentLicensePanel(SettingsPanel):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
 
         container = QWidget()
@@ -110,6 +111,8 @@ class EnvironmentLicensePanel(SettingsPanel):
         self.repo_link.setObjectName("valueLabel")
         self.repo_link.setOpenExternalLinks(True)
         self.repo_link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.repo_link.setWordWrap(True)
+        self.repo_link.setMinimumWidth(0)
         repo_row.addWidget(self.repo_link, 1)
 
         self.open_github_btn = QPushButton("在 GitHub 中打开")

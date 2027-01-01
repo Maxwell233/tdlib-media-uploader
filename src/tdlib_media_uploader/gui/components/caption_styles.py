@@ -23,16 +23,18 @@ class CaptionStyleRow(QWidget):
         self._loading = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACE["xs"])
+        layout.setSpacing(6)
 
         caption = QLabel(label)
         caption.setObjectName("mutedLabel")
-        caption.setFixedWidth(68)
+        caption.setFixedWidth(72)
         layout.addWidget(caption)
 
         self.checks: dict[str, QCheckBox] = {}
         for name in STYLE_ORDER:
             box = QCheckBox(STYLE_LABELS[name])
+            box.setObjectName("captionStyleChip")
+            box.setCursor(Qt.CursorShape.PointingHandCursor)
             box.setToolTip(
                 "等宽代码不能与其余样式组合"
                 if name == "code" else "可与其他样式组合，写回 Telegram 后按同样样式显示"

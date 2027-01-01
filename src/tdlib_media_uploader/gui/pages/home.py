@@ -101,6 +101,25 @@ class HomePage(QWidget):
         self.set_task_idle()
         self.set_recent(None)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = event.size().width()
+        columns = 3 if width >= 820 else (2 if width >= 560 else 1)
+        if columns == self._cards_columns:
+            return
+        self._cards_columns = columns
+        for index, card in enumerate(self._launch_cards):
+            self._launch_grid.removeWidget(card)
+        for index, card in enumerate(self._status_cards):
+            self._status_grid.removeWidget(card)
+        for index, card in enumerate(self._launch_cards):
+            self._launch_grid.addWidget(card, index // columns, index % columns)
+        for index, card in enumerate(self._status_cards):
+            self._status_grid.addWidget(card, index // columns, index % columns)
+        for col in range(3):
+            self._launch_grid.setColumnStretch(col, 1 if col < columns else 0)
+            self._status_grid.setColumnStretch(col, 1 if col < columns else 0)
+
     # -- construction --------------------------------------------------
     def _build_launch_section(self) -> QWidget:
         container = QWidget()
@@ -130,7 +149,9 @@ class HomePage(QWidget):
         self.image_card.clicked.connect(lambda: self.start_upload.emit("image"))
         self.mixed_card.clicked.connect(lambda: self.start_upload.emit("mixed"))
 
-        for column_index, card in enumerate((self.video_card, self.image_card, self.mixed_card)):
+        self._launch_grid = grid
+        self._launch_cards = (self.video_card, self.image_card, self.mixed_card)
+        for column_index, card in enumerate(self._launch_cards):
             grid.addWidget(card, 0, column_index)
             grid.setColumnStretch(column_index, 1)
         column.addLayout(grid)
@@ -142,9 +163,10 @@ class HomePage(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(SPACE["sm"])
 
-        cards_row = QHBoxLayout()
+        cards_row = QGridLayout()
         cards_row.setContentsMargins(0, 0, 0, 0)
-        cards_row.setSpacing(SPACE["sm"])
+        cards_row.setHorizontalSpacing(SPACE["sm"])
+        cards_row.setVerticalSpacing(SPACE["sm"])
         self.task_card = StatCard("当前任务", icon_name="task", value_object_name="statusValue")
         self.task_value = self.task_card.value_label
         self.connection_card = StatCard(
@@ -159,8 +181,12 @@ class HomePage(QWidget):
             value_object_name="statusValue",
         )
         self.today_value = self.today_card.value_label
-        for card in (self.task_card, self.connection_card, self.today_card):
-            cards_row.addWidget(card, 1)
+        self._status_cards = (self.task_card, self.connection_card, self.today_card)
+        self._status_grid = cards_row
+        self._cards_columns = 3
+        for index, card in enumerate(self._status_cards):
+            cards_row.addWidget(card, 0, index)
+            cards_row.setColumnStretch(index, 1)
         column.addLayout(cards_row)
 
         self.progress_row = QFrame()
@@ -187,29 +213,29 @@ class HomePage(QWidget):
         quick.addWidget(quick_label)
         quick.addStretch(1)
         self.inflight_button = QPushButton("未确认上传")
-        self.inflight_button.setObjectName("ghostButton")
+        self.inflight_button.setObjectName("compactButton")
         self.inflight_button.setIcon(get_svg_icon("inflight", size=12))
         self.inflight_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.inflight_button.clicked.connect(self.open_inflight)
         self.history_button = QPushButton("历史记录")
-        self.history_button.setObjectName("ghostButton")
+        self.history_button.setObjectName("compactButton")
         self.history_button.setIcon(get_svg_icon("history", size=12))
         self.history_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.history_button.clicked.connect(self.open_history)
         self.messages_button = QPushButton("消息管理")
-        self.messages_button.setObjectName("ghostButton")
+        self.messages_button.setObjectName("compactButton")
         self.messages_button.setIcon(get_svg_icon("telegram", size=12))
         self.messages_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.messages_button.setToolTip("视频标题编辑与目录生成：编辑 Album 标题、生成并更新目录消息")
         self.messages_button.clicked.connect(self.open_messages)
         self.metadata_button = QPushButton("媒体元数据")
-        self.metadata_button.setObjectName("ghostButton")
+        self.metadata_button.setObjectName("compactButton")
         self.metadata_button.setIcon(get_svg_icon("info", size=12))
         self.metadata_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.metadata_button.setToolTip("使用内置 ExifTool 查看并导出视频/图片的完整 EXIF 元数据")
         self.metadata_button.clicked.connect(self.open_metadata)
         self.settings_button = QPushButton("设置与诊断")
-        self.settings_button.setObjectName("ghostButton")
+        self.settings_button.setObjectName("compactButton")
         self.settings_button.setIcon(get_svg_icon("settings", size=12))
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button.clicked.connect(self.open_settings)

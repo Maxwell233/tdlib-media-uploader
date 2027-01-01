@@ -40,6 +40,17 @@ def stylesheet_assets(palette) -> dict[str, str]:
         specs = dict(_asset_specs(palette))
         specs["calendar-prev"] = ("chevron_left", palette.text_secondary, 2.6)
         specs["calendar-next"] = ("chevron_right", palette.text_secondary, 2.6)
+        custom_svgs = {
+            "radio-unchecked": (
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+                f'<circle cx="12" cy="12" r="9" fill="{palette.bg_input}" stroke="{palette.border_hover}" stroke-width="1.6"/></svg>'
+            ).encode("utf-8"),
+            "radio-checked": (
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+                f'<circle cx="12" cy="12" r="10" fill="{palette.bg_surface}" stroke="{palette.accent}" stroke-width="1.8"/>'
+                f'<circle cx="12" cy="12" r="5.4" fill="{palette.accent}"/></svg>'
+            ).encode("utf-8"),
+        }
         paths = {}
         for name, (glyph, color, width) in specs.items():
             if glyph == "chevron_left":
@@ -52,6 +63,20 @@ def stylesheet_assets(palette) -> dict[str, str]:
                 ).encode("utf-8")
             else:
                 data = build_svg_markup(glyph, color=color, stroke_width=width).encode("utf-8")
+            digest = hashlib.sha256(data).hexdigest()[:16]
+            filename = f"{name}-{digest}.svg"
+            target = root / filename
+            if not target.is_file():
+                stream = QSaveFile(str(target))
+                if not stream.open(QSaveFile.OpenModeFlag.WriteOnly):
+                    raise OSError(stream.errorString())
+                if stream.write(data) != len(data):
+                    stream.cancelWriting()
+                    raise OSError(stream.errorString())
+                if not stream.commit():
+                    raise OSError(stream.errorString())
+            paths[name] = f"{_PREFIX}:{filename}"
+        for name, data in custom_svgs.items():
             digest = hashlib.sha256(data).hexdigest()[:16]
             filename = f"{name}-{digest}.svg"
             target = root / filename

@@ -375,6 +375,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.nav_sidebar)
 
         self.stack = QStackedWidget()
+        self.stack.setMinimumWidth(0)
         self.home = HomePage()
         self.video_page = VideoPage(preferences=prefs)
         self.image_page = ImagePage(preferences=prefs)
@@ -600,6 +601,7 @@ class MainWindow(QMainWindow):
             self.settings_page,
         ):
             target.refresh_theme()
+        self.floating_monitor.refresh_theme()
 
     def _refresh_pages(self):
         self.video_page.refresh_config()

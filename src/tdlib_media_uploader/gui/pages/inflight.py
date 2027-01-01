@@ -61,8 +61,8 @@ class InflightPage(QWidget):
         super().__init__(parent)
         self.preferences = preferences
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["lg"])
-        layout.setSpacing(SPACE["md"])
+        layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["md"])
+        layout.setSpacing(SPACE["sm"])
         # Do not let wide review tables inflate the shared stacked widget's
         # minimum width (other pages must stay reachable at minimum window size).
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -159,7 +159,7 @@ class InflightPage(QWidget):
         self.refresh_button.clicked.connect(self.reload_records)
         panel.header.addWidget(self.refresh_button)
 
-        self.manual_mode_check = QRadioButton("手动处理未确认记录（只读核对后人工确认）")
+        self.manual_mode_check = QRadioButton("手动处理（核对后人工确认）")
         self.manual_mode_check.setObjectName("modeOptionCheck")
         self.manual_mode_check.blockSignals(True)
         self.manual_mode_check.setChecked(not self._saved_auto_resend)
@@ -215,7 +215,7 @@ class InflightPage(QWidget):
         self.table_stack.addWidget(self.table)
         panel.body.addWidget(self.table_stack, 3)
 
-        processed_title = QLabel("已处理 · 人工核对历史")
+        processed_title = QLabel("人工处理历史（双击查看详情）")
         processed_title.setObjectName("mutedLabel")
         panel.body.addWidget(processed_title)
         self.manual_history_table = QTableWidget(0, 7)
@@ -234,9 +234,16 @@ class InflightPage(QWidget):
         panel.body.addWidget(self.manual_history_stack, 2)
 
         # Manual review actions belong inside the manual processing column.
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.setSpacing(SPACE["xs"])
+        actions_box = QWidget()
+        actions_col = QVBoxLayout(actions_box)
+        actions_col.setContentsMargins(0, 0, 0, 0)
+        actions_col.setSpacing(SPACE["xs"])
+        row1 = QHBoxLayout()
+        row1.setContentsMargins(0, 0, 0, 0)
+        row1.setSpacing(SPACE["xs"])
+        row2 = QHBoxLayout()
+        row2.setContentsMargins(0, 0, 0, 0)
+        row2.setSpacing(SPACE["xs"])
         self.detail_button = QPushButton("查看详情")
         self.detail_button.setObjectName("secondaryButton")
         self.detail_button.setEnabled(False)
@@ -261,14 +268,15 @@ class InflightPage(QWidget):
         self.not_sent_button.setObjectName("dangerButton")
         self.not_sent_button.clicked.connect(lambda: self._emit_choice(False))
 
-        buttons.addWidget(self.detail_button)
-        buttons.addWidget(self.auto_button)
-        buttons.addWidget(self.auto_all_button)
-        buttons.addSpacing(SPACE["sm"])
-        buttons.addWidget(self.sent_button)
-        buttons.addWidget(self.not_sent_button)
-        buttons.addStretch(1)
-        panel.body.addLayout(buttons)
+        for btn in (self.detail_button, self.auto_button, self.auto_all_button):
+            row1.addWidget(btn)
+        row1.addStretch(1)
+        for btn in (self.sent_button, self.not_sent_button):
+            row2.addWidget(btn)
+        row2.addStretch(1)
+        actions_col.addLayout(row1)
+        actions_col.addLayout(row2)
+        panel.body.addWidget(actions_box)
         return panel
 
     def _build_auto_panel(self) -> QWidget:
@@ -279,7 +287,7 @@ class InflightPage(QWidget):
         self.history_button.setToolTip("刷新自动处理与人工处理记录")
         self.history_button.clicked.connect(self.reload_records)
         panel.header.addWidget(self.history_button)
-        self.auto_resend_check = QRadioButton("未确认结果按未发送处理，自动重发")
+        self.auto_resend_check = QRadioButton("自动重发（未确认按未发送处理）")
         self.auto_resend_check.setObjectName("modeOptionCheck")
         self.auto_resend_check.blockSignals(True)
         self.auto_resend_check.setChecked(self._saved_auto_resend)

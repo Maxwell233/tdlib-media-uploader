@@ -899,6 +899,33 @@ QPushButton#uploadTabButton:checked {{
 """
 
 
+def _mode_radio_indicator(p: Palette, assets: dict[str, str]) -> str:
+    if assets:
+        return f"""
+QRadioButton#modeOptionCheck::indicator {{
+    width: 16px;
+    height: 16px;
+    border: none;
+    background: transparent;
+    image: url("{assets['radio-unchecked']}");
+}}
+QRadioButton#modeOptionCheck::indicator:checked {{
+    image: url("{assets['radio-checked']}");
+}}"""
+    return f"""
+QRadioButton#modeOptionCheck::indicator {{
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    border: 1px solid {p.border_hover};
+    background-color: {p.bg_input};
+}}
+QRadioButton#modeOptionCheck::indicator:checked {{
+    background-color: {p.accent};
+    border-color: {p.accent};
+}}"""
+
+
 def _combo_indicator(assets: dict[str, str]) -> str:
     if not assets:
         return ""
@@ -1026,17 +1053,7 @@ QCheckBox#modeOptionCheck::indicator {{
     height: 13px;
     border-radius: 4px;
 }}
-QRadioButton#modeOptionCheck::indicator {{
-    width: 13px;
-    height: 13px;
-    border-radius: 7px;
-    border: 1px solid {p.border_hover};
-    background-color: {p.bg_input};
-}}
-QRadioButton#modeOptionCheck::indicator:checked {{
-    border: 3px solid {p.accent};
-    background-color: {p.bg_surface};
-}}
+{_mode_radio_indicator(p, assets)}
 QCheckBox#modeOptionCheck:checked, QRadioButton#modeOptionCheck:checked {{
     background-color: {p.info_bg};
     border: 1px solid {rgba(p.info, 0.35)};
@@ -1510,6 +1527,143 @@ QLabel#saveStatusLabel[status="danger"] {{ color: {p.danger_text}; font-weight: 
 """
 
 
+
+
+def _polish_v262(p: Palette, assets: dict[str, str]) -> str:
+    radio_img = f'image: url("{assets['radio-checked']}");' if assets else ""
+    radio_img_off = f'image: url("{assets['radio-unchecked']}");' if assets else ""
+    return f"""
+/* Clean capsule chips for caption text styles (keeps QCheckBox behaviour) */
+QCheckBox#captionStyleChip {{
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: 13px;
+    padding: 4px 11px;
+    font-size: 13px;
+    color: {p.text_secondary};
+    min-height: 22px;
+}}
+QCheckBox#captionStyleChip::indicator {{
+    width: 0px;
+    height: 0px;
+    border: none;
+    image: none;
+}}
+QCheckBox#captionStyleChip:hover {{
+    border-color: {p.accent};
+    color: {p.text_primary};
+}}
+QCheckBox#captionStyleChip:checked {{
+    background-color: {p.accent_soft};
+    border: 1px solid {p.accent};
+    color: {p.accent_on_surface};
+    font-weight: 600;
+}}
+QCheckBox#captionStyleChip:disabled {{
+    color: {p.text_dim};
+    background-color: {p.bg_inset};
+}}
+
+/* Unconfirmed-upload mode radios */
+QRadioButton#modeOptionCheck {{
+    background-color: {p.bg_surface};
+    border: 1px solid {p.border_subtle};
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    color: {p.text_primary};
+    spacing: 8px;
+}}
+{_mode_radio_indicator(p, assets)}
+QRadioButton#modeOptionCheck:checked {{
+    background-color: {p.info_bg};
+    border: 1px solid {rgba(p.info, 0.35)};
+    color: {p.text_primary};
+}}
+
+/* Settings bottom save bar and navigation dirty dot */
+QFrame#settingsSaveBar {{
+    background-color: {p.bg_card};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QFrame#settingsSaveBar QLabel {{
+    background: transparent;
+}}
+QLabel#previewCaption {{
+    font-size: 12px;
+    font-weight: 600;
+    color: {p.text_muted};
+}}
+QFrame#previewCard {{
+    background-color: {p.bg_inset};
+    border: 1px solid {p.border_subtle};
+    border-radius: {RADIUS['md']}px;
+}}
+QFrame#previewCard QLabel#titlePreviewText {{
+    background: transparent;
+    font-size: 13px;
+    color: {p.text_primary};
+}}
+
+/* Floating upload monitor card */
+QWidget#floatingMonitor {{
+    background-color: transparent;
+    border: none;
+}}
+QWidget#floatingMonitor QLabel {{
+    background: transparent;
+}}
+QWidget#floatingMonitor QLabel#floatingTitle {{
+    font-size: 12px;
+    font-weight: 600;
+    color: {p.text_primary};
+}}
+QWidget#floatingMonitor QLabel#floatingSpeed {{
+    font-size: 15px;
+    font-weight: 700;
+    color: {p.accent_on_surface};
+}}
+QWidget#floatingMonitor QLabel#floatingPercent {{
+    font-size: 14px;
+    font-weight: 700;
+    color: {p.text_primary};
+}}
+QWidget#floatingMonitor QLabel#floatingDetail {{
+    font-size: 12px;
+    color: {p.text_muted};
+}}
+QWidget#floatingMonitor QProgressBar#floatingProgress {{
+    background-color: {p.bg_inset};
+    border: none;
+    border-radius: 3px;
+    max-height: 6px;
+    min-height: 6px;
+}}
+QWidget#floatingMonitor QProgressBar#floatingProgress::chunk {{
+    background-color: {p.accent};
+    border-radius: 3px;
+}}
+QPushButton#floatingChipButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 1px 7px;
+    font-size: 11px;
+    color: {p.text_muted};
+    min-height: 20px;
+}}
+QPushButton#floatingChipButton:hover {{
+    background-color: {p.bg_card_hover};
+    color: {p.text_primary};
+}}
+QWidget#floatingMonitor QLabel#floatingSpeed {{
+    font-size: 14px;
+}}
+"""
+
+
+
 def build_stylesheet(palette: Palette | str = THEME) -> str:
     """Generate the complete Qt stylesheet for the given palette."""
     if isinstance(palette, str):
@@ -1528,6 +1682,7 @@ def build_stylesheet(palette: Palette | str = THEME) -> str:
             _feedback(palette),
             _chrome(palette),
             _semantics(palette),
+            _polish_v262(palette, assets),
         )
     )
 

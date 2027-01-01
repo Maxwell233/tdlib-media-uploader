@@ -71,7 +71,7 @@ class ScanScopeBar(QWidget):
         self.mode_combo.setObjectName("scanScopeMode")
         for key, text in SCAN_MODES:
             self.mode_combo.addItem(text, key)
-        self.mode_combo.setFixedWidth(136)
+        self._fit_combo_width(self.mode_combo, ("全部扫描", "按时间范围", "按数量"))
         self.mode_combo.setToolTip("全部扫描：读取整个聊天历史；按时间范围：只读取指定日期；按数量：读取最近的若干条或若干组")
         self.mode_combo.currentIndexChanged.connect(self._on_changed)
 
@@ -79,7 +79,7 @@ class ScanScopeBar(QWidget):
         self.unit_combo.setObjectName("scanScopeUnit")
         for key, text in SCAN_UNITS:
             self.unit_combo.addItem(text, key)
-        self.unit_combo.setFixedWidth(136)
+        self._fit_combo_width(self.unit_combo, ("按单条消息", "按组"))
         self.unit_combo.setToolTip("按单条消息计数，或按媒体组/目录分组计数（可设置条数）")
         self.unit_combo.currentIndexChanged.connect(self._on_changed)
 
@@ -107,6 +107,11 @@ class ScanScopeBar(QWidget):
         layout.addWidget(self.end_date)
         layout.addStretch(1)
         self._sync_visibility()
+
+    @staticmethod
+    def _fit_combo_width(combo: QComboBox, labels: tuple[str, ...]) -> None:
+        widest = max(combo.fontMetrics().horizontalAdvance(text) for text in labels)
+        combo.setFixedWidth(max(112, widest + 36))
 
     def _on_changed(self, *_args):
         if self._updating:
