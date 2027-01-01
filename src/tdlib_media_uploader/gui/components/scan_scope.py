@@ -65,6 +65,7 @@ class ScanScopeBar(QWidget):
 
         self.scope_label = QLabel(label)
         self.scope_label.setObjectName("mutedLabel")
+        self.scope_label.setFixedWidth(80)
         self.scope_label.setToolTip("控制从 Telegram 聊天历史读取的范围")
 
         self.mode_combo = QComboBox()
@@ -86,6 +87,7 @@ class ScanScopeBar(QWidget):
         self.count_spin = PresetLimitCombo(20, _MAX_COUNT)
         self.count_spin.setObjectName("scanScopeCount")
         self.count_spin.setAccessibleName("扫描数量")
+        self.count_spin.setFixedWidth(108)
         self.count_spin.valueChanged.connect(self._on_changed)
 
         today = QDate.currentDate()
@@ -110,8 +112,12 @@ class ScanScopeBar(QWidget):
 
     @staticmethod
     def _fit_combo_width(combo: QComboBox, labels: tuple[str, ...]) -> None:
+        combo.ensurePolished()
         widest = max(combo.fontMetrics().horizontalAdvance(text) for text in labels)
-        combo.setFixedWidth(max(112, widest + 36))
+        # Measure actual QSS padding + drop-down chrome instead of assuming 36px
+        # (default QSS chrome is ~69px wide and clipped option text at +36).
+        chrome = max(36, combo.sizeHint().width() - widest)
+        combo.setFixedWidth(max(116, widest + chrome + 6))
 
     def _on_changed(self, *_args):
         if self._updating:

@@ -556,7 +556,9 @@ def test_extreme_desktop_bounds_and_workspace_scroll(window, qt_app, desktop):
     window.sidebar.setCurrentRow(window.sidebar_rows["video"])
     qt_app.processEvents()
     assert desktop.contains(window.frameGeometry())
-    assert window.workspace_scroll.horizontalScrollBar().maximum() > 0
+    # Workspace never scrolls horizontally (keeps text sidebar and left labels in place).
+    assert window.workspace_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert window.workspace_scroll.horizontalScrollBar().maximum() == 0
     assert window.workspace_scroll.verticalScrollBar().maximum() > 0
     button = window.video_page.start_button
     window.workspace_scroll.ensureWidgetVisible(button, 0, 0)
@@ -638,7 +640,7 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
             # Fractional native DPI can round a logical edge by one pixel.
             assert window.width() == pytest.approx(window.minimumWidth(), abs=1)
             assert window.height() == pytest.approx(window.minimumHeight(), abs=1)
-            assert window.nav_sidebar.is_collapsed()
+            assert not window.nav_sidebar.is_collapsed()
             if row == window.sidebar_rows["upload"]:
                 button = page.start_button
                 assert button.isEnabled() and button.isVisibleTo(window)

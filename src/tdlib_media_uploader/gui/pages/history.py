@@ -80,9 +80,9 @@ class HistoryPage(QWidget):
         metrics_layout = QHBoxLayout()
         metrics_layout.setContentsMargins(0, 0, 0, 0)
         metrics_layout.setSpacing(SPACE["sm"])
-        self.total_runs_card = StatCard("历史任务数", "0 次", "最近 100 条记录", icon_name="task")
-        self.total_files_card = StatCard("已上传文件数", "0 个", "本次新增确认合计", icon_name="image")
-        self.total_bytes_card = StatCard("已确认源文件大小", "0 B", "仅统计有确认数据的记录", icon_name="database")
+        self.total_runs_card = StatCard("历史任务数", "0 次", "最近 100 条记录", icon_name="task", compact=True)
+        self.total_files_card = StatCard("已上传文件数", "0 个", "本次新增确认合计", icon_name="image", compact=True)
+        self.total_bytes_card = StatCard("已确认源文件大小", "0 B", "仅统计有确认数据的记录", icon_name="database", compact=True)
         for card in (self.total_runs_card, self.total_files_card, self.total_bytes_card):
             metrics_layout.addWidget(card, 1)
         layout.addLayout(metrics_layout)

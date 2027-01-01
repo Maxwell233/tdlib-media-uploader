@@ -1,5 +1,14 @@
 # 更新记录
 
+## 2.5.63-workbuddy
+
+- `telegram_target_editor.py`：`QFormLayout` 改 4 列 `QGridLayout` 两列并排（0/1/2/3 列），`target_mode` 宽 128~200、三个输入框 min 164 / max 280，`_update_visibility` 同步切换 label/field 显隐。
+- `cards.py`：`StatCard` 增加 `compact: bool = False` 参数（紧凑边距 12/9、spacing 3、`value_label` property `compact="true"`、副标题不换行）；`history.py` 三卡传 `compact=True`；`theme.py` `_polish_v263` 增加 `QLabel#statValue[compact="true"]` 19px 样式与 `scanScopeMode/Unit/Count` 下拉内边距收窄规则。
+- `main_window.py`：`_sync_sidebar_density` 改为始终 `nav_sidebar.set_collapsed(False)`；`workspace_scroll` 横向 `ScrollBarAlwaysOff`；`stack` 水平 sizePolicy 改 `Ignored` 防外层撑宽。`home.py` `task_metrics` 分隔符改 `" · "` 避免窄宽溢出。
+- `scan_scope.py`：`_fit_combo_width` 先 `ensurePolished()` 再按 `sizeHint().width() - widest` 实测 QSS chrome 计算固定宽（`max(116, widest + chrome + 6)`），`scope_label` 固定 80、`count_spin` 固定 108。
+- `message_manager.py`：`source_lbl` 宽 80，`source_name_label` 改 `Expanding` + `addWidget(..., 1)`、minW 80，移除 `source_row` 末尾多余 `addStretch`；`scan_bar` 移到独立 `scope_row`，`extract_button`/`options_toggle` 留在 `self.scan_row` 左对齐（保持 `scan_row` 索引顺序与按钮同排断言）。
+- 测试：新增 `tests/test_ui_polish_v2563.py`；`test_ui_refresh_regressions.py` 侧栏折叠与工作区横向滚动断言同步更新；版本同步 `2.5.63-workbuddy`。
+
 ## 2.5.62-workbuddy
 
 - 防横向截断：10 个设置子面板与 `upload.py` 的 `QScrollArea` 统一 `setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)`；`message_manager.py` 将 `scan_status` 移到独立状态行；`scan_scope.py` 下拉宽度按 `fontMetrics` 计算；`main_window.py` `stack.setMinimumWidth(0)`；`environment_license_panel.py` `repo_link.setWordWrap(True)`。

@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QWidget,
@@ -365,6 +366,7 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
         self.workspace_scroll = QScrollArea()
         self.workspace_scroll.setWidgetResizable(True)
+        self.workspace_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.workspace_scroll.setWidget(central)
         self.setCentralWidget(self.workspace_scroll)
 
@@ -376,6 +378,7 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.stack.setMinimumWidth(0)
+        self.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.home = HomePage()
         self.video_page = VideoPage(preferences=prefs)
         self.image_page = ImagePage(preferences=prefs)
@@ -539,8 +542,8 @@ class MainWindow(QMainWindow):
         self.nav_sidebar.set_badge("inflight", count, tone="danger")
 
     def _sync_sidebar_density(self, width=None):
-        """Collapse the sidebar to an icon rail when the window gets narrow."""
-        self.nav_sidebar.set_collapsed((self.width() if width is None else width) < 1020)
+        """Keep text labels in the sidebar; never auto-collapse to an icon-only rail."""
+        self.nav_sidebar.set_collapsed(False)
 
     def showEvent(self, event):
         super().showEvent(event)

@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFormLayout,
+    QGridLayout,
+    QLabel,
     QLineEdit,
+    QSizePolicy,
     QWidget,
 )
 
@@ -28,26 +30,52 @@ class TelegramTargetEditor(QWidget):
         self._initial_state: dict[str, str | int] = {}
         self._dirty = False
 
-        form = QFormLayout(self)
-        self.form = form
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setSpacing(10)
+        grid = QGridLayout(self)
+        self.grid = grid
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+
+        self.mode_label = QLabel("目标类型")
+        self.group_id_label = QLabel("群组 Chat ID")
+        self.channel_id_label = QLabel("频道 Chat ID")
+        self.topic_label = QLabel("话题 Topic ID")
+        self.mode_label.setContentsMargins(0, 0, 4, 0)
+        self.group_id_label.setContentsMargins(0, 0, 4, 0)
+        self.channel_id_label.setContentsMargins(0, 0, 4, 0)
+        self.topic_label.setContentsMargins(20, 0, 4, 0)
 
         self.target_mode = QComboBox()
         self.target_mode.addItem("群组话题", "forum_topic")
         self.target_mode.addItem("频道", "channel")
-        form.addRow("目标类型", self.target_mode)
+        self.target_mode.setMinimumWidth(128)
+        self.target_mode.setMaximumWidth(200)
 
         self.chat_id = QLineEdit()
         self.chat_id.setPlaceholderText("例如 -1001234567890")
         self.channel_chat_id = QLineEdit()
         self.channel_chat_id.setPlaceholderText("例如 -1001234567890")
         self.topic_id = QLineEdit()
-        self.topic_id.setPlaceholderText("例如 1 或 42；来源选普通群组时可留空")
+        self.topic_id.setPlaceholderText("例如 1 或 42")
 
-        form.addRow("群组 Chat ID", self.chat_id)
-        form.addRow("频道 Chat ID", self.channel_chat_id)
-        form.addRow("话题 Topic ID", self.topic_id)
+        for field in (self.chat_id, self.channel_chat_id, self.topic_id):
+            field.setMinimumWidth(164)
+            field.setMaximumWidth(280)
+            field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        # Two compact side-by-side label/field pairs (4 columns, no spacer column).
+        grid.addWidget(self.mode_label, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.target_mode, 0, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.topic_label, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.topic_id, 0, 3, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        grid.addWidget(self.group_id_label, 1, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.channel_id_label, 1, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.chat_id, 1, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(self.channel_chat_id, 1, 1, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
 
         self.target_mode.currentIndexChanged.connect(self._on_field_changed)
         self.chat_id.textChanged.connect(self._on_field_changed)
@@ -87,15 +115,15 @@ class TelegramTargetEditor(QWidget):
 
     def _update_visibility(self):
         channel = self.target_mode.currentData() == "channel"
-        for field, visible in (
+        for widget, visible in (
             (self.chat_id, not channel),
-            (self.channel_chat_id, channel),
+            (self.group_id_label, not channel),
             (self.topic_id, not channel),
+            (self.topic_label, not channel),
+            (self.channel_chat_id, channel),
+            (self.channel_id_label, channel),
         ):
-            field.setVisible(visible)
-            label = self.form.labelForField(field)
-            if label is not None:
-                label.setVisible(visible)
+            widget.setVisible(visible)
 
     def _on_field_changed(self):
         self._update_visibility()

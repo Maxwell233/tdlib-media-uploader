@@ -1529,6 +1529,23 @@ QLabel#saveStatusLabel[status="danger"] {{ color: {p.danger_text}; font-weight: 
 
 
 
+def _polish_v263(p: Palette, assets: dict[str, str]) -> str:
+    del assets
+    return f"""
+QLabel#statValue[compact="true"] {{
+    font-size: 19px;
+    font-weight: 700;
+}}
+QComboBox#scanScopeMode, QComboBox#scanScopeUnit, QComboBox#scanScopeCount {{
+    padding-left: 8px;
+    padding-right: 24px;
+}}
+QComboBox#scanScopeMode::drop-down, QComboBox#scanScopeUnit::drop-down, QComboBox#scanScopeCount::drop-down {{
+    width: 20px;
+}}
+"""
+
+
 def _polish_v262(p: Palette, assets: dict[str, str]) -> str:
     radio_img = f'image: url("{assets['radio-checked']}");' if assets else ""
     radio_img_off = f'image: url("{assets['radio-unchecked']}");' if assets else ""
@@ -1683,6 +1700,7 @@ def build_stylesheet(palette: Palette | str = THEME) -> str:
             _chrome(palette),
             _semantics(palette),
             _polish_v262(palette, assets),
+            _polish_v263(palette, assets),
         )
     )
 

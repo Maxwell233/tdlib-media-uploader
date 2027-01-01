@@ -177,7 +177,7 @@ class MessageManagerPage(QWidget):
         source_row.setSpacing(SPACE["xs"])
         source_lbl = QLabel("频道/超级群")
         source_lbl.setObjectName("mutedLabel")
-        source_lbl.setFixedWidth(92)
+        source_lbl.setFixedWidth(80)
         # Hidden combo keeps the two sub-pages and the shared card in sync,
         # while the visible card mirrors the upload page's target presentation.
         self.source_combo = QComboBox()
@@ -186,8 +186,8 @@ class MessageManagerPage(QWidget):
         self.source_name_label = ElidedLabel("未选择来源")
         self.source_name_label.setObjectName("sectionTitle")
         self.source_name_label.setContentsMargins(0, 0, 0, 0)
-        self.source_name_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        self.source_name_label.setMinimumWidth(120)
+        self.source_name_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.source_name_label.setMinimumWidth(80)
         self.source_ids_label = QLabel()
         self.source_ids_label.setObjectName("mutedLabel")
         self.source_ids_label.hide()
@@ -198,9 +198,8 @@ class MessageManagerPage(QWidget):
         self.pick_source_button.setToolTip("与上传目标相同的选择方式：在线搜索、常用/最近目标或手动填写 ID")
         self.pick_source_button.clicked.connect(self._shared_pick_clicked)
         source_row.addWidget(source_lbl)
-        source_row.addWidget(self.source_name_label)
+        source_row.addWidget(self.source_name_label, 1)
         source_row.addWidget(self.source_ids_label)
-        source_row.addStretch(1)
         source_row.addWidget(self.pick_source_button)
         scan_card.body.addLayout(source_row)
 
@@ -220,12 +219,20 @@ class MessageManagerPage(QWidget):
         self.options_toggle.setToolTip("打开「设置」中对应栏目的默认参数（目录 / 标题 / 下载 / 转发）")
         self.scan_status = ElidedLabel("选择来源与扫描范围后，提取分组与链接")
         self.scan_status.setObjectName("mutedLabel")
+        # Scan bar gets its own row so neither the dropdowns nor the action
+        # buttons are squeezed when the sidebar keeps its text at narrow widths.
+        scope_row = QHBoxLayout()
+        scope_row.setContentsMargins(0, 0, 0, 0)
+        scope_row.setSpacing(SPACE["xs"])
+        scope_row.addWidget(self.scan_bar, 1)
+        scan_card.body.addLayout(scope_row)
+
         scan_row = QHBoxLayout()
         scan_row.setContentsMargins(0, 0, 0, 0)
         scan_row.setSpacing(SPACE["xs"])
-        scan_row.addWidget(self.scan_bar, 1)
         scan_row.addWidget(self.extract_button)
         scan_row.addWidget(self.options_toggle)
+        scan_row.addStretch(1)
         self.scan_row = scan_row
         scan_card.body.addLayout(scan_row)
         status_row = QHBoxLayout()

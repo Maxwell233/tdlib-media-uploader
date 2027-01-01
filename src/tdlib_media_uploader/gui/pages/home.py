@@ -389,7 +389,7 @@ class HomePage(QWidget):
             parts.append(speed)
         if eta:
             parts.append(f"剩余 {eta}")
-        self.task_metrics.setText("   ·   ".join(parts))
+        self.task_metrics.setText(" · ".join(parts))
         self.task_card.set_subtitle("正在向 Telegram 发送媒体")
         if total > 0:
             self.task_progress.setValue(int(round(max(0.0, min(1.0, current / total)) * 1000)))

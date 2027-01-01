@@ -55,17 +55,23 @@ class StatCard(QFrame):
         clickable: bool = False,
         icon_name: str = "",
         value_object_name: str = "statValue",
+        compact: bool = False,
         parent=None,
     ):
         super().__init__(parent)
         self.setObjectName("statCard")
+        self.compact = bool(compact)
         content = QWidget() if clickable else self
         if clickable:
             content.setObjectName("cardContent")
 
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["md"], 14, SPACE["md"], 14)
-        layout.setSpacing(5)
+        if compact:
+            layout.setContentsMargins(SPACE["sm"] + 2, 9, SPACE["sm"] + 2, 9)
+            layout.setSpacing(3)
+        else:
+            layout.setContentsMargins(SPACE["md"], 14, SPACE["md"], 14)
+            layout.setSpacing(5)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
@@ -81,11 +87,13 @@ class StatCard(QFrame):
 
         self.value_label = ElidedLabel(value) if value_object_name == "statusValue" else QLabel(value)
         self.value_label.setObjectName(value_object_name)
+        if compact:
+            self.value_label.setProperty("compact", "true")
         layout.addWidget(self.value_label)
 
         self.subtitle_label = QLabel(subtitle, content)
         self.subtitle_label.setObjectName("mutedLabel")
-        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setWordWrap(not compact)
         self.subtitle_label.setVisible(bool(subtitle))
         layout.addWidget(self.subtitle_label)
         self._button = _CardButton(self, content, title) if clickable else None
