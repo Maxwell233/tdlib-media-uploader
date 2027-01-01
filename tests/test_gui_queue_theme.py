@@ -502,6 +502,7 @@ def test_review_controls_follow_manual_reconciliation_and_skip_history(window, m
     assert win.sidebar.currentRow() == win.sidebar_rows["inflight"]
 
     win.inflight_page.reconciliation_requested.emit(record, False)
+    pump(lambda: getattr(win, "_manual_reconcile_worker", None) is None and store.tasks[0].status is TaskStatus.INTERRUPTED)
     pump(lambda: not win.queue.recovery_busy)
     assert store.tasks[0].status is TaskStatus.INTERRUPTED
     assert store.paused and win.worker is None

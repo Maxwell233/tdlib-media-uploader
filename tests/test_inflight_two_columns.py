@@ -6,7 +6,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QStackedWidget,
+    QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QRadioButton, QStackedWidget,
 )
 
 from tdlib_media_uploader.core.upload_journal import InflightJournal
@@ -83,7 +83,7 @@ def test_two_cards_are_mutually_exclusive_and_actions_live_in_manual_card(qt_app
         if frame.objectName() == "surfaceCard"
         and any(label.text() == "手动处理记录" for label in frame.findChildren(QLabel))
     )
-    assert page.manual_mode_check in panel.findChildren(QCheckBox)
+    assert page.manual_mode_check in panel.findChildren(QRadioButton)
     for button in (
         page.refresh_button, page.detail_button, page.auto_button,
         page.auto_all_button, page.sent_button, page.not_sent_button,
@@ -151,3 +151,47 @@ def test_auto_history_double_click_shows_details(qt_app, tmp_path, monkeypatch):
     assert "已处理" in captured["text"]
     assert "001.mp4 等 4 个文件" in captured["text"]
     assert "第 1 次" in captured["text"]
+
+
+def test_history_status_prefers_resolved_flag_over_hardcoded_or_legacy(qt_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(ar, "state_path", lambda: tmp_path / "auto.json")
+    monkeypatch.setattr(mr, "state_path", lambda: tmp_path / "manual.json")
+    monkeypatch.setattr(InflightJournal, "list_unresolved", lambda self, **_kw: [])
+    mr.append_history({
+        "kind": "video", "album": "a.mp4", "action": "允许重新上传", "resolved": False,
+    })
+    mr.append_history({
+        "kind": "video", "album": "b.mp4", "action": "标记为已发送", "resolved": True,
+    })
+    ar.append_history({
+        "kind": "video", "album": "c.mp4", "action": "已结案，需重新扫描后重传", "resolved": False,
+    })
+
+    page = InflightPage(load_on_init=False)
+    page.reload_records()
+    assert page.manual_history_table.rowCount() == 2
+    assert page.manual_history_table.item(0, 0).text() == "已处理"
+    assert page.manual_history_table.item(1, 0).text() == "未处理"
+    assert page.manual_history_table.item(1, 0).background().color() == QColor(THEME.warning_bg)
+    assert "未处理 1 · 已处理 1" in page.manual_summary.text()
+
+    assert page.auto_history_table.rowCount() == 1
+    assert page.auto_history_table.item(0, 0).text() == "未处理"
+    assert page.auto_history_table.item(0, 0).background().color() == QColor(THEME.warning_bg)
+
+
+def test_version_label_and_window_title_share_one_formatter(qt_app):
+    from tdlib_media_uploader.config.paths import (
+        format_version_label, format_window_title, read_version,
+    )
+    from tdlib_media_uploader.gui.components.sidebar import NavigationSidebar
+    from tdlib_media_uploader.gui.main_window import MainWindow
+
+    assert format_version_label("2.5.61-workbuddy") == "WorkBuddy版 v2.5.61"
+    assert format_version_label("2.5.0-enhanced") == "增强版 v2.5"
+    assert format_version_label("2.1.2-enhanced") == "增强版 v2.1.2"
+    assert format_window_title("2.5.61-workbuddy") == "TDLib Media Uploader · WorkBuddy版 v2.5.61"
+    assert format_window_title("2.5.0-enhanced") == "TDLib Media Uploader · 增强版 v2.5"
+
+    nav = NavigationSidebar(version=read_version())
+    assert nav.version_label.text() == format_version_label(read_version())

@@ -94,6 +94,34 @@ def read_version(default: str = "0.0.0") -> str:
     return value or str(default)
 
 
+
+def format_version_label(version: str) -> str:
+    """Format a version for display (e.g. ``WorkBuddy版 v2.5.61`` / ``增强版 v2.5``).
+
+    Single source of truth for sidebar labels and window titles so new releases
+    never require editing multiple hard-coded version maps.
+    """
+    raw = str(version or "").strip()
+    brand = None
+    number = raw
+    if raw.endswith("-workbuddy"):
+        brand, number = "WorkBuddy版", raw[: -len("-workbuddy")]
+    elif raw.endswith("-enhanced"):
+        brand, number = "增强版", raw[: -len("-enhanced")]
+    parts = number.split(".")
+    if len(parts) == 3 and parts[2] == "0" and all(part.isdigit() for part in parts):
+        number = f"{parts[0]}.{parts[1]}"
+    return f"{brand} v{number}" if brand else f"v{number}"
+
+
+def format_window_title(version: str) -> str:
+    """Full main-window title for a ``VERSION`` string."""
+    raw = str(version or "").strip()
+    if raw.endswith("-workbuddy") or raw.endswith("-enhanced"):
+        return f"TDLib Media Uploader · {format_version_label(raw)}"
+    return f"TDLib Media Uploader · V{raw} · Maximum 2026"
+
+
 def ensure_data_dirs() -> Path:
     """Create the standard writable directories and return ``DATA_DIR``."""
 

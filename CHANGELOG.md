@@ -1,5 +1,13 @@
 # 更新记录
 
+## 2.5.61-workbuddy
+
+- B 组转发防重复：`telegram/message_forward.py` 新增 `ForwardResult.uncertain` / `partial_albums`，`_is_uncertain_submit_error` 区分「提交结果未确认」（超时、断连、5xx 等）与确定性业务错误；删除非 Album 超时逐条重发；未确认批次与部分送达 Album 的已发源 ID 写入 `done_ids` / `on_batch_done`；`gui/main_window.py` `_forward_finished` 检测未确认或部分 Album 时取消自动关窗并弹出防重复指引。
+- A 组自动重发与结案：新增 `upload/history_store.py`（per-path `RLock` + `mutate_json` / `SKIP_WRITE`）、`upload/resend_service.py`（Qt-free `settle_auto_resend_records`、`AutoResendBatch`）、`gui/review_worker.py`（`ReviewTaskWorker`）；`upload/auto_resend.py` 增加 `refund_attempt` 与 `normalize_root` 规范化；`main_window.py` `_reconcile_inflight` / `_auto_resend_unresolved` 后台执行（保留 `_run_sync=True` 测试入口），`_apply_auto_resend_outcomes` 一次性批量 `queue.refresh_reviews`；`upload/queue_store.py` `_review_updates` 支持记录列表并批量匹配 `NEEDS_REVIEW` 任务。
+- C 组状态与限流：`gui/pages/inflight.py` 历史状态优先读 `resolved`（人工缺省 True、自动回退关键词），手动/自动「未处理」计数合并，`_item_paths` / `_summary` / `_source_text` / `_target_text` 委托 `resend_service`；二选一改为 `QRadioButton` 并在 `gui/theme.py` 增加 `QRadioButton#modeOptionCheck` 样式；`telegram/rate_limit.py` 增加 `_OTHER_WRITE_TYPES` 文案分支、`RequestPacer` 加 `RLock` 与 `interval` property、`call_paced` 的 `extra_wait` 仅首次附加。
+- D 组去冗余与目录清理：`config/paths.py` 新增 `format_version_label` / `format_window_title`，`gui/main_window.py` `_window_title` 与 `gui/components/sidebar.py` `version_label` 统一调用（移除两份硬编码映射）；`source-release/make_source_zip.py` 改为读取 `VERSION`；225 个旧构建目录移至仓库外 `archive-tdlib-builds/`，7 个根目录临时截图同步归档。
+- 测试：更新 `tests/test_message_forward.py`、`tests/test_auto_resend.py`、`tests/test_audit_regressions.py`、`tests/test_inflight_two_columns.py`、`tests/test_forward_pacing_unified.py`，覆盖部分 Album 续转不重复不拆组、超时绝不逐条重发、失败退回预算、需重扫标黄、批量恢复匹配、resolved 优先、extra_wait 单次与编辑类限流文案；版本同步 `2.5.61-workbuddy`。
+
 ## 2.5.60-workbuddy
 
 - 核对页两栏改为等宽（1:1）并调换位置：左「自动处理记录」、右「手动处理记录」。

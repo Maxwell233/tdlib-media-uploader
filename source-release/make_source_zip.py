@@ -3,9 +3,10 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
+version = (root / "VERSION").read_text(encoding="utf-8").strip()
 out_dir = root / "source-release"
-out = out_dir / "TDLib.Media.Uploader-v2.5.60-workbuddy-source.zip"
-inner = "TDLib.Media.Uploader-v2.5.60-workbuddy-src"
+out = out_dir / f"TDLib.Media.Uploader-v{version}-source.zip"
+inner = f"TDLib.Media.Uploader-v{version}-src"
 
 dirs = ["src", "tests", "assets", "resources", "packaging", ".github"]
 files = [
@@ -19,7 +20,7 @@ files = [
 skip_parts = {"__pycache__", ".pytest_cache", ".git", ".venv", "data", "build", "dist"}
 skip_suffix = (".pyc", ".pyo", ".exe", ".dll", ".so", ".dylib", ".db", ".log")
 
-guide = """TDLib Media Uploader v2.5.60-workbuddy 源码包 - 给朋友的运行说明
+guide = f"""TDLib Media Uploader v{version} 源码包 - 给朋友的运行说明
 ================================================================
 
 一、这个包里有什么
@@ -32,7 +33,7 @@ guide = """TDLib Media Uploader v2.5.60-workbuddy 源码包 - 给朋友的运行
 
 二、只想用软件（推荐给普通朋友）
 不需要源码。直接拿发布包：
-  TDLib.Media.Uploader-v2.5.60-workbuddy-windows-x64.zip
+  TDLib.Media.Uploader-v{version}-windows-x64.zip
 解压到任意可写目录，运行「TDLib Media Uploader.exe」即可，首次启动在设置里
 填写自己的 Telegram API ID / API Hash 并登录（https://my.telegram.org/）。
 
@@ -46,7 +47,7 @@ guide = """TDLib Media Uploader v2.5.60-workbuddy 源码包 - 给朋友的运行
      set PYTHONPATH=src && .venv\\Scripts\\python.exe -m tdlib_media_uploader
    Git Bash 下可用：PYTHONPATH=src .venv/Scripts/python.exe -m tdlib_media_uploader
 4. 自检 / 跑测试：
-     PYTHONPATH=src .venv/Scripts/python.exe -c "from tdlib_media_uploader.core.self_test import run_self_test; print(run_self_test())"
+     PYTHONPATH=src .venv/Scripts/python.exe -c "from tdlib_media_uploader.gui.application import run_self_test; raise SystemExit(run_self_test())"
      PYTHONPATH=src .venv/Scripts/python.exe -m pytest -q
 5. 自行打包 exe：
      .venv/Scripts/python.exe -m pip install -r requirements-build-lock.txt

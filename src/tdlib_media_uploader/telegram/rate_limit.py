@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 import time as _time
 from typing import Any, Callable
 
@@ -32,10 +33,19 @@ _FORWARD_WRITE_TYPES = frozenset({
     "forwardMessages", "sendMessageAlbum", "sendMessage", "sendMediaGroup",
 })
 
+# Non-scan, non-forwarding write operations (caption edits, message deletion):
+# they must not be described as "自动续扫" in progress messages.
+_OTHER_WRITE_TYPES = frozenset({
+    "editMessageCaption", "editMessageText", "editMessageMedia",
+    "deleteMessages", "setChatTitle", "pinChatMessage", "unpinChatMessage",
+})
+
 
 def _activity(query_type: str) -> str:
     if query_type in _FORWARD_WRITE_TYPES:
         return "forward"
+    if query_type in _OTHER_WRITE_TYPES:
+        return "write"
     return "scan"
 
 _RATE_TEXT = re.compile(
@@ -118,11 +128,22 @@ def wait_for_rate_limit(
 
 
 class RequestPacer:
-    """Enforce a minimum interval between consecutive TDLib requests."""
+    """Enforce a minimum interval between consecutive TDLib requests (thread-safe)."""
 
     def __init__(self, interval: float = 0.0):
-        self.interval = max(0.0, float(interval))
+        self._lock = threading.RLock()
+        self._interval = max(0.0, float(interval))
         self._next_at = 0.0
+
+    @property
+    def interval(self) -> float:
+        with self._lock:
+            return self._interval
+
+    @interval.setter
+    def interval(self, value: float) -> None:
+        with self._lock:
+            self._interval = max(0.0, float(value))
 
     def wait(
         self, *, cancelled: Callable[[], bool] | None = None,
@@ -134,18 +155,19 @@ class RequestPacer:
         persistent interval (so a heavier Album batch does not permanently
         slow down subsequent single-message batches).
         """
-        interval = max(0.0, float(self.interval))
         extra = max(0.0, float(extra))
-        if interval <= 0 and extra <= 0:
-            return
-        now = _time.monotonic()
-        deadline = max(now, self._next_at) + extra
-        while deadline > now:
-            if cancelled is not None and cancelled():
+        with self._lock:
+            interval = max(0.0, float(self._interval))
+            if interval <= 0 and extra <= 0:
                 return
-            _time.sleep(min(0.05, max(0.0, deadline - now)))
             now = _time.monotonic()
-        self._next_at = _time.monotonic() + interval
+            deadline = max(now, self._next_at) + extra
+            while deadline > now:
+                if cancelled is not None and cancelled():
+                    return
+                _time.sleep(min(0.05, max(0.0, deadline - now)))
+                now = _time.monotonic()
+            self._next_at = _time.monotonic() + interval
 
 
 def call_paced(
@@ -177,12 +199,16 @@ def call_paced(
     max_timeout_retries = max(0, int(timeout_retries))
     query_type = str(query.get("@type") or "")
     activity = _activity(query_type)
+    extra_pending = max(0.0, float(extra_wait))
     while True:
         if cancelled is not None and cancelled():
             raise _cancel("已取消")
         if pacer is not None:
-            if extra_wait > 0:
-                pacer.wait(cancelled=cancelled, extra=extra_wait)
+            # One-off extra_wait belongs to the logical call, not each retry
+            # after a flood wait: apply it once, never compound it per retry.
+            if extra_pending > 0:
+                pacer.wait(cancelled=cancelled, extra=extra_pending)
+                extra_pending = 0.0
             else:
                 pacer.wait(cancelled=cancelled)
         try:
@@ -213,7 +239,7 @@ def call_paced(
                 raise error from exc
             stable_requests = 0
             if progress is not None:
-                resume = "自动继续转发" if activity == "forward" else "自动续扫"
+                resume = {"forward": "自动继续转发", "write": "自动继续操作"}.get(activity, "自动续扫")
                 progress(f"Telegram 限流，等待 {math.ceil(wait)} 秒后{resume}（可随时取消）…")
             if not wait_for_rate_limit(
                 wait, cancelled=cancelled, progress=progress, max_wait=max_wait,
@@ -233,6 +259,8 @@ def call_paced(
                 if progress is not None:
                     if activity == "forward":
                         progress(f"已自动放缓转发节奏至 {pacer.interval:.1f} 秒/批")
+                    elif activity == "write":
+                        progress(f"已自动放缓请求节奏至 {pacer.interval:.1f} 秒/次")
                     else:
                         progress(f"已自动放缓请求节奏至 {pacer.interval:.1f} 秒/次继续扫描")
         else:

@@ -1081,7 +1081,7 @@ def test_reconciliation_persistence_failure_does_not_update_gui_completion(
             raise OSError("sqlite write failure")
 
     monkeypatch.setattr(reconciliation, "ReconciliationService", _FailingService)
-    win._reconcile_inflight(record, True)
+    win._reconcile_inflight(record, True, _run_sync=True)
 
     assert warnings and "人工处理未完成" in warnings[0][0]
     assert page.result["completed_paths"] == []

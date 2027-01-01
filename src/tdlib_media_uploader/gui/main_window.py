@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 from ..config.paths import (
     RESOURCE_DIR, DATA_DIR,
-    read_version, ensure_data_dirs,
+    format_window_title, read_version, ensure_data_dirs,
 )
 from .instance_lock import InstanceLock
 from .application import run_self_test
@@ -348,153 +348,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _window_title() -> str:
-        if APP_VERSION == "2.5.51-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.51"
-        if APP_VERSION == "2.5.60-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.60"
-        if APP_VERSION == "2.5.59-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.59"
-        if APP_VERSION == "2.5.56-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.56"
-        if APP_VERSION == "2.5.54-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.54"
-        if APP_VERSION == "2.5.52-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.52"
-        if APP_VERSION == "2.5.50-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.50"
-        if APP_VERSION == "2.5.49-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.49"
-        if APP_VERSION == "2.5.48-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.48"
-        if APP_VERSION == "2.5.47-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.47"
-        if APP_VERSION == "2.5.46-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.46"
-        if APP_VERSION == "2.5.45-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.45"
-        if APP_VERSION == "2.5.44-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.44"
-        if APP_VERSION == "2.5.40-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.40"
-        if APP_VERSION == "2.5.39-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.39"
-        if APP_VERSION == "2.5.38-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.38"
-        if APP_VERSION == "2.5.35-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.35"
-        if APP_VERSION == "2.5.33-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.33"
-        if APP_VERSION == "2.5.32-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.32"
-        if APP_VERSION == "2.5.31-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.31"
-        if APP_VERSION == "2.5.29-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.29"
-        if APP_VERSION == "2.5.27-workbuddy":
-            return "TDLib Media Uploader · WorkBuddy版 v2.5.27"
-        if APP_VERSION == "2.5.26-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.26"
-        if APP_VERSION == "2.5.25-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.25"
-        if APP_VERSION == "2.5.23-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.23"
-        if APP_VERSION == "2.5.22-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.22"
-        if APP_VERSION == "2.5.20-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.20"
-        if APP_VERSION == "2.5.19-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.19"
-        if APP_VERSION == "2.5.14-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.14"
-        if APP_VERSION == "2.5.12-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.12"
-        if APP_VERSION == "2.5.11-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.11"
-        if APP_VERSION == "2.5.9-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.9"
-        if APP_VERSION == "2.5.8-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.8"
-        if APP_VERSION == "2.5.7-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.7"
-        if APP_VERSION == "2.5.5-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.5"
-        if APP_VERSION == "2.5.4-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.4"
-        if APP_VERSION == "2.5.3-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.3"
-        if APP_VERSION == "2.5.2-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.2"
-        if APP_VERSION == "2.5.1-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5.1"
-        if APP_VERSION == "2.5.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.5"
-        if APP_VERSION == "2.4.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.4"
-        if APP_VERSION == "2.3.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.3"
-        if APP_VERSION == "2.2.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.2"
-        if APP_VERSION == "2.1.2-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.1.2"
-        if APP_VERSION == "2.1.1-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.1.1"
-        if APP_VERSION == "2.1.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.1"
-        if APP_VERSION == "2.0.6-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.0.6"
-        if APP_VERSION == "2.0.5-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.0.5"
-        if APP_VERSION == "2.0.4-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.0.4"
-        if APP_VERSION == "2.0.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v2.0"
-        if APP_VERSION == "1.2.26-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.26"
-        if APP_VERSION == "1.2.23-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.23"
-        if APP_VERSION == "1.2.22-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.22"
-        if APP_VERSION == "1.2.21-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.21"
-        if APP_VERSION == "1.2.20-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.20"
-        if APP_VERSION == "1.2.19-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.19"
-        if APP_VERSION == "1.2.18-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.18"
-        if APP_VERSION == "1.2.17-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.17"
-        if APP_VERSION == "1.2.16-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.16"
-        if APP_VERSION == "1.2.15-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.15"
-        if APP_VERSION == "1.2.14-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.14"
-        if APP_VERSION == "1.2.11-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.11"
-        if APP_VERSION == "1.2.8-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.8"
-        if APP_VERSION == "1.2.7-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.7"
-        if APP_VERSION == "1.2.6-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.6"
-        if APP_VERSION == "1.2.5-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.5"
-        if APP_VERSION == "1.2.4-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.4"
-        if APP_VERSION == "1.2.3-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.3"
-        if APP_VERSION == "1.2.2-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.2"
-        if APP_VERSION == "1.2.1-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2.1"
-        if APP_VERSION == "1.2.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.2"
-        if APP_VERSION == "1.1.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.1"
-        if APP_VERSION == "1.0.0-enhanced":
-            return "TDLib Media Uploader · 增强版 v1.0"
-        return f"TDLib Media Uploader · V{APP_VERSION} · Maximum 2026"
+        return format_window_title(APP_VERSION)
 
     def _upload_page(self, kind: str):
         """Return a media page after validating the explicit route kind."""
@@ -1808,7 +1662,9 @@ class MainWindow(QMainWindow):
             ]
             if pending:
                 if self._auto_resend_enabled():
-                    self._auto_resend_unresolved(pending)
+                    self._auto_resend_unresolved(
+                        pending, fallback_source_root=str(getattr(task, "source_root", "") or "")
+                    )
                 else:
                     self._auto_reconcile_inflight(pending, automatic=True)
         if success:
@@ -1823,7 +1679,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, self.close)
 
     @Slot(object, bool)
-    def _reconcile_inflight(self, record: object, sent: bool):
+    def _reconcile_inflight(self, record: object, sent: bool, *, _run_sync: bool = False):
         """Apply a confirmed manual decision without querying Telegram."""
 
         if not self._queue_recovery_allowed():
@@ -1842,16 +1698,12 @@ class MainWindow(QMainWindow):
         if kind not in MEDIA_KINDS or not album_key:
             QMessageBox.warning(self, "记录无效", "这条未确认记录缺少媒体类型或 Album 标识。")
             return
-        source_root = None
+        target = record.get("target") if isinstance(record.get("target"), dict) else {
+            key: record.get(key)
+            for key in ("target_mode", "chat_id", "forum_topic_id", "channel_chat_id")
+            if key in record
+        }
         try:
-            from ..upload.reconciliation import ReconciliationService, SourceRootRequired
-
-            client = ReconciliationService()
-            target = record.get("target") if isinstance(record.get("target"), dict) else {
-                key: record.get(key)
-                for key in ("target_mode", "chat_id", "forum_topic_id", "channel_chat_id")
-                if key in record
-            }
             from ..core.upload_journal import _record_target
             if not _record_target(record) and (sent or record.get("item_results")):
                 target = validate_send_target(dict(_target_for(kind)))
@@ -1864,38 +1716,105 @@ class MainWindow(QMainWindow):
                     QMessageBox.StandardButton.No,
                 ) != QMessageBox.StandardButton.Yes or not self._queue_recovery_allowed():
                     return
-            try:
-                confirmation = client.reconcile_inflight(album_key, sent=bool(sent), kind=kind, target=target or None)
-            except SourceRootRequired:
-                source_root = QFileDialog.getExistingDirectory(
-                    self, "旧记录缺少来源目录：请选择当时扫描的根目录")
-                if not source_root or not self._queue_recovery_allowed():
-                    return
-                confirmation = client.reconcile_inflight(
-                    album_key, sent=bool(sent), kind=kind, target=target or None, source_root=source_root,
-                )
         except Exception as exc:
+            QMessageBox.warning(self, "人工处理未完成", f"{exc}\n\n记录仍会保留，以避免重复上传。")
+            return
+        self._start_manual_reconcile(record, sent, kind, target, source_root=None, _run_sync=_run_sync)
+
+    def _start_manual_reconcile(self, record, sent, kind, target, *, source_root, _run_sync=False):
+        """Run slow reconciliation off the GUI thread; apply results back on it."""
+        from ..upload.reconciliation import ReconciliationService, SourceRootRequired
+
+        album_key = str(record.get("album_key", ""))
+
+        def job():
+            try:
+                confirmation = ReconciliationService().reconcile_inflight(
+                    album_key, sent=bool(sent), kind=kind, target=target or None,
+                    source_root=source_root,
+                )
+            except SourceRootRequired:
+                return {"state": "need_source_root"}
+            except Exception as exc:  # noqa: BLE001
+                return {"state": "error", "error": str(exc) or type(exc).__name__}
+            return {"state": "ok", "confirmation": confirmation}
+
+        if _run_sync:
+            self._finish_manual_reconcile(record, sent, kind, target, source_root, job(), _run_sync=True)
+            return
+
+        from .review_worker import ReviewTaskWorker
+
+        if getattr(self, "_manual_reconcile_worker", None) is not None:
+            return
+        worker = ReviewTaskWorker(job, parent=self)
+        self._manual_reconcile_worker = worker
+        self.inflight_page.set_auto_busy(True)
+        self.statusBar().showMessage("正在后台处理未确认记录，请稍候…")
+        worker.done.connect(
+            lambda outcome, w=worker: self._on_manual_reconcile_worker_done(
+                w, record, sent, kind, target, source_root, outcome
+            )
+        )
+        worker.failed.connect(
+            lambda message, w=worker: self._on_manual_reconcile_worker_done(
+                w, record, sent, kind, target, source_root, {"state": "error", "error": message}
+            )
+        )
+        worker.start()
+
+    def _on_manual_reconcile_worker_done(self, worker, record, sent, kind, target, source_root, outcome):
+        if getattr(self, "_manual_reconcile_worker", None) is worker:
+            self._manual_reconcile_worker = None
+        worker.deleteLater()
+        self._finish_manual_reconcile(record, sent, kind, target, source_root, outcome, _run_sync=False)
+
+    def _finish_manual_reconcile(self, record, sent, kind, target, source_root, outcome, *, _run_sync=False):
+        from ..upload.resend_service import item_paths, source_text, summarize_record, target_label
+
+        if hasattr(self.inflight_page, "set_auto_busy"):
+            self.inflight_page.set_auto_busy(False)
+        state = outcome.get("state")
+        if state == "need_source_root" and not source_root:
+            chosen = QFileDialog.getExistingDirectory(
+                self, "旧记录缺少来源目录：请选择当时扫描的根目录")
+            if not chosen or not self._queue_recovery_allowed():
+                return
+            self._start_manual_reconcile(
+                record, sent, kind, target, source_root=chosen, _run_sync=_run_sync,
+            )
+            return
+        if state != "ok":
             QMessageBox.warning(
                 self,
                 "人工处理未完成",
-                f"{exc}\n\n记录仍会保留，以避免重复上传。",
+                f"{outcome.get('error', '')}\n\n记录仍会保留，以避免重复上传。",
             )
             return
+
+        confirmation = outcome["confirmation"]
+        # Manual "allow re-upload" only counts as done once a re-upload can
+        # actually be recovered; otherwise leave it yellow for manual follow-up.
+        resolved = bool(sent or getattr(confirmation, "syncable", True))
         try:
             from ..upload.manual_review import append_history as append_manual_history
 
-            paths = self.inflight_page._item_paths(record)
             append_manual_history({
                 "kind": kind,
-                "album": self.inflight_page._summary(record),
-                "target": self.inflight_page._target_text(record),
+                "album": summarize_record(record),
+                "target": target_label(record),
                 "action": "标记为已发送" if sent else "允许重新上传",
-                "detail": self.inflight_page._source_text(paths),
+                "detail": source_text(item_paths(record)),
+                "outcome": "marked_sent" if sent else ("reupload_queued" if resolved else "needs_rescan"),
+                "resolved": resolved,
             })
         except (OSError, ValueError, TypeError):
             pass
         self.inflight_page.reload_records()
-        self.queue.refresh_reviews(record)
+        refreshed = self.queue.refresh_reviews(record)
+        if resolved and not sent and refreshed is False and not source_root:
+            # Queue recovery busy / blocked: keep the record yellow with a note.
+            self.statusBar().showMessage("已解除未确认保护，但队列正在忙，请在任务中心手动恢复重传。")
         page = self._upload_page(kind)
         sync_outcome = page.sync_reconciled_album(confirmation)
         if isinstance(sync_outcome, tuple):
@@ -1907,7 +1826,7 @@ class MainWindow(QMainWindow):
             if page.result is not None and not page.result.get("cancelled"):
                 page.status_label.setText(sync_message)
 
-    def _auto_resend_unresolved(self, records: object):
+    def _auto_resend_unresolved(self, records: object, *, fallback_source_root: str = "", _run_sync: bool = False):
         """Silently treat uncertain journals as not-sent and actually resend them."""
 
         if not self._auto_resend_enabled() or not self._queue_recovery_allowed():
@@ -1916,84 +1835,72 @@ class MainWindow(QMainWindow):
             return
         if getattr(self, "_auto_reconcile_worker", None) is not None:
             return
+        if getattr(self, "_review_settle_worker", None) is not None and not _run_sync:
+            return
         if not isinstance(records, list) or not records:
             return
-        from ..core.upload_journal import CONFIRMED, UNRESOLVED, _record_target
-        from ..upload.auto_resend import append_history, record_attempt, resend_key
-        from ..upload.reconciliation import ReconciliationService, ReconciledAlbum
 
-        service = ReconciliationService()
-        settled = 0
-        blocked = 0
-        failures = 0
-        for record in records:
-            if not isinstance(record, Mapping):
-                continue
-            status = str(record.get("status", "")).upper()
-            if status == CONFIRMED or status not in UNRESOLVED:
-                continue
-            album_key = str(record.get("album_key") or "")
-            kind = str(record.get("kind") or "").strip().lower()
-            target = _record_target(dict(record)) or {}
-            items = record.get("items", []) if isinstance(record.get("items"), list) else []
-            first_path = ""
-            if items:
-                raw = items[0]
-                first_path = str(raw.get("path", "") if isinstance(raw, Mapping) else raw or "")
-            source_root = str(Path(first_path).parent) if first_path else ""
-            history_row = {
-                "kind": kind or "未知",
-                "album": str(self.inflight_page._summary(record))[:200],
-                "target": f"Chat {target.get('chat_id', '?')}" + (
-                    f" / Topic {target.get('forum_topic_id')}" if target.get("forum_topic_id") else ""
-                ),
-            }
-            allowed, attempt_no = record_attempt(resend_key(kind, target, source_root))
-            if not allowed:
-                blocked += 1
-                append_history({
-                    **history_row,
-                    "action": "达到上限，保留保护",
-                    "attempt": attempt_no,
-                    "detail": "已停止自动重发，请人工核对",
-                })
-                continue
-            try:
-                confirmation = service.reconcile_inflight(
-                    album_key,
-                    sent=False,
-                    kind=kind or None,
-                    target=target or None,
-                )
-            except Exception as exc:
-                failures += 1
-                append_history({
-                    **history_row,
-                    "action": "结案失败，保留保护",
-                    "attempt": attempt_no,
-                    "detail": str(exc)[:200],
-                })
-                continue
-            settled += 1
-            append_history({
-                **history_row,
-                "action": "按未发送自动重发",
-                "attempt": attempt_no,
-                "detail": "静默结案并恢复队列",
-            })
-            self.queue.refresh_reviews(record)
+        from ..upload.resend_service import settle_auto_resend_records
+
+        def job():
+            return settle_auto_resend_records(
+                records, fallback_source_root=fallback_source_root,
+            )
+
+        if _run_sync:
+            MainWindow._apply_auto_resend_outcomes(self, job())
+            return
+
+        from .review_worker import ReviewTaskWorker
+
+        worker = ReviewTaskWorker(job, parent=self)
+        self._review_settle_worker = worker
+        self.inflight_page.set_auto_busy(True)
+        self.statusBar().showMessage("正在后台按未发送结案未确认记录…")
+
+        def _done(batch):
+            self._review_settle_worker = None
+            self.inflight_page.set_auto_busy(False)
+            worker.deleteLater()
+            self._apply_auto_resend_outcomes(batch)
+
+        def _failed(message):
+            self._review_settle_worker = None
+            self.inflight_page.set_auto_busy(False)
+            worker.deleteLater()
+            self.statusBar().showMessage(f"自动重发结案失败：{message}")
+
+        worker.done.connect(_done)
+        worker.failed.connect(_failed)
+        worker.start()
+
+    def _apply_auto_resend_outcomes(self, batch):
+        """Apply a settled batch on the GUI thread and trigger ONE queue recovery."""
+        from ..upload.reconciliation import ReconciledAlbum
+
+        for _record, confirmation in batch.confirmations:
             if isinstance(confirmation, ReconciledAlbum) and confirmation.kind in MEDIA_KINDS:
-                self._upload_page(confirmation.kind).sync_reconciled_album(confirmation)
-        if settled:
-            # Let all refresh_reviews recovery workers finish, then restore and
-            # schedule the queued task automatically without asking the user.
+                try:
+                    self._upload_page(confirmation.kind).sync_reconciled_album(confirmation)
+                except (OSError, ValueError, RuntimeError):
+                    pass
+
+        recovery_started = True
+        if batch.settled_records:
+            # One refresh_reviews call for the whole batch: per-record calls would
+            # be dropped by QueueController's recovery_busy guard.
+            refreshed = self.queue.refresh_reviews(batch.settled_records)
+            recovery_started = refreshed is not False
+
+        if (batch.resent or batch.needs_rescan) and recovery_started:
+            # Let all refresh_reviews recoveries settle, then restore and schedule
+            # the queued task automatically without asking the user.
             self._auto_resend_resume = True
         self.inflight_page.reload_records()
-        parts = [f"已按未发送自动重发 {settled} 条"]
-        if blocked:
-            parts.append(f"{blocked} 条达到自动重发上限并保留保护")
-        if failures:
-            parts.append(f"{failures} 条结案失败并保留保护")
+
+        parts = batch.summary_parts()
+        if not recovery_started:
+            parts.append("队列当前忙碌，未能自动启动重传恢复，请在任务中心手动恢复")
         self.statusBar().showMessage("；".join(parts) + "。")
 
     def _auto_reconcile_inflight(self, records: object, *, automatic: bool = False):
@@ -3457,6 +3364,12 @@ class MainWindow(QMainWindow):
             return
         summary = self.forward_page.set_result(result)
         failed = getattr(result, "failed", []) or []
+        uncertain = getattr(result, "uncertain", []) or []
+        partial_albums = getattr(result, "partial_albums", []) or []
+        has_delivery_risk = bool(uncertain or partial_albums)
+        if has_delivery_risk:
+            # Never silently auto-close when messages may have arrived only in part.
+            self._close_after_forward = False
         if progress_key_value:
             from ..telegram.forward_progress import ForwardProgressStore  # noqa: PLC0415
 
@@ -3471,10 +3384,19 @@ class MainWindow(QMainWindow):
                 f"消息 {item.get('message_id')} · {item.get('summary') or '（无摘要）'}：{item.get('error')}"
                 for item in failed
             )
+            hint = (
+                "受保护或不允许转发的消息无法发送；其余消息已正常处理，"
+                "再次点击「继续转发」会跳过已送达项，只重试失败项。"
+            )
+            if has_delivery_risk:
+                hint = (
+                    "注意：存在「结果未确认」或「Album 部分送达」项。这些消息可能已部分或全部到达目标群，"
+                    "已加入防重复保护——直接点「继续转发」不会重发它们。请先到目标聊天核对实际收到的内容；"
+                    "确认需要整体重发时，再右键「开始转发」放弃进度（会重新发送全部勾选消息）。"
+                )
             dialog = TitleApplyResultDialog(
                 self, title="消息转发结果", summary=summary, details=details,
-                hint="受保护或不允许转发的消息无法发送；其余消息已正常处理，"
-                     "再次点击「继续转发」会跳过已送达项，只重试失败项。",
+                hint=hint,
             )
             dialog.exec()
             dialog.deleteLater()

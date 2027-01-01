@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -23,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QRadioButton,
     QSizePolicy,
     QStackedWidget,
     QTableWidget,
@@ -33,6 +32,12 @@ from PySide6.QtWidgets import (
 
 from ...upload.auto_resend import AUTO_RESEND_LIMIT, load_history
 from ...upload.manual_review import load_history as load_manual_history
+from ...upload.resend_service import (
+    item_paths as _service_item_paths,
+    source_text as _service_source_text,
+    summarize_record as _service_summarize_record,
+    target_label as _service_target_label,
+)
 from ..components.primitives import EmptyState, PageHeader, Panel
 from ..icons import get_svg_icon
 from ..theme import SPACE, THEME, status_color
@@ -104,6 +109,17 @@ class InflightPage(QWidget):
             self.reload_records()
 
     @staticmethod
+    def _entry_processed(entry: Mapping, *, manual: bool) -> bool:
+        """Prefer explicit ``resolved`` flag; fall back to legacy wording only when absent."""
+        resolved = entry.get("resolved")
+        if isinstance(resolved, bool):
+            return resolved
+        if manual:
+            return True
+        action = str(entry.get("action", ""))
+        return not any(word in action for word in ("达到上限", "结案失败", "需重新扫描"))
+
+    @staticmethod
     def _set_state_cell(cell: QTableWidgetItem, processed: bool):
         """Render a green '已处理' or yellow '未处理' status cell."""
         cell.setText("已处理" if processed else "未处理")
@@ -143,7 +159,7 @@ class InflightPage(QWidget):
         self.refresh_button.clicked.connect(self.reload_records)
         panel.header.addWidget(self.refresh_button)
 
-        self.manual_mode_check = QCheckBox("手动处理未确认记录（只读核对后人工确认）")
+        self.manual_mode_check = QRadioButton("手动处理未确认记录（只读核对后人工确认）")
         self.manual_mode_check.setObjectName("modeOptionCheck")
         self.manual_mode_check.blockSignals(True)
         self.manual_mode_check.setChecked(not self._saved_auto_resend)
@@ -263,7 +279,7 @@ class InflightPage(QWidget):
         self.history_button.setToolTip("刷新自动处理与人工处理记录")
         self.history_button.clicked.connect(self.reload_records)
         panel.header.addWidget(self.history_button)
-        self.auto_resend_check = QCheckBox("未确认结果按未发送处理，自动重发")
+        self.auto_resend_check = QRadioButton("未确认结果按未发送处理，自动重发")
         self.auto_resend_check.setObjectName("modeOptionCheck")
         self.auto_resend_check.blockSignals(True)
         self.auto_resend_check.setChecked(self._saved_auto_resend)
@@ -299,9 +315,13 @@ class InflightPage(QWidget):
         manual = list(reversed(load_manual_history()))
         self._manual_history_entries = manual
         self.manual_history_table.setRowCount(len(manual))
+        manual_pending = 0
         for row, entry in enumerate(manual):
+            processed = self._entry_processed(entry, manual=True)
+            if not processed:
+                manual_pending += 1
             values = [
-                "已处理",
+                "已处理" if processed else "未处理",
                 entry.get("time", ""),
                 _kind_label(entry.get("kind", "unknown")),
                 entry.get("album", ""),
@@ -313,7 +333,7 @@ class InflightPage(QWidget):
                 cell = QTableWidgetItem(str(value))
                 cell.setToolTip(str(value))
                 if column == 0:
-                    self._set_state_cell(cell, True)
+                    self._set_state_cell(cell, processed)
                 self.manual_history_table.setItem(row, column, cell)
         apply_capped_column_widths(
             self.manual_history_table,
@@ -323,9 +343,10 @@ class InflightPage(QWidget):
         self.manual_history_stack.setCurrentWidget(
             self.manual_history_table if manual else self.manual_history_empty
         )
+        manual_done = len(manual) - manual_pending
         self.manual_summary.setText(
-            f"未处理 {self.record_count or 0} · 已处理 {len(manual)}"
-            if self.record_count is not None else f"已处理 {len(manual)}"
+            f"未处理 {(self.record_count or 0) + manual_pending} · 已处理 {manual_done}"
+            if self.record_count is not None else f"已处理 {manual_done}"
         )
 
         auto = list(reversed(load_history()))
@@ -333,7 +354,7 @@ class InflightPage(QWidget):
         self.auto_history_table.setRowCount(len(auto))
         for row, entry in enumerate(auto):
             action = str(entry.get("action", ""))
-            processed = not any(word in action for word in ("达到上限", "结案失败"))
+            processed = self._entry_processed(entry, manual=False)
             values = [
                 "已处理" if processed else "未处理",
                 entry.get("time", ""),
@@ -439,46 +460,21 @@ class InflightPage(QWidget):
 
     @staticmethod
     def _item_paths(record: Mapping) -> list[str]:
-        values = record.get("items", []) if isinstance(record, Mapping) else []
-        if not isinstance(values, list):
-            return []
-        paths: list[str] = []
-        for raw in values:
-            value = raw.get("path") if isinstance(raw, Mapping) else raw
-            if value not in (None, ""):
-                paths.append(str(value))
-        return paths
+        return _service_item_paths(record)
 
     @staticmethod
     def _filename(path: str) -> str:
-        return (PureWindowsPath(path).name if "\\" in path else Path(path).name) or path
+        from ...upload.resend_service import filename_of
 
-    @classmethod
-    def _summary(cls, record: Mapping) -> str:
-        paths = cls._item_paths(record)
-        if not paths:
-            return (
-                "损坏的上传记录"
-                if str(record.get("status", "")).upper() == "CORRUPT"
-                else "旧版记录，缺少源文件信息"
-            )
-        if len(paths) == 1:
-            return cls._filename(paths[0])
-        return f"{cls._filename(paths[0])} 等 {len(paths)} 个文件"
+        return filename_of(path)
+
+    @staticmethod
+    def _summary(record: Mapping) -> str:
+        return _service_summarize_record(record)
 
     @staticmethod
     def _source_text(paths: list[str]) -> str:
-        if not paths:
-            return "旧版记录，缺少源文件信息"
-        first = paths[0]
-        parent = PureWindowsPath(first).parent if "\\" in first else Path(first).parent
-        parents = {
-            str(PureWindowsPath(path).parent if "\\" in path else Path(path).parent)
-            for path in paths
-        }
-        if len(parents) == 1:
-            return str(parent)
-        return f"多个目录（首个：{parent}）"
+        return _service_source_text(paths)
 
     @staticmethod
     def _status_text(status: str) -> str:
@@ -492,16 +488,7 @@ class InflightPage(QWidget):
 
     @staticmethod
     def _target_text(record: Mapping) -> str:
-        from ...core.upload_journal import _record_target
-
-        target = _record_target(dict(record))
-        if not target:
-            return "⚠ 旧版记录：目标未知"
-        mode = str(target.get("target_mode", "")).lower()
-        chat_id = target.get("chat_id", "")
-        if mode == "channel":
-            return f"频道 · Chat ID {chat_id}"
-        return f"群组 · Chat ID {chat_id} · Topic {target.get('forum_topic_id', '')}"
+        return _service_target_label(record)
 
     def _selected_record(self):
         row = self.table.currentRow()
@@ -637,9 +624,7 @@ class InflightPage(QWidget):
             return
         entry = entries[row]
         action = str(entry.get("action", ""))
-        processed = True
-        if auto:
-            processed = not any(word in action for word in ("达到上限", "结案失败"))
+        processed = self._entry_processed(entry, manual=not auto)
         fields = [
             ("处理状态", "已处理" if processed else "未处理"),
             ("时间", entry.get("time", "—")),

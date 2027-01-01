@@ -302,7 +302,8 @@ def test_manual_sent_syncs_one_album_even_while_the_job_requires_review(window, 
     assert [row.data() for row in album_rows] == ["待核对", "待核对"]
 
     win._reconcile_inflight(journal.unresolved(task.kind, first.key, dict(task.target)), True)
-    pump(lambda: not win.queue.recovery_busy)
+    pump(lambda: [row.data() for row in album_rows] == ["已完成", "待核对"])
+    pump(lambda: getattr(win, "_manual_reconcile_worker", None) is None and not win.queue.recovery_busy)
     assert [row.data() for row in album_rows] == ["已完成", "待核对"]
     assert page.result["pending_files"] == 1
     assert store.tasks[0].status is TaskStatus.NEEDS_REVIEW

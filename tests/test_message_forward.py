@@ -149,6 +149,8 @@ class ForwardBackendTests(unittest.TestCase):
         self.assertIn("整组", result.failed[0]["error"])
 
     def test_forward_messages_album_partial_response_fails_whole_group(self):
+        saved = []
+
         def request(query):
             ids = query["message_ids"]
             return {"@type": "messages", "messages": [
@@ -160,10 +162,48 @@ class ForwardBackendTests(unittest.TestCase):
         result = forward_messages(
             request, items, from_chat_id=-1001, to_chat_id=-1002,
             options=ForwardOptions(batch_size=2),
+            on_batch_done=saved.append,
         )
         self.assertEqual(result.forwarded, [])
         self.assertEqual([f["message_id"] for f in result.failed], [10, 11, 12, 13])
         self.assertIn("整组未完整转发", result.failed[0]["error"])
+        # Delivered members are persisted so resume never duplicates them, and
+        # missing members are never piecemeal-sent either.
+        self.assertEqual(saved, [[10, 12, 13]])
+        self.assertEqual(len(result.partial_albums), 1)
+
+    def test_forward_messages_album_partial_never_duplicates_or_pieces_on_resume(self):
+        sent_queries = []
+        saved = []
+
+        def request(query):
+            sent_queries.append(list(query["message_ids"]))
+            ids = query["message_ids"]
+            return {"@type": "messages", "messages": [
+                {"@type": "message", "id": 900 + idx} if mid != ids[1] else None
+                for idx, mid in enumerate(ids)
+            ]}
+
+        items = [ForwardItem(message_id=10 + i, album_id=77) for i in range(4)]
+        first = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            options=ForwardOptions(batch_size=10), on_batch_done=saved.append,
+        )
+        self.assertEqual(sent_queries, [[10, 11, 12, 13]])
+        self.assertEqual(first.forwarded, [])
+        self.assertEqual(len(first.partial_albums), 1)
+        self.assertEqual(first.partial_albums[0]["delivered_source_ids"], [10, 12, 13])
+        self.assertEqual(first.partial_albums[0]["missing_source_ids"], [11])
+        delivered = [mid for batch in saved for mid in batch]
+
+        sent_queries.clear()
+        second = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            options=ForwardOptions(batch_size=10), already_forwarded=delivered,
+        )
+        self.assertEqual(sent_queries, [])
+        self.assertEqual(second.forwarded, [])
+        self.assertEqual(second.failed, [])
 
     def test_forward_messages_album_copy_keeps_caption(self):
         queries = []
@@ -295,25 +335,60 @@ class ForwardBackendTests(unittest.TestCase):
         self.assertEqual(result.forwarded, [3])
         self.assertEqual([f["message_id"] for f in result.failed], [1, 2])
 
-    def test_forward_messages_retries_failed_batch_itemwise(self):
+    def test_forward_messages_timeout_batch_never_retries_itemwise(self):
         calls = []
 
         def request(query):
             calls.append(query)
-            ids = query["message_ids"]
-            if len(ids) > 1:
+            if len(query["message_ids"]) > 1:
                 raise TimeoutError("TDLib 请求超时：forwardMessages")
-            return {"@type": "messages", "messages": [
-                {"@type": "message", "id": 900} if ids[0] != 2 else None
-            ]}
+            raise AssertionError("超时后绝不逐条重发，避免重复消息")
 
+        saved = []
         result = forward_messages(
             request, [ForwardItem(message_id=i) for i in (1, 2, 3)],
             from_chat_id=-1001, to_chat_id=-1002, options=ForwardOptions(batch_size=3),
+            on_batch_done=saved.append,
         )
-        self.assertEqual(result.forwarded, [1, 3])
-        self.assertEqual([f["message_id"] for f in result.failed], [2])
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(result.forwarded, [])
+        self.assertEqual([f["message_id"] for f in result.failed], [1, 2, 3])
+        self.assertEqual(len(result.uncertain), 3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(saved, [[1, 2, 3]])
+
+        # Resume must skip uncertain items instead of sending them again.
+        calls.clear()
+        resumed = forward_messages(
+            request, [ForwardItem(message_id=i) for i in (1, 2, 3)],
+            from_chat_id=-1001, to_chat_id=-1002, options=ForwardOptions(batch_size=3),
+            already_forwarded=[1, 2, 3],
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(resumed.forwarded, [])
+
+    def test_forward_messages_album_timeout_protected_on_resume(self):
+        calls = []
+
+        def request(query):
+            calls.append(list(query["message_ids"]))
+            raise TimeoutError("TDLib 请求超时：forwardMessages")
+
+        saved = []
+        items = [ForwardItem(message_id=10 + i, album_id=77) for i in range(3)]
+        result = forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            on_batch_done=saved.append,
+        )
+        self.assertEqual(calls, [[10, 11, 12]])
+        self.assertEqual(len(result.uncertain), 3)
+        self.assertEqual(saved, [[10, 11, 12]])
+
+        calls.clear()
+        forward_messages(
+            request, items, from_chat_id=-1001, to_chat_id=-1002,
+            already_forwarded=[mid for row in saved for mid in row],
+        )
+        self.assertEqual(calls, [])
 
     def test_forward_messages_does_not_retry_definitive_batch_error(self):
         calls = []

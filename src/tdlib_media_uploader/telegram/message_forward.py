@@ -211,11 +211,20 @@ class ForwardResult:
     forwarded: list[int] = field(default_factory=list)
     failed: list[dict[str, Any]] = field(default_factory=list)
     skipped_done: int = 0
+    # Messages whose forwardMessages call timed out / hit a 5xx after submission:
+    # they may already exist in the destination chat and are NEVER auto-resent.
+    uncertain: list[dict[str, Any]] = field(default_factory=list)
+    # Albums where Telegram delivered only some members.  Delivered members are
+    # persisted for deduplication; missing members are never sent piecemeal.
+    partial_albums: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def summary(self) -> str:
-        skip = f"，跳过已转发 {self.skipped_done} 条" if self.skipped_done else ""
-        return f"成功转发 {len(self.forwarded)} 条，失败 {len(self.failed)} 条{skip}（共 {self.total} 条）"
+        skip = f"，跳过防重复保护 {self.skipped_done} 条" if self.skipped_done else ""
+        extra = f"，结果未确认 {len(self.uncertain)} 条" if self.uncertain else ""
+        if self.partial_albums:
+            extra += f"，部分送达 Album {len(self.partial_albums)} 组"
+        return f"成功转发 {len(self.forwarded)} 条，失败/未确认 {len(self.failed)} 条{extra}{skip}（共 {self.total} 条）"
 
 
 def forward_items(
@@ -534,22 +543,31 @@ def forward_messages(
             return "受保护内容，Telegram 禁止转发或复制此消息"
         return "该消息受保护或不允许转发/复制"
 
-    def _is_transient_error(exc: Exception) -> bool:
-        """Only network/timeout/5xx failures justify a per-message verification pass."""
+    def _is_uncertain_submit_error(exc: Exception) -> bool:
+        """Whether a failed forwardMessages call may already have been executed.
+
+        Timeouts, connection drops and 5xx gateway errors do not tell us whether
+        Telegram committed the messages.  We never replay them automatically.
+        """
+        if rate_limit_seconds(exc) is not None:
+            return False
         if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
             return True
         text = str(exc).lower()
         return any(token in text for token in (
-            "timeout", "timed out", "temporarily", "too many requests",
-            "500", "502", "503", "504", "service unavailable",
+            "timeout", "timed out", "temporarily",
+            "internal server error", "bad gateway", "service unavailable",
+            "gateway timeout", "http 500", "http 502", "http 503", "http 504",
+            " 502", " 503", " 504",
         ))
 
     def _batch_done(batch: list[ForwardItem]) -> bool:
         if not done_ids:
             return False
         ids = [item.message_id for item in batch]
-        # Albums are recorded atomically; any member in progress means the
-        # whole group was delivered, so never send a partial group again.
+        # Albums stay atomic forever: if any member was already delivered (or
+        # recorded as delivered), skip the whole group on resume so we neither
+        # duplicate delivered members nor send a partial group piecemeal.
         if batch[0].album_id:
             return any(mid in done_ids for mid in ids)
         return all(mid in done_ids for mid in ids)
@@ -621,52 +639,30 @@ def forward_messages(
                 if progress is not None:
                     progress(f"{exc} 已停止本轮后续批次，避免继续触发限流。")
                 break
-            if is_album_batch:
-                # An Album must never be retried item by item: that would break
-                # its grouping in the destination chat.
+            if _is_uncertain_submit_error(exc):
+                # Submission state is unknown: Telegram may already have sent
+                # some or all of these messages.  Never replay automatically
+                # (neither item-by-item nor as a whole Album on resume); persist
+                # them in the dedupe progress and let the user verify manually.
+                reason = (
+                    "发送结果未确认（可能已送达），已加入防重复保护、绝不自动重发，"
+                    f"请在目标聊天核对后手动处理：{exc}"
+                )
                 for item in batch:
-                    result.failed.append({
-                        "message_id": item.message_id,
-                        "summary": item.summary,
-                        "error": str(exc),
-                    })
-            # Only transient failures justify a per-message verification pass;
-            # rate limits and definitive rejections (permissions, deleted
-            # messages) must not amplify request volume.
-            elif rate_limit_seconds(exc) is None and len(batch) > 1 and _is_transient_error(exc):
+                    row = {"message_id": item.message_id, "summary": item.summary, "error": reason}
+                    result.uncertain.append(dict(row))
+                    result.failed.append(dict(row))
+                done_ids.update(ids)
+                if on_batch_done is not None:
+                    on_batch_done(ids)
                 if progress is not None:
-                    progress(f"批次转发失败，正在逐条核验（{len(batch)} 条）…")
-                for item in batch:
-                    single_query = _forward_request(
-                        from_chat_id, to_chat_id, to_topic_id, [item.message_id], opts,
+                    progress(
+                        f"{len(ids)} 条消息发送超时/网络异常，结果未确认：已保护性防重、不再自动重发，请人工核对。"
                     )
-                    try:
-                        single = call_paced(
-                            request, single_query, pacer=pacer, cancelled=cancelled,
-                            progress=progress, max_wait=opts.max_rate_wait,
-                            cancel_exc=cancel_exc,
-                        )
-                    except ForwardCancelled:
-                        raise
-                    except Exception as single_exc:  # noqa: BLE001
-                        result.failed.append({
-                            "message_id": item.message_id,
-                            "summary": item.summary,
-                            "error": str(single_exc),
-                        })
-                        continue
-                    returned_single = single.get("messages") if isinstance(single, Mapping) else None
-                    if _forwarded_ok(returned_single, 0):
-                        result.forwarded.append(item.message_id)
-                        if on_batch_done is not None:
-                            on_batch_done([item.message_id])
-                    else:
-                        result.failed.append({
-                            "message_id": item.message_id,
-                            "summary": item.summary,
-                            "error": _reject_error(item),
-                        })
             else:
+                # Definitive rejections (permissions, deleted messages, flood
+                # limit exceeded before sending): not delivered, so they are
+                # kept out of done_ids and stay eligible for a future retry.
                 for item in batch:
                     result.failed.append({
                         "message_id": item.message_id, "summary": item.summary, "error": str(exc),
@@ -687,12 +683,48 @@ def forward_messages(
                 if on_batch_done is not None:
                     on_batch_done(ids)
             else:
+                delivered_ids = [
+                    batch[index].message_id
+                    for index in range(len(batch))
+                    if _forwarded_ok(returned, index)
+                ]
+                delivered_set = set(delivered_ids)
+                if delivered_ids:
+                    # Persist delivered members so resume never re-sends them
+                    # and never piecemeal-sends the missing tail of the group.
+                    done_ids.update(delivered_ids)
+                    if on_batch_done is not None:
+                        on_batch_done(delivered_ids)
+                result.partial_albums.append({
+                    "album_id": int(batch[0].album_id),
+                    "delivered_source_ids": delivered_ids,
+                    "missing_source_ids": [
+                        item.message_id for item in batch if item.message_id not in delivered_set
+                    ],
+                    "delivered": len(delivered_ids),
+                    "total": len(batch),
+                })
                 for item in batch:
+                    if item.message_id in delivered_set:
+                        error = (
+                            f"Album 整组未完整转发：本条已送达目标群（{len(delivered_ids)}/{len(batch)} 条已发出），"
+                            "已记入防重复进度，不会重复发送"
+                        )
+                    else:
+                        error = (
+                            f"Album 整组未完整转发：仅 {len(delivered_ids)}/{len(batch)} 条送达目标群，本条未发出；"
+                            "为避免重复与拆组补发已保护性跳过，请人工核对后决定补发或清理"
+                        )
                     result.failed.append({
                         "message_id": item.message_id,
                         "summary": item.summary,
-                        "error": "Album 整组未完整转发，已按组跳过以避免拆组",
+                        "error": error,
                     })
+                if progress is not None:
+                    progress(
+                        f"注意：一个 Album 仅送达 {len(delivered_ids)}/{len(batch)} 条，已记录防重复、"
+                        "不会自动重发或拆组补发，请人工检查目标聊天。"
+                    )
         else:
             batch_ok: list[int] = []
             for index, item in enumerate(batch):

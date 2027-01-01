@@ -432,10 +432,17 @@ class UploadQueue:
                        error="发送记录和断点已核对。请选择恢复或跳过此任务。")
 
     def _review_updates(self, record, cancel_event, progress):
+        # Accept either a single journal record or a batch settled together:
+        # batch auto-resend must recheck every matching task in one pass, not
+        # drop all but the first behind the recovery-busy guard.
+        records = list(record) if isinstance(record, (list, tuple)) else [record]
         updates = {}
         for task in self.tasks:
             raise_if_cancelled(cancel_event=cancel_event)
-            if task.status is TaskStatus.NEEDS_REVIEW and review_matches_task(record, task):
+            matched = task.status is TaskStatus.NEEDS_REVIEW and any(
+                review_matches_task(item, task) for item in records if isinstance(item, dict)
+            )
+            if matched:
                 try:
                     updates[task.task_id] = self._recover_task("recheck", task.task_id, cancel_event, progress)
                 except CancellationRequested:

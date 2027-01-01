@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...config.paths import read_version
+from ...config.paths import format_version_label, read_version
 from ..icons import get_svg_icon
 from ..preferences import UiPreferences
 from ..theme import THEME, apply_theme, get_current_theme_mode, toggle_theme
@@ -200,94 +200,7 @@ class NavigationSidebar(QFrame):
         version_row = QHBoxLayout()
         version_row.setContentsMargins(2, 0, 2, 0)
         version_row.setSpacing(6)
-        enhanced_names = {
-            "2.5.2-enhanced": "增强版 v2.5.2",
-            "2.5.3-enhanced": "增强版 v2.5.3",
-            "2.5.4-enhanced": "增强版 v2.5.4",
-            "2.5.5-enhanced": "增强版 v2.5.5",
-            "2.5.6-enhanced": "增强版 v2.5.6",
-            "2.5.15-enhanced": "增强版 v2.5.15",
-            "2.5.16-enhanced": "增强版 v2.5.16",
-            "2.5.17-enhanced": "增强版 v2.5.17",
-            "2.5.18-enhanced": "增强版 v2.5.18",
-            "2.5.22-enhanced": "增强版 v2.5.22",
-            "2.5.30-workbuddy": "WorkBuddy版 v2.5.30",
-            "2.5.31-workbuddy": "WorkBuddy版 v2.5.31",
-            "2.5.32-workbuddy": "WorkBuddy版 v2.5.32",
-            "2.5.51-workbuddy": "WorkBuddy版 v2.5.51",
-            "2.5.52-workbuddy": "WorkBuddy版 v2.5.52",
-            "2.5.58-workbuddy": "WorkBuddy版 v2.5.58",
-            "2.5.60-workbuddy": "WorkBuddy版 v2.5.60",
-            "2.5.59-workbuddy": "WorkBuddy版 v2.5.59",
-            "2.5.56-workbuddy": "WorkBuddy版 v2.5.56",
-            "2.5.54-workbuddy": "WorkBuddy版 v2.5.54",
-            "2.5.50-workbuddy": "WorkBuddy版 v2.5.50",
-            "2.5.49-workbuddy": "WorkBuddy版 v2.5.49",
-            "2.5.47-workbuddy": "WorkBuddy版 v2.5.47",
-            "2.5.46-workbuddy": "WorkBuddy版 v2.5.46",
-            "2.5.45-workbuddy": "WorkBuddy版 v2.5.45",
-            "2.5.44-workbuddy": "WorkBuddy版 v2.5.44",
-            "2.5.40-workbuddy": "WorkBuddy版 v2.5.40",
-            "2.5.39-workbuddy": "WorkBuddy版 v2.5.39",
-            "2.5.38-workbuddy": "WorkBuddy版 v2.5.38",
-            "2.5.35-workbuddy": "WorkBuddy版 v2.5.35",
-            "2.5.33-workbuddy": "WorkBuddy版 v2.5.33",
-            "2.5.29-workbuddy": "WorkBuddy版 v2.5.29",
-            "2.5.27-workbuddy": "WorkBuddy版 v2.5.27",
-            "2.5.26-enhanced": "增强版 v2.5.26",
-            "2.5.25-enhanced": "增强版 v2.5.25",
-            "2.5.23-enhanced": "增强版 v2.5.23",
-            "2.5.20-enhanced": "增强版 v2.5.20",
-            "2.5.19-enhanced": "增强版 v2.5.19",
-            "2.5.14-enhanced": "增强版 v2.5.14",
-            "2.5.12-enhanced": "增强版 v2.5.12",
-            "2.5.11-enhanced": "增强版 v2.5.11",
-            "2.5.10-enhanced": "增强版 v2.5.10",
-            "2.5.9-enhanced": "增强版 v2.5.9",
-            "2.5.8-enhanced": "增强版 v2.5.8",
-            "2.5.7-enhanced": "增强版 v2.5.7",
-            "2.5.1-enhanced": "增强版 v2.5.1",
-            "2.5.0-enhanced": "增强版 v2.5",
-            "2.4.0-enhanced": "增强版 v2.4",
-            "2.3.0-enhanced": "增强版 v2.3",
-            "2.2.0-enhanced": "增强版 v2.2",
-            "2.1.2-enhanced": "增强版 v2.1.2",
-            "2.1.1-enhanced": "增强版 v2.1.1",
-            "2.0.9-enhanced": "增强版 v2.0.9",
-            "2.1.0-enhanced": "增强版 v2.1",
-            "2.0.8-enhanced": "增强版 v2.0.8",
-            "2.0.7-enhanced": "增强版 v2.0.7",
-            "2.0.6-enhanced": "增强版 v2.0.6",
-            "2.0.5-enhanced": "增强版 v2.0.5",
-            "2.0.4-enhanced": "增强版 v2.0.4",
-            "2.0.0-enhanced": "增强版 v2.0",
-            "1.2.26-enhanced": "增强版 v1.2.26",
-            "1.2.23-enhanced": "增强版 v1.2.23",
-            "1.2.22-enhanced": "增强版 v1.2.22",
-            "1.2.21-enhanced": "增强版 v1.2.21",
-            "1.2.20-enhanced": "增强版 v1.2.20",
-            "1.2.19-enhanced": "增强版 v1.2.19",
-            "1.2.18-enhanced": "增强版 v1.2.18",
-            "1.2.17-enhanced": "增强版 v1.2.17",
-            "1.2.16-enhanced": "增强版 v1.2.16",
-            "1.2.15-enhanced": "增强版 v1.2.15",
-            "1.2.14-enhanced": "增强版 v1.2.14",
-            "1.2.11-enhanced": "增强版 v1.2.11",
-            "1.2.8-enhanced": "增强版 v1.2.8",
-            "1.2.7-enhanced": "增强版 v1.2.7",
-            "1.2.6-enhanced": "增强版 v1.2.6",
-            "1.2.5-enhanced": "增强版 v1.2.5",
-            "1.2.4-enhanced": "增强版 v1.2.4",
-            "1.2.3-enhanced": "增强版 v1.2.3",
-            "1.2.2-enhanced": "增强版 v1.2.2",
-            "1.2.1-enhanced": "增强版 v1.2.1",
-            "1.2.0-enhanced": "增强版 v1.2",
-            "1.1.0-enhanced": "增强版 v1.1",
-            "1.0.0-enhanced": "增强版 v1.0",
-        }
-        self.version_label = QLabel(
-            enhanced_names.get(self.version, f"v{self.version}")
-        )
+        self.version_label = QLabel(format_version_label(self.version))
         self.version_label.setObjectName("sidebarVersionLabel")
         version_row.addWidget(self.version_label)
         version_row.addStretch(1)

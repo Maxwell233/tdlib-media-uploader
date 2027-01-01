@@ -1013,12 +1013,12 @@ QCheckBox, QRadioButton {{
 }}
 QCheckBox:hover, QRadioButton:hover {{ color: {p.text_primary}; }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {p.text_dim}; }}
-QCheckBox#modeOptionCheck {{
+QCheckBox#modeOptionCheck, QRadioButton#modeOptionCheck {{
     background-color: {p.bg_surface};
     border: 1px solid {p.border_subtle};
     border-radius: {RADIUS['sm']}px;
     padding: 7px 10px;
-    font-size: {TYPE['body']}px;
+    font-size: 13px;
     color: {p.text_secondary};
 }}
 QCheckBox#modeOptionCheck::indicator {{
@@ -1026,7 +1026,18 @@ QCheckBox#modeOptionCheck::indicator {{
     height: 13px;
     border-radius: 4px;
 }}
-QCheckBox#modeOptionCheck:checked {{
+QRadioButton#modeOptionCheck::indicator {{
+    width: 13px;
+    height: 13px;
+    border-radius: 7px;
+    border: 1px solid {p.border_hover};
+    background-color: {p.bg_input};
+}}
+QRadioButton#modeOptionCheck::indicator:checked {{
+    border: 3px solid {p.accent};
+    background-color: {p.bg_surface};
+}}
+QCheckBox#modeOptionCheck:checked, QRadioButton#modeOptionCheck:checked {{
     background-color: {p.info_bg};
     border: 1px solid {rgba(p.info, 0.35)};
     color: {p.text_primary};
