@@ -50,6 +50,16 @@ def stylesheet_assets(palette) -> dict[str, str]:
                 f'<circle cx="12" cy="12" r="10" fill="{palette.bg_surface}" stroke="{palette.accent}" stroke-width="1.8"/>'
                 f'<circle cx="12" cy="12" r="5.4" fill="{palette.accent}"/></svg>'
             ).encode("utf-8"),
+            "spin-up": (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">'
+                f'<path d="M6 12.5l4-4 4 4" fill="none" stroke="{palette.text_muted}" '
+                'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+            ).encode("utf-8"),
+            "spin-down": (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">'
+                f'<path d="M6 7.5l4 4 4-4" fill="none" stroke="{palette.text_muted}" '
+                'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+            ).encode("utf-8"),
         }
         paths = {}
         for name, (glyph, color, width) in specs.items():

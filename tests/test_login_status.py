@@ -77,8 +77,10 @@ def test_account_card_shows_full_nickname_id_avatar_and_status(qt_app):
     sidebar.set_collapsed(True)
     assert sidebar._account_column_widget.isHidden()
     assert not sidebar.avatar_label.isHidden()
+    # Narrow-only rail: set_collapsed(False) keeps account column hidden.
     sidebar.set_collapsed(False)
-    assert not sidebar._account_column_widget.isHidden()
+    assert sidebar._account_column_widget.isHidden()
+    assert not sidebar.avatar_label.isHidden()
 
     sidebar.set_login_status(LoginStatus(state="ready", label="已连接", tone="success", user_id=1))
     assert sidebar.username_label.text() == ""
@@ -93,7 +95,8 @@ def test_account_card_exposes_login_and_relogin_actions(qt_app):
     sidebar.set_login_status(LoginStatus(
         state="authorization_required", label="需要登录 Telegram", tone="warning", needs_login=True
     ))
-    assert not sidebar.login_button.isHidden()
+    # Narrow-only rail keeps login button hidden; login CTA lives in the top header chip.
+    assert sidebar.login_button.isHidden()
     assert sidebar.login_button.text() == "登录 Telegram"
     sidebar.login_button.click()
     assert actions == ["login"]
@@ -101,6 +104,7 @@ def test_account_card_exposes_login_and_relogin_actions(qt_app):
     sidebar.set_login_status(LoginStatus(
         state="conflict", label="授权冲突", tone="danger", needs_relogin=True
     ))
+    assert sidebar.login_button.isHidden()
     assert sidebar.login_button.text() == "重新登录"
     sidebar.login_button.click()
     assert actions == ["login", "relogin"]

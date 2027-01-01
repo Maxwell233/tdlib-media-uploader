@@ -22,6 +22,7 @@ from ...config.paths import (
     TDLIB_FILES_DIR,
 )
 from ...core.logging import APP_LOG_PATH, TDLIB_LOG_PATH
+from ..components.primitives import RoundedSpinBox
 from ..config_service import get_cfg as _cfg
 from ..icons import set_themed_icon
 from .base import SettingsPanel
@@ -105,9 +106,11 @@ class StoragePanel(SettingsPanel):
         cache_layout.addWidget(cache_hint)
 
         limits = QFormLayout()
-        self.thumbnail_cache_max = QSpinBox()
-        self.image_cache_max = QSpinBox()
-        self.metadata_cache_max = QSpinBox()
+        self.thumbnail_cache_max = RoundedSpinBox()
+        self.image_cache_max = RoundedSpinBox()
+        self.metadata_cache_max = RoundedSpinBox()
+        for spin in (self.thumbnail_cache_max, self.image_cache_max, self.metadata_cache_max):
+            spin.setFixedWidth(200)
         for spin in (self.thumbnail_cache_max, self.image_cache_max):
             spin.setRange(0, 1024 ** 2)
             spin.setSuffix(" MiB")

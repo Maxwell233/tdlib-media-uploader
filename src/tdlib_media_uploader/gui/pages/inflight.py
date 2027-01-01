@@ -63,9 +63,9 @@ class InflightPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(SPACE["md"], SPACE["sm"], SPACE["md"], SPACE["md"])
         layout.setSpacing(SPACE["sm"])
-        # Do not let wide review tables inflate the shared stacked widget's
-        # minimum width (other pages must stay reachable at minimum window size).
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # Do not let wide review tables or tall review panels inflate the shared
+        # stacked widget's minimum size (pages must stay reachable at minimum window size).
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
         self.header = PageHeader("核对与记录", "未确认上传", "尚未读取待核对记录。")
         self.hint = self.header.subtitle

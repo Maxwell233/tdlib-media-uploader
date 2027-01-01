@@ -1,5 +1,15 @@
 # 更新记录
 
+## 2.5.64-workbuddy
+
+- `primitives.py`：`NavItem` 窄栏 `_compact_height=52`（图标 top+6 高 20、文字区 `compact_label_rect` top+28 高≥14 居中，11px 字），`_compact_badge_pill` 实色圆角数字角标位于图标右上肩；`NavList` 分组 spacer 窄栏 6px、行间距 1px、左右边距 4px；`RoundedSpinBox` 边框改 `border_subtle`/focus `accent`。
+- `sidebar.py`：永久窄栏模式（`set_collapsed(...)` 恒 `collapsed=True`、`setFixedWidth(72)`，`collapse_btn` 恒隐藏），品牌区仅显示居中 `brand_mark`，账号文字列/状态圆点/版本号隐藏，头像与主题按钮经 Fixed-0 spacer 精确居中；`status_box` `compact="true"`，头像改 32×32 逻辑尺寸并按 `devicePixelRatioF()` 生成物理像素 `QPixmap`（`setDevicePixelRatio`）原生分辨率抗锯齿绘圆，`showEvent` 按实际屏幕 DPR 重绘；品牌容器 `sidebarBrandBox`、导航 `navList`、底部容器 `sidebarFooter` 背景透明继承 `sidebarFrame`（修复底部 `bg_base` 色块接缝）。
+- `main_window.py`：右侧 `work_column` 顶部固定 32px `appHeaderBar`（`header_page_label` 面包屑 + 右侧 `headerAccountChip` 含状态点/完整昵称/完整 `@用户名`/`header_login_btn`）；`_sync_sidebar_density` 与 `_toggle_sidebar_collapsed` 恒保持 72px 窄栏；新增消息管理分类浮层 `_mm_flyout`（`mmCategoryFlyout`，宽 196，包含 reparent 自 `message_manager.tab_buttons` 的 5 个分类按钮，点击 `mm_item` 开合、切分类后关闭、点击外部或切其他主导航行自动关闭，`eventFilter`/`resizeEvent` 维护定位），顶栏标题 `_sync_header_page_title` 显示 `消息管理 · 当前分类`；`_apply_native_window_chrome` DWM attr 20/19 深色标题栏、attr 33 圆角。
+- `message_manager.py`：分类移入侧栏后正文零常驻标签行（`seg_frame` 隐藏仅存 `tab_buttons` 字典，`action_card` 标题标签隐藏且布局高度 0）；页头仅留单行副标题说明（`eyebrow`/`title` 隐藏，`subtitle` 不换行）；`scan_card` 边距 `(8,4,8,4)`、`scan_status` 移入卡片 `header` 右侧，宽（`width >= 1040`）时来源 4 控件与 `scan_bar`/`extract_button`/`options_toggle` 合并为同一 `scan_row` 单行（`_set_compact_source_split`），窄时两行且 `extract/options` 始终为 `scan_row` 直接子项保持顺序契约；隐藏 `scan_bar.scope_label`、按钮 `denseScan="true"` 紧凑内边距；内嵌页 `scroll_widget` 与 `download/forward` 根布局统一 `(4,0,4,0)` 边距 + `spacing=0`，内嵌预览卡 `embedded="true"` 去双层卡片框与内边距，`stack`/`content_stack` 布局默认 9px 边距清零，底部 footer 宿主统一底边距 4 且 `info_bar` 固定高度底对齐（四页预览卡与 footer 位置/尺寸严格一致）；`history` 容器边距同步。
+- `theme.py` / `assets.py`：新增 `_polish_modern_v2564` 覆盖层（浅 hairline 卡片、无边框 tonal 按钮、纯色 `#primaryButton`、`_mmCategoryFlyout` 左对齐菜单与选中高亮样式、`surfaceCard[embedded="true"]` 透明无边框、`denseScan` 紧凑按钮、侧栏容器透明规则、`modeOptionCheck` 去底色条 + SVG 圆环、内置标题 `QGroupBox`、顶栏与账号胶囊样式；移除所有会破坏 `NoButtons` 行框宽度的 `QAbstractSpinBox` 框体 QSS）；`assets.py` 增 `spin-up`/`spin-down` SVG 备用。
+- `inflight.py`：垂直 sizePolicy 改 `Ignored`，保证 880×580 最小窗口下工作区纵向滚动最大值仍为 0。设置页 `staging_cleanup_days` 与三个缓存上限改用 `RoundedSpinBox`。
+- 测试：`test_narrow_rail_v2564.py` 更新永久窄栏断言并新增侧栏分类浮层与预览扩容断言；同步 `test_enhanced_ui.py`、`test_login_status.py`、`test_ui_polish_v2563.py` 断言；版本同步 `2.5.64-workbuddy`。
+
 ## 2.5.63-workbuddy
 
 - `telegram_target_editor.py`：`QFormLayout` 改 4 列 `QGridLayout` 两列并排（0/1/2/3 列），`target_mode` 宽 128~200、三个输入框 min 164 / max 280，`_update_visibility` 同步切换 label/field 显隐。

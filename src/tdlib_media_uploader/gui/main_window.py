@@ -25,20 +25,24 @@ from ..core.filesystem import stable_path
 from ..core.identity import canonical_target, validate_send_target
 from ..core.logging import write_app_log
 from ..core.upload_state import UploadState
-from PySide6.QtCore import QObject, QSize, QThread, QTimer, Signal, Slot, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QThread, QTimer, Signal, Slot, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
+    QVBoxLayout,
     QWidget,
 )
 from ..config.paths import (
@@ -197,9 +201,40 @@ from .pages import (
     TitlePage,
     TocPage,
 )
-from .components import AppStatusBar, NavigationSidebar
-from .theme import initialize_theme, install_wheel_guard
+from .components import AppStatusBar, NavigationSidebar, StatusDot
+from .components.sidebar import _hamburger_icon
+from .theme import THEME, get_current_theme_mode, initialize_theme, install_wheel_guard
 from .preferences import UiPreferences
+
+
+def _apply_native_window_chrome(widget) -> None:
+    """Enable dark title bar and rounded corners on Windows without custom frame hacks.
+
+    Keeps native Aero Snap, resize borders and window shadows intact; every step
+    is best-effort so older Windows 10 builds or non-Windows platforms simply skip it.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        hwnd = int(widget.winId())
+        if not hwnd:
+            return
+        dwmapi = ctypes.windll.dwmapi
+        dark = ctypes.c_int(1 if get_current_theme_mode() == "dark" else 0)
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (20 on Win10 20H1+/11, 19 on older Win10)
+            if dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd), wintypes.DWORD(attr), ctypes.byref(dark), ctypes.sizeof(dark)
+            ) == 0:
+                break
+        corner = ctypes.c_int(2)  # DWMWCP_ROUND
+        dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), wintypes.DWORD(33), ctypes.byref(corner), ctypes.sizeof(corner)
+        )
+    except Exception:
+        pass
 
 
 def _brief_caption(text, limit: int = 48) -> str:
@@ -286,6 +321,7 @@ class MainWindow(QMainWindow):
         self.telegram_connection_changed.connect(self._telegram_connection, Qt.ConnectionType.QueuedConnection)
         self.telegram_session = TDLibSessionManager(self.telegram_connection_changed.emit)
         self._login_status = LoginStatus()
+        self._sync_header_account()
         self._login_auth_bridge = AuthBridge()
         self._login_ui = GuiConsoleUI(self._login_auth_bridge)
         self._login_auth_bridge.requested.connect(self._show_login_prompt, Qt.ConnectionType.QueuedConnection)
@@ -371,6 +407,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.workspace_scroll)
 
         self.nav_sidebar = NavigationSidebar(version=APP_VERSION, preferences=preferences)
+        self._sidebar_manual_collapsed: bool | None = None
         self.nav_sidebar.theme_save_failed.connect(self._theme_warning)
         self.sidebar = self.nav_sidebar.list
         prefs = self.nav_sidebar.preferences
@@ -472,10 +509,63 @@ class MainWindow(QMainWindow):
             self.inflight_page, self.history_page, self.settings_page,
         ):
             self.stack.addWidget(page)
-        root.addWidget(self.stack, 1)
+        work_column = QWidget()
+        work_column.setMinimumWidth(0)
+        work_column.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        work_layout = QVBoxLayout(work_column)
+        work_layout.setContentsMargins(0, 0, 0, 0)
+        work_layout.setSpacing(0)
+
+        self.app_header_bar = QFrame()
+        self.app_header_bar.setObjectName("appHeaderBar")
+        self.app_header_bar.setFixedHeight(32)
+        header_layout = QHBoxLayout(self.app_header_bar)
+        header_layout.setContentsMargins(14, 0, 12, 0)
+        header_layout.setSpacing(8)
+
+        self.header_page_label = QLabel("概览")
+        self.header_page_label.setObjectName("headerPageTitle")
+        header_layout.addWidget(self.header_page_label)
+        header_layout.addStretch(1)
+
+        self.header_account_chip = QFrame()
+        self.header_account_chip.setObjectName("headerAccountChip")
+        chip_layout = QHBoxLayout(self.header_account_chip)
+        chip_layout.setContentsMargins(9, 1, 9, 1)
+        chip_layout.setSpacing(6)
+        self.header_status_dot = StatusDot("neutral", 7)
+        chip_layout.addWidget(self.header_status_dot)
+        self.header_name_label = QLabel("Telegram 未登录")
+        self.header_name_label.setObjectName("headerAccountName")
+        chip_layout.addWidget(self.header_name_label)
+        self.header_username_label = QLabel("")
+        self.header_username_label.setObjectName("headerAccountUsername")
+        self.header_username_label.setVisible(False)
+        chip_layout.addWidget(self.header_username_label)
+        self.header_login_btn = QPushButton("登录")
+        self.header_login_btn.setObjectName("headerLoginButton")
+        self.header_login_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header_login_btn.setVisible(False)
+        self.header_login_btn.clicked.connect(
+            lambda: self._on_login_action(
+                "relogin"
+                if self._login_status is not None and self._login_status.needs_relogin
+                else "login"
+            )
+        )
+        chip_layout.addWidget(self.header_login_btn)
+        header_layout.addWidget(self.header_account_chip)
+
+        work_layout.addWidget(self.app_header_bar)
+        work_layout.addWidget(self.stack, 1)
+        root.addWidget(work_column, 1)
 
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.sidebar.currentRowChanged.connect(self._sync_header_page_title)
+        self.sidebar.currentRowChanged.connect(self._on_sidebar_row_changed_flyout)
+        self._build_mm_flyout()
         self.sidebar.setCurrentRow(0)
+        self._sync_header_page_title(0)
         self.setStatusBar(AppStatusBar(self))
         self._sync_sidebar_density()
         self.task_page.open_upload.connect(lambda: self.sidebar.setCurrentRow(self.sidebar_rows["upload"]))
@@ -542,11 +632,145 @@ class MainWindow(QMainWindow):
         self.nav_sidebar.set_badge("inflight", count, tone="danger")
 
     def _sync_sidebar_density(self, width=None):
-        """Keep text labels in the sidebar; never auto-collapse to an icon-only rail."""
-        self.nav_sidebar.set_collapsed(False)
+        """Sidebar stays on the 72px icon+label rail at every window width."""
+        del width
+        self.nav_sidebar.set_collapsed(True)
+
+    def _toggle_sidebar_collapsed(self):
+        # Expanded sidebar mode was retired per user request; keep rail narrow.
+        self.nav_sidebar.set_collapsed(True)
+
+    def _build_mm_flyout(self):
+        """Sidebar-anchored flyout holding the five message-management categories."""
+        from PySide6.QtWidgets import QVBoxLayout as _QVBoxLayout
+
+        self._mm_flyout = QFrame(self)
+        self._mm_flyout.setObjectName("mmCategoryFlyout")
+        self._mm_flyout.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        fly_layout = _QVBoxLayout(self._mm_flyout)
+        fly_layout.setContentsMargins(8, 8, 8, 8)
+        fly_layout.setSpacing(4)
+        fly_title = QLabel("消息管理 · 分类")
+        fly_title.setObjectName("mmFlyoutTitle")
+        fly_layout.addWidget(fly_title)
+        for key, _label, _icon in self.message_manager.TABS:
+            button = self.message_manager.tab_buttons[key]
+            button.setFixedWidth(176)
+            button.setFixedHeight(32)
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            fly_layout.addWidget(button)
+            button.clicked.connect(self._close_mm_flyout)
+            button.clicked.connect(lambda *_args: self._sync_header_page_title())
+        self._mm_flyout.setFixedWidth(196)
+        self._mm_flyout.hide()
+        self._mm_flyout_filter_installed = False
+
+        mm_row = self.sidebar_rows["messages"]
+        mm_item = self.sidebar.item_at(mm_row)
+        if mm_item is not None:
+            mm_item.setToolTip("消息管理：点击展开分类（视频标题管理 / 目录生成 / 媒体下载 / 消息转发 / 操作记录）")
+            mm_item.clicked.connect(self._toggle_mm_flyout)
+        self.header_page_label.setToolTip("点击左侧「消息管理」图标可展开分类菜单")
+
+    def _position_mm_flyout(self):
+        mm_row = self.sidebar_rows["messages"]
+        mm_item = self.sidebar.item_at(mm_row)
+        if mm_item is None or not hasattr(self, "_mm_flyout"):
+            return
+        anchor = self.mapFromGlobal(mm_item.mapToGlobal(QPoint(mm_item.width(), 0)))
+        x = self.nav_sidebar.width() + 4
+        y = max(8, anchor.y())
+        fly_h = self._mm_flyout.sizeHint().height()
+        max_y = max(8, self.height() - fly_h - 56)
+        self._mm_flyout.resize(196, fly_h)
+        self._mm_flyout.move(x, min(y, max_y))
+
+    def _toggle_mm_flyout(self, *_args):
+        if self._mm_flyout.isVisible():
+            self._close_mm_flyout()
+        else:
+            self._open_mm_flyout()
+
+    def _open_mm_flyout(self):
+        self._position_mm_flyout()
+        self._mm_flyout.show()
+        self._mm_flyout.raise_()
+        app = QApplication.instance()
+        if app is not None and not self._mm_flyout_filter_installed:
+            app.installEventFilter(self)
+            self._mm_flyout_filter_installed = True
+
+    def _close_mm_flyout(self):
+        if not hasattr(self, "_mm_flyout"):
+            return
+        self._mm_flyout.hide()
+        app = QApplication.instance()
+        if app is not None and self._mm_flyout_filter_installed:
+            app.removeEventFilter(self)
+            self._mm_flyout_filter_installed = False
+
+    def _on_sidebar_row_changed_flyout(self, row: int):
+        if row != self.sidebar_rows["messages"]:
+            self._close_mm_flyout()
+
+    def eventFilter(self, watched, event):
+        if (
+            hasattr(self, "_mm_flyout")
+            and self._mm_flyout.isVisible()
+            and event.type() == QEvent.Type.MouseButtonPress
+        ):
+            try:
+                gpos = event.globalPosition().toPoint()
+            except AttributeError:
+                gpos = event.globalPos()
+            local = self.mapFromGlobal(gpos)
+            in_flyout = self._mm_flyout.geometry().contains(local)
+            mm_item = self.sidebar.item_at(self.sidebar_rows["messages"])
+            in_nav = False
+            if mm_item is not None:
+                nav_tl = mm_item.mapTo(self, QPoint(0, 0))
+                in_nav = mm_item.rect().translated(nav_tl).contains(local)
+            if not in_flyout and not in_nav:
+                self._close_mm_flyout()
+        return super().eventFilter(watched, event)
+
+    def _sync_header_page_title(self, row: int | None = None):
+        current = self.sidebar.currentRow() if row is None else int(row)
+        item = self.sidebar.item_at(current) if current >= 0 else None
+        text = item.label_text if item is not None else "概览"
+        if current == self.sidebar_rows.get("messages") and hasattr(self, "message_manager"):
+            button = self.message_manager.tab_buttons.get(self.message_manager.current_tab())
+            if button is not None:
+                text = f"{text} · {button.text()}"
+        self.header_page_label.setText(text)
+
+    def _sync_header_account(self):
+        """Always-visible nickname + @username chip in the top header."""
+        status = getattr(self, "_login_status", None)
+        name = "Telegram 未登录"
+        username = ""
+        tone = "neutral"
+        tooltip = ""
+        needs_login = False
+        if status is not None:
+            name = str(status.display_name or "").strip() or ("已连接" if status.connected else "Telegram 未登录")
+            username = str(getattr(status, "username", "") or "").strip().lstrip("@")
+            tone = status.tone
+            tooltip = status.tooltip or ""
+            needs_login = bool(status.needs_login or status.needs_relogin)
+        self.header_name_label.setText(name)
+        self.header_username_label.setText(f"@{username}" if username else "")
+        self.header_username_label.setVisible(bool(username))
+        self.header_status_dot.set_tone(tone)
+        self.header_login_btn.setText("重新登录" if (status is not None and status.needs_relogin) else "登录")
+        self.header_login_btn.setVisible(needs_login)
+        chip_tip = tooltip or f"{name} {f'@{username}' if username else ''}".strip()
+        self.header_account_chip.setToolTip(chip_tip)
+        self.header_account_chip.setAccessibleName(chip_tip)
 
     def showEvent(self, event):
         super().showEvent(event)
+        _apply_native_window_chrome(self)
         handle = self.windowHandle()
         if handle is not None and not self._screen_tracking:
             self._screen_tracking = True
@@ -583,6 +807,8 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._sync_sidebar_density()
+        if hasattr(self, "_mm_flyout") and self._mm_flyout.isVisible():
+            self._position_mm_flyout()
 
     def _theme_warning(self, message):
         write_app_log("WARNING", message, source="ui/preferences")
@@ -605,6 +831,7 @@ class MainWindow(QMainWindow):
         ):
             target.refresh_theme()
         self.floating_monitor.refresh_theme()
+        _apply_native_window_chrome(self)
 
     def _refresh_pages(self):
         self.video_page.refresh_config()
@@ -1021,6 +1248,7 @@ class MainWindow(QMainWindow):
         """Render the active login status and profile in the bottom-left card."""
         self._login_status = status
         self.nav_sidebar.set_login_status(status)
+        self._sync_header_account()
         account = status.display_name or ""
         self.home.set_connection(status.label, status.connected, account=account)
         self.task_page.set_connection_status(status.label, status.connected)
@@ -1179,6 +1407,8 @@ class MainWindow(QMainWindow):
         account = self.telegram_session.account_label
         self.home.set_connection(label, connected, account=account)
         self.nav_sidebar.set_connection_status(connected, f"{label} · {account}" if account else label)
+        if self._login_status is None or not self._login_status.connected:
+            self.header_status_dot.set_tone("success" if connected else "neutral")
         self.task_page.set_connection_status(label, connected)
 
     @Slot()
@@ -3832,6 +4062,7 @@ class MainWindow(QMainWindow):
         def _show():
             self.sidebar.setCurrentRow(self.sidebar_rows["messages"])
             self.message_manager.set_current_tab(tab)
+            self._sync_header_page_title()
         return _show
 
     def _message_manager_history(self):

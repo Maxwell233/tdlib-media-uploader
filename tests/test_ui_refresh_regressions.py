@@ -640,7 +640,9 @@ def test_rendered_theme_at_minimum_size(window, qt_app, tmp_path, runtime_paths,
             # Fractional native DPI can round a logical edge by one pixel.
             assert window.width() == pytest.approx(window.minimumWidth(), abs=1)
             assert window.height() == pytest.approx(window.minimumHeight(), abs=1)
-            assert not window.nav_sidebar.is_collapsed()
+            assert window.nav_sidebar.is_collapsed()
+            assert window.nav_sidebar.width() == 72
+            assert window.sidebar.item_at(row).shows_label()
             if row == window.sidebar_rows["upload"]:
                 button = page.start_button
                 assert button.isEnabled() and button.isVisibleTo(window)

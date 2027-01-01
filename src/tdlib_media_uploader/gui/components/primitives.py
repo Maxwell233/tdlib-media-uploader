@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QSpacerItem,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -593,7 +594,8 @@ class NavItem(QAbstractButton):
         self.setAccessibleName(label)
         self.setToolTip(label)
         self.setMouseTracking(True)
-        self._row_height = 38
+        self._row_height = 40
+        self._compact_height = 52
 
     # -- state ---------------------------------------------------------
     def set_badge(self, count: int | None, tone: str = "accent"):
@@ -609,14 +611,26 @@ class NavItem(QAbstractButton):
         self.update()
 
     def set_collapsed(self, collapsed: bool):
+        collapsed = bool(collapsed)
         if collapsed != self._collapsed:
             self._collapsed = collapsed
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             self.updateGeometry()
             self.update()
 
+    def shows_label(self) -> bool:
+        """Both the wide sidebar and the Telegram-style narrow rail show text."""
+        return True
+
+    def compact_label_font(self) -> QFont:
+        font = QFont()
+        font.setPixelSize(11)
+        font.setBold(self.isChecked())
+        return font
+
     def sizeHint(self) -> QSize:
         if self._collapsed:
-            return QSize(44, self._row_height)
+            return QSize(64, self._compact_height)
         font = QFont()
         font.setPixelSize(TYPE["body-lg"])
         width = 12 + 17 + 9 + _text_width(font, self.label_text) + 12 + 32
@@ -644,16 +658,13 @@ class NavItem(QAbstractButton):
             painter.setPen(Qt.PenStyle.NoPen)
             if checked:
                 tint = QColor(THEME.accent)
-                tint.setAlpha(42)
+                tint.setAlpha(48 if self._collapsed else 34)
                 painter.setBrush(tint)
             else:
                 painter.setBrush(QColor(THEME.bg_card_hover))
-            painter.drawRoundedRect(rect.adjusted(0, 1, 0, -1), RADIUS["md"], RADIUS["md"])
-
-        if checked:
-            rail = QRectF(rect.left() + 0.5, rect.center().y() - 9, 3, 18)
-            painter.setBrush(QColor(THEME.accent_on_surface))
-            painter.drawRoundedRect(rail, 1.5, 1.5)
+            margin = 2 if self._collapsed else 3
+            radius = 10 if self._collapsed else 9
+            painter.drawRoundedRect(rect.adjusted(margin, 1, -margin, -1), radius, radius)
 
         if self.hasFocus():
             # Keep a visible focus indicator for keyboard users without letting
@@ -664,24 +675,31 @@ class NavItem(QAbstractButton):
             painter.drawRoundedRect(rect.adjusted(1.5, 2.5, -1.5, -2.5), RADIUS["md"], RADIUS["md"])
 
         icon_colour = THEME.accent_on_surface if checked else (THEME.text_primary if hovered else THEME.text_muted)
-        icon_size = 14
         has_badge = self._badge_set and self._count != 0
         if self._collapsed:
+            icon_size = 20
             icon_x = rect.center().x() - icon_size / 2.0
+            icon_y = rect.top() + 6
         else:
-            icon_x = rect.left() + 12
-        icon_y = rect.center().y() - icon_size / 2.0
-        if self._collapsed and has_badge:
-            icon_y -= 4
+            icon_size = 16
+            icon_x = rect.left() + 14
+            icon_y = rect.center().y() - icon_size / 2.0
         icon_rect = QRectF(icon_x, icon_y, icon_size, icon_size)
         icon_pixmap = get_svg_pixmap(self.icon_name, color=icon_colour, size=icon_size, dpr=self.devicePixelRatioF())
         painter.drawPixmap(icon_rect, icon_pixmap, QRectF(icon_pixmap.rect()))
 
-        font = QFont()
-        font.setPixelSize(TYPE["body-lg"])
-        font.setBold(checked)
-        painter.setFont(font)
-        if not self._collapsed:
+        if self._collapsed:
+            font = self.compact_label_font()
+            painter.setFont(font)
+            painter.setPen(QColor(icon_colour if (checked or hovered) else THEME.text_secondary))
+            label_rect = self.compact_label_rect(rect)
+            text = painter.fontMetrics().elidedText(self.label_text, Qt.TextElideMode.ElideRight, int(label_rect.width()))
+            painter.drawText(label_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, text)
+        else:
+            font = QFont()
+            font.setPixelSize(TYPE["body-lg"])
+            font.setBold(checked)
+            painter.setFont(font)
             painter.setPen(QColor(THEME.text_primary if checked else icon_colour))
             text_rect = QRectF(icon_rect.right() + 9, rect.top(), rect.width() - icon_rect.width() - 44, rect.height())
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.label_text)
@@ -690,15 +708,40 @@ class NavItem(QAbstractButton):
             self._paint_badge(painter, rect)
         painter.end()
 
+    def compact_label_rect(self, rect: QRectF | None = None) -> QRectF:
+        rect = QRectF(self.rect()) if rect is None else QRectF(rect)
+        top = rect.top() + 28
+        return QRectF(rect.left() + 2, top, rect.width() - 4, max(14.0, rect.height() - (top - rect.top()) - 3))
+
+    def _compact_badge_pill(self, rect: QRectF, text: str, font: QFont) -> QRectF:
+        width = max(15.0, _text_width(font, text) + 8)
+        height = 15.0
+        icon_right = rect.center().x() + 10
+        right_edge = min(rect.right() - 4, icon_right + 15)
+        return QRectF(right_edge - width, rect.top() + 4, width, height)
+
     def _paint_badge(self, painter: QPainter, rect: QRectF):
         count = self._count
         text = "?" if count is None else "99+" if count > 99 else str(count)
         tone = "warning" if count is None else self._tone
+        if self._collapsed:
+            font = QFont()
+            font.setPixelSize(9)
+            font.setBold(True)
+            painter.setFont(font)
+            pill = self._compact_badge_pill(rect, text, font)
+            fill = THEME.danger if tone == "danger" else (THEME.warning if tone == "warning" else THEME.accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(fill))
+            painter.drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0)
+            painter.setPen(QColor("#ffffff"))
+            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
+            return
         font = _mono_font(TYPE["micro"], bold=True)
         painter.setFont(font)
         width = max(20, _text_width(font, text) + 10)
-        height = 14 if self._collapsed else 18
-        y = rect.bottom() - height - 2 if self._collapsed else rect.center().y() - height / 2
+        height = 18
+        y = rect.center().y() - height / 2
         pill = QRectF(rect.right() - width - 5, y, width, height)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(tone_bg(tone)))
@@ -727,12 +770,15 @@ class NavList(QWidget):
         self._layout.setContentsMargins(SPACE["xs"], 0, SPACE["xs"], 0)
         self._layout.setSpacing(2)
         self._group_labels: list[QLabel] = []
+        self._group_spacers: list[QSpacerItem] = []
 
     def add_group(self, title: str):
         if title:
             label = QLabel(title)
             label.setObjectName("sidebarGroupLabel")
-            self._layout.addSpacing(SPACE["sm"])
+            spacer = QSpacerItem(0, SPACE["sm"], QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            self._group_spacers.append(spacer)
+            self._layout.addItem(spacer)
             self._layout.addWidget(label)
             self._group_labels.append(label)
         return self
@@ -785,10 +831,16 @@ class NavList(QWidget):
         if collapsed == self._collapsed:
             return
         self._collapsed = collapsed
+        side = 4 if collapsed else SPACE["xs"]
+        self._layout.setContentsMargins(side, 2 if collapsed else 0, side, 0)
+        self._layout.setSpacing(1 if collapsed else 2)
         for item in self._items:
             item.set_collapsed(collapsed)
         for label in self._group_labels:
             label.setVisible(not collapsed)
+        for spacer in self._group_spacers:
+            spacer.changeSize(0, 6 if collapsed else SPACE["sm"], QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._layout.invalidate()
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.KeyPress and watched in self._items:
@@ -835,8 +887,8 @@ class RoundedSpinBox(QSpinBox):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         if self.isEnabled():
             bg = THEME.bg_surface if not self.hasFocus() else THEME.bg_input
-            border = THEME.border_focus if self.hasFocus() else THEME.border_card
-            if self.underMouse():
+            border = THEME.accent if self.hasFocus() else THEME.border_subtle
+            if self.underMouse() and not self.hasFocus():
                 border = THEME.border_hover
         else:
             bg = THEME.bg_surface

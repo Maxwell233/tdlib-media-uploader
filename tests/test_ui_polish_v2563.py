@@ -71,17 +71,14 @@ def test_sidebar_keeps_text_labels_at_minimum_window_width(qt_app, tmp_path, run
         win.resize(win.minimumSize())
         win.show()
         qt_app.processEvents()
-        assert not win.nav_sidebar.is_collapsed()
-        assert win.nav_sidebar.width() >= 180
-        assert win.nav_sidebar.app_title.isVisibleTo(win)
-        assert win.nav_sidebar._brand_text.isVisibleTo(win)
-        # Resizing narrower again must never switch to the icon-only rail.
-        win._sync_sidebar_density(880)
-        assert not win.nav_sidebar.is_collapsed()
+        assert win.nav_sidebar.is_collapsed()
+        assert win.nav_sidebar.width() == 72
         for row in range(win.sidebar.count()):
             win.sidebar.setCurrentRow(row)
             qt_app.processEvents()
-            assert not win.nav_sidebar.is_collapsed()
+            assert win.nav_sidebar.is_collapsed()
+            item = win.sidebar.item_at(row)
+            assert item.shows_label() and item.isVisibleTo(win)
             assert win.workspace_scroll.horizontalScrollBar().value() == 0
     finally:
         win.close()
@@ -125,9 +122,10 @@ def test_scan_scope_combo_fits_text_and_source_label_uses_free_space(qt_app, tmp
         assert manager.source_name_label.width() >= manager.source_name_label.fontMetrics().horizontalAdvance(
             manager.source_name_label.text()
         )
-        scope_label = manager.scan_bar.scope_label
-        assert scope_label.geometry().left() >= 0
-        assert manager.source_name_label.geometry().left() > scope_label.geometry().right()
+        # Inline "扫描范围" label is hidden to save width; dropdown carries the meaning.
+        assert manager.scan_bar.scope_label.isHidden()
+        assert manager.source_name_label.geometry().left() >= 0
+        assert manager.scan_bar.geometry().right() <= manager.width()
         assert manager.pick_source_button.geometry().right() <= manager.width()
         assert manager.options_toggle.geometry().right() <= manager.width()
         assert manager.extract_button.geometry().right() <= manager.width()

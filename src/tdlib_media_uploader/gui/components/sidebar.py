@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QSpacerItem,
     QVBoxLayout,
     QWidget,
 )
@@ -46,7 +47,22 @@ NAV_GROUPS = (
 )
 
 EXPANDED_WIDTH = 192
-COLLAPSED_WIDTH = 62
+COLLAPSED_WIDTH = 72
+
+
+def _hamburger_icon(color: str) -> QIcon:
+    """Three-bar toggle icon like Telegram Desktop's rail header."""
+    canvas = QPixmap(24, 24)
+    canvas.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(color), 2.0)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    for y in (6.0, 12.0, 18.0):
+        painter.drawLine(QPointF(4.5, y), QPointF(19.5, y))
+    painter.end()
+    return QIcon(canvas)
 
 _BUSY_KEYWORDS = ("等待", "正在", "需要登录", "连接", "同步", "关闭")
 _IDLE_KEYWORDS = ("未连接", "已断开", "已关闭", "离线")
@@ -67,13 +83,15 @@ class NavigationSidebar(QFrame):
     item_selected = Signal(int)
     theme_save_failed = Signal(str)
     login_action_requested = Signal(str)
+    collapse_requested = Signal()
+    collapsed_changed = Signal(bool)
 
     NAV_ITEMS = NAV_ITEMS
 
     def __init__(self, version: str | None = None, parent=None, *, preferences=None):
         super().__init__(parent)
         self.setObjectName("sidebarFrame")
-        self.setFixedWidth(EXPANDED_WIDTH)
+        self.setFixedWidth(COLLAPSED_WIDTH)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.version = str(version or read_version()).strip()
         self.preferences = preferences if preferences is not None else UiPreferences()
@@ -91,19 +109,26 @@ class NavigationSidebar(QFrame):
         layout.addWidget(self._build_nav(), 1)
         layout.addWidget(self._build_footer())
 
+        self.list.setObjectName("navList")
+        self.list.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.list.currentRowChanged.connect(self._on_row_changed)
+        self.set_collapsed(True)
         self.set_connection_status(False)
 
     # -- construction --------------------------------------------------
     def _build_brand(self) -> QWidget:
         brand = QWidget()
+        brand.setObjectName("sidebarBrandBox")
+        brand.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         brand_layout = QVBoxLayout(brand)
         brand_layout.setContentsMargins(12, 17, 12, 10)
         brand_layout.setSpacing(2)
+        self._brand_layout = brand_layout
 
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(9)
+        self._title_row = title_row
 
         self.brand_mark = BrandMark(30)
         title_row.addWidget(self.brand_mark)
@@ -120,7 +145,20 @@ class NavigationSidebar(QFrame):
         self._brand_text = QWidget()
         self._brand_text.setLayout(text_column)
         title_row.addWidget(self._brand_text)
-        title_row.addStretch(1)
+        self._title_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        title_row.addItem(self._title_stretch)
+
+        self.collapse_btn = QPushButton()
+        self.collapse_btn.setObjectName("sidebarCollapseBtn")
+        self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.collapse_btn.setFixedSize(28, 28)
+        self.collapse_btn.setIconSize(QSize(16, 16))
+        self.collapse_btn.setIcon(_hamburger_icon(THEME.text_muted))
+        self.collapse_btn.setToolTip("切换窄栏模式（图标 + 短文字）")
+        self.collapse_btn.setAccessibleName("切换侧栏宽度")
+        self.collapse_btn.setVisible(False)
+        self.collapse_btn.clicked.connect(self.collapse_requested.emit)
+        title_row.addWidget(self.collapse_btn)
 
         brand_layout.addLayout(title_row)
         return brand
@@ -138,24 +176,28 @@ class NavigationSidebar(QFrame):
 
     def _build_footer(self) -> QWidget:
         footer = QWidget()
+        footer.setObjectName("sidebarFooter")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         footer_layout = QVBoxLayout(footer)
-        footer_layout.setContentsMargins(10, 8, 10, 12)
+        footer_layout.setContentsMargins(8, 8, 8, 10)
         footer_layout.setSpacing(6)
+        self._footer_layout = footer_layout
 
         self.status_box = QFrame()
         self.status_box.setObjectName("sidebarStatusBox")
         self._status_layout = QVBoxLayout(self.status_box)
-        self._status_layout.setContentsMargins(8, 7, 8, 7)
+        self._status_layout.setContentsMargins(5, 7, 5, 7)
         self._status_layout.setSpacing(6)
 
         account_row = QHBoxLayout()
         account_row.setContentsMargins(0, 0, 0, 0)
-        account_row.setSpacing(7)
+        account_row.setSpacing(5)
         self.avatar_label = QLabel()
         self.avatar_label.setObjectName("sidebarAvatar")
-        self.avatar_label.setFixedSize(30, 30)
+        self.avatar_label.setFixedSize(32, 32)
         self.avatar_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         account_row.addWidget(self.avatar_label)
+        account_row.setAlignment(self.avatar_label, Qt.AlignmentFlag.AlignTop)
 
         self._account_column_widget = QWidget()
         self._account_column_widget.setObjectName("sidebarAccountColumn")
@@ -203,7 +245,8 @@ class NavigationSidebar(QFrame):
         self.version_label = QLabel(format_version_label(self.version))
         self.version_label.setObjectName("sidebarVersionLabel")
         version_row.addWidget(self.version_label)
-        version_row.addStretch(1)
+        self._version_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        version_row.addItem(self._version_stretch)
 
         self.theme_btn = QPushButton()
         self.theme_btn.setObjectName("themeToggleBtn")
@@ -253,16 +296,39 @@ class NavigationSidebar(QFrame):
         self.list.set_badge(key, count, tone)
 
     def set_collapsed(self, collapsed: bool):
-        """Switch between the full sidebar and the icon-only rail."""
-        collapsed = bool(collapsed)
-        if collapsed == self._collapsed:
+        """Always-on 72px icon+label rail (expanded sidebar mode removed)."""
+        del collapsed
+        already_narrow = self._collapsed and getattr(self.list, "_collapsed", False)
+        self._collapsed = True
+        self.setFixedWidth(COLLAPSED_WIDTH)
+        if already_narrow:
+            self.brand_mark.setVisible(True)
+            self.collapse_btn.setVisible(False)
             return
-        self._collapsed = collapsed
-        self.setFixedWidth(COLLAPSED_WIDTH if collapsed else EXPANDED_WIDTH)
-        self.list.set_collapsed(collapsed)
-        self._brand_text.setVisible(not collapsed)
+        collapsed = True
+        self.list.set_collapsed(True)
+        self._brand_text.setVisible(False)
+        self.brand_mark.setVisible(True)
+        self.brand_mark.setToolTip("TDLib Uploader")
+        self._brand_layout.setContentsMargins(0, 12, 0, 6)
+        self._title_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Expanded mode is retired: no hamburger switch, brand mark sits on the
+        # 36px centre line and the full account identity lives in the top chip.
+        self.collapse_btn.setVisible(False)
+        self._title_stretch.changeSize(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        self._version_stretch.changeSize(0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        self._title_row.invalidate()
+        self._version_row.invalidate()
+
         self._account_column_widget.setVisible(not collapsed)
         self.version_label.setVisible(not collapsed)
+        self.status_dot.setVisible(not collapsed)
+        self.status_box.setProperty("compact", "true" if collapsed else "false")
+        self.status_box.style().unpolish(self.status_box)
+        self.status_box.style().polish(self.status_box)
+        self._footer_layout.setContentsMargins(*( (6, 4, 6, 8) if collapsed else (8, 8, 8, 10) ))
+        self._status_layout.setContentsMargins(*( (0, 4, 0, 4) if collapsed else (5, 7, 5, 7) ))
+        self._status_layout.setSpacing(0 if collapsed else 6)
         if collapsed:
             self.login_button.hide()
         elif self._login_status is not None:
@@ -274,6 +340,16 @@ class NavigationSidebar(QFrame):
         self._version_row.setAlignment(
             Qt.AlignmentFlag.AlignCenter if collapsed else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
+        self.layout().invalidate()
+        self.layout().activate()
+        self._apply_avatar(self._avatar_path, self._avatar_initial)
+        self.collapsed_changed.emit(collapsed)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Once mapped on screen devicePixelRatioF() reflects the real monitor DPI
+        # (e.g. 1.25 at 125%); re-render the round avatar at native pixel density.
+        self._apply_avatar(self._avatar_path, self._avatar_initial)
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -281,6 +357,7 @@ class NavigationSidebar(QFrame):
     def refresh_theme(self):
         """Refresh styling and re-polish dynamic elements."""
         self._refresh_theme_button()
+        self.collapse_btn.setIcon(_hamburger_icon(THEME.text_muted))
         self.list.refresh_theme()
         self.brand_mark.update()
         self.status_dot.update()
@@ -290,33 +367,36 @@ class NavigationSidebar(QFrame):
         """Render a round avatar, falling back to a themed initial badge."""
         self._avatar_path = str(path or "")
         self._avatar_initial = str(initial or "").strip()
-        size = 30
+        size = 32
+        self.avatar_label.setFixedSize(size, size)
         pixmap = QPixmap()
         if self._avatar_path and not pixmap.load(self._avatar_path):
             pixmap = QPixmap()
-        canvas = QPixmap(size, size)
+        dpr = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        phys = max(1, int(round(size * dpr)))
+        canvas = QPixmap(phys, phys)
+        canvas.setDevicePixelRatio(dpr)
         canvas.fill(Qt.GlobalColor.transparent)
         painter = QPainter(canvas)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         clip = QPainterPath()
-        clip.addEllipse(QRectF(0, 0, size, size))
+        clip.addEllipse(QRectF(0.5, 0.5, size - 1, size - 1))
         painter.setClipPath(clip)
         if not pixmap.isNull():
-            scaled = pixmap.scaled(
-                size, size,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
+            side = min(pixmap.width(), pixmap.height())
+            src = QRectF(
+                (pixmap.width() - side) / 2.0, (pixmap.height() - side) / 2.0,
+                side, side,
             )
-            painter.drawPixmap(
-                QPointF((size - scaled.width()) / 2.0, (size - scaled.height()) / 2.0), scaled
-            )
+            painter.drawPixmap(QRectF(0, 0, size, size), pixmap, src)
         else:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(THEME.accent))
-            painter.drawEllipse(QRectF(0, 0, size, size))
+            painter.drawEllipse(QRectF(0.5, 0.5, size - 1, size - 1))
             letter = self._avatar_initial[:1].upper() if self._avatar_initial else "T"
             font = QFont()
-            font.setPointSizeF(11)
+            font.setPixelSize(14)
             font.setBold(True)
             painter.setFont(font)
             painter.setPen(QColor("#ffffff"))
@@ -366,6 +446,7 @@ class NavigationSidebar(QFrame):
         self.status_text.setText(label)
         self.status_box.setAccessibleName(label)
         self.status_box.setToolTip(self.status_text.toolTip())
+        self.avatar_label.setToolTip(self.status_text.toolTip() or label)
 
     def setCurrentRow(self, row: int):
         self.list.setCurrentRow(row)

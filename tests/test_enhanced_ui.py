@@ -38,9 +38,11 @@ def test_theme_tokens_refreshed():
 
 def test_sidebar_is_narrower_and_rail_paints(qt_app, tmp_path):
     sidebar = NavigationSidebar(preferences=UiPreferences(tmp_path / "theme.json"))
-    assert EXPANDED_WIDTH == 192 and sidebar.width() == EXPANDED_WIDTH
+    # Expanded 192px mode was retired: rail starts at 72px and stays 72px.
+    assert EXPANDED_WIDTH == 192
+    assert COLLAPSED_WIDTH == 72 and sidebar.width() == COLLAPSED_WIDTH
     sidebar.set_collapsed(True)
-    assert COLLAPSED_WIDTH == 62 and sidebar.width() == COLLAPSED_WIDTH
+    assert sidebar.width() == COLLAPSED_WIDTH
     sidebar.resize(COLLAPSED_WIDTH, 620)
     sidebar.show()
     qt_app.processEvents()
@@ -49,7 +51,7 @@ def test_sidebar_is_narrower_and_rail_paints(qt_app, tmp_path):
     sidebar.resize(EXPANDED_WIDTH, 620)
     sidebar.setCurrentRow(1)
     qt_app.processEvents()
-    assert sidebar.width() == EXPANDED_WIDTH
+    assert sidebar.width() == COLLAPSED_WIDTH and sidebar.is_collapsed()
 
 
 def test_overview_quick_actions_and_new_header(qt_app):
